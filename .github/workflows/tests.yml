@@ -42,3 +42,13 @@ jobs:
       - run: npm run build
       - run: npm run build:ext
       - run: composer test
+      - run: npm run test:browser
+      - name: Restore encrypted PostgreSQL archives and unlock all blob stores
+        run: |
+          if [ ! -x /usr/lib/postgresql/18/bin/pg_dump ]; then
+            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client-18
+          fi
+          export PATH="/usr/lib/postgresql/18/bin:$PATH"
+          bash scripts/test-postgres-restore.sh

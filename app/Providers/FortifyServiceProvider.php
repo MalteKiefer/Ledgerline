@@ -7,7 +7,10 @@ namespace App\Providers;
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Actions\Fortify\UpdateUserPassword;
+use App\Http\Controllers\PasswordLinkController;
 use App\Models\AppSettings;
+use App\Models\User;
+use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -15,6 +18,7 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Laravel\Fortify\Actions\RedirectIfTwoFactorAuthenticatable;
 use Laravel\Fortify\Fortify;
+use Laravel\Fortify\Http\Controllers\NewPasswordController;
 
 /**
  * Wires Laravel Fortify (first-party auth) to our own iOS-styled Blade views and
@@ -27,7 +31,8 @@ class FortifyServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        config(['fortify.paths.password.reset' => '/reset-password']);
+        $this->app->bind(NewPasswordController::class, PasswordLinkController::class);
     }
 
     public function boot(): void
@@ -40,7 +45,16 @@ class FortifyServiceProvider extends ServiceProvider
         // Views (all under resources/views/auth, iOS-styled).
         Fortify::loginView(fn () => view('auth.login'));
         Fortify::requestPasswordResetLinkView(fn () => view('auth.forgot-password'));
-        Fortify::resetPasswordView(fn (Request $request) => view('auth.reset-password', ['request' => $request]));
+        Fortify::resetPasswordView(fn () => view('auth.reset-password'));
+        ResetPassword::createUrlUsing(static function (mixed $user, string $token): string {
+            if (! $user instanceof User) {
+                throw new \InvalidArgumentException('Invalid reset recipient');
+            }
+
+            return route('password.reset').'#'.http_build_query([
+                'token' => $token, 'email' => $user->getEmailForPasswordReset(),
+            ], '', '&', PHP_QUERY_RFC3986);
+        });
         Fortify::verifyEmailView(fn () => view('auth.verify-email'));
         Fortify::twoFactorChallengeView(fn () => view('auth.two-factor-challenge'));
         Fortify::confirmPasswordView(fn () => view('auth.confirm-password'));

@@ -1,3 +1,4 @@
+import { needsMultipart, uploadEncryptedParts } from '../shared/multipart-upload';
 import { shareKeys, sealLabel } from '../shared/share-password';
 // Files module (nestable ZK file browser). Extracted from app.js.
 import { apiRequest, jsonHeaders, postForm, getJson } from '../shared/api';
@@ -1600,8 +1601,8 @@ export default (config = {}, labels = {}) => ({
                     // (constant-memory upload of any size). Small files take the simple
                     // whole-in-memory path.
                     let id, encFileKey;
-                    if (item.file.size > 64 * 1024 * 1024) {
-                        ({ id, encFileKey } = await this._uploadStreamEncrypted(item.file, entry, sharedVaultId, sharedVk));
+                    if (config.multipart && needsMultipart(item.file.size)) {
+                        ({ id, encFileKey } = await uploadEncryptedParts(item.file, entry, uploadUrl, config.token, sharedVk));
                     } else {
                         // Shared path: encrypt under VK_folder via encryptContentWith.
                         // Personal path: encrypt under the personal VK via encryptFile.
@@ -1666,7 +1667,7 @@ export default (config = {}, labels = {}) => ({
         // Fewer parallel lanes when the batch has large files: each in-flight
         // large upload holds a rolling part buffer, so serialising them keeps
         // peak memory bounded.
-        const hasLarge = items.some((i) => i.file.size > 64 * 1024 * 1024);
+        const hasLarge = items.some((i) => needsMultipart(i.file.size));
         const lanes = Math.min(hasLarge ? 2 : 4, items.length);
         await Promise.all(Array.from({ length: lanes }, worker));
 
@@ -1827,148 +1828,6 @@ export default (config = {}, labels = {}) => ({
             xhr.onerror = () => { const e = new Error('network'); e.unreadable = true; reject(e); };
             xhr.ontimeout = () => reject(new Error('timeout'));
             xhr.onabort = () => reject(new Error('abort'));
-            try { xhr.send(data); } catch (e) { const err = new Error('read'); err.unreadable = true; reject(err); }
-        });
-    },
-
-    // (Removed the old plaintext chunked upload — it streamed raw bytes + the
-    // real filename. Large files go through _uploadStreamEncrypted, which uploads
-    // only ciphertext with a neutral name.)
-
-    // Constant-memory encrypted upload: encrypt the file 4 MiB at a time and
-    // stream the ciphertext straight into S3 multipart parts, so neither the
-    // whole file nor the whole ciphertext is ever buffered. Returns the stored
-    // blob id + the wrapped per-file key. Handles any size.
-    // sharedVaultId / sharedVk: when set, encrypt under VK_folder and post to
-    // the vault-specific chunk endpoints; otherwise use personal config URLs.
-    async _uploadStreamEncrypted(file, entry, sharedVaultId = null, sharedVk = null) {
-        entry.state = 'uploading';
-        // Shared path: encrypt under VK_folder; personal: under the personal VK.
-        const enc = sharedVk
-            ? window.Vault.newContentEncryptorWith(sharedVk)
-            : window.Vault.newContentEncryptor();
-        const cipherSize = window.Vault.ciphertextSize(file.size);
-        // Length-hiding: the stored/ledger size is the Padmé bucket, not the exact
-        // ciphertext length, so a large file's plaintext size can't be read off
-        // the DB dump. The pad is random bytes streamed AFTER the self-delimiting
-        // secretstream frames (past TAG_FINAL), so the decryptor never reads it —
-        // exactly as padBlob() does on the buffered path.
-        const paddedSize = padmeSize(cipherSize);
-        const chunkInitUrl = sharedVaultId
-            ? `/vaults/${sharedVaultId}/blobs/upload/init`
-            : config.chunkInitUrl;
-        const chunkPartUrl = sharedVaultId
-            ? `/vaults/${sharedVaultId}/blobs/upload/part`
-            : config.chunkPartUrl;
-        const chunkCompleteUrl = sharedVaultId
-            ? `/vaults/${sharedVaultId}/blobs/upload/complete`
-            : config.chunkCompleteUrl;
-        const chunkAbortUrl = sharedVaultId
-            ? `/vaults/${sharedVaultId}/blobs/upload/abort`
-            : config.chunkAbortUrl;
-        const init = await fetch(chunkInitUrl, {
-            method: 'POST',
-            headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': config.token },
-            body: JSON.stringify({ name: 'blob.enc', size: paddedSize }),
-        });
-        if (init.status === 413) { const e = new Error('quota'); e.quota = true; throw e; }
-        if (! init.ok) throw new Error('init failed');
-        const { token, id: _id, partSize } = await init.json();
-
-        // Rolling ciphertext buffer (array of Uint8Array frames); flushed as an
-        // S3 part whenever it reaches partSize. Peak memory ≈ partSize + 4 MiB.
-        const buf = [];
-        let bufLen = 0;
-        let partNum = 0;
-        let sent = 0;
-        const parts = [];
-        const pull = (n) => {
-            const out = new Uint8Array(n);
-            let filled = 0;
-            while (filled < n) {
-                const head = buf[0];
-                const need = n - filled;
-                if (head.length <= need) { out.set(head, filled); filled += head.length; buf.shift(); }
-                else { out.set(head.subarray(0, need), filled); buf[0] = head.subarray(need); filled += need; }
-            }
-            bufLen -= n;
-            return out;
-        };
-        const flush = async (bytes) => {
-            partNum++;
-            const etag = await this._uploadPart(token, partNum, new Blob([bytes]), entry, sent, paddedSize, chunkPartUrl);
-            parts.push({ part: partNum, etag });
-            sent += bytes.length;
-        };
-        const feed = async (frame) => {
-            buf.push(frame); bufLen += frame.length;
-            while (bufLen >= partSize) { await flush(pull(partSize)); }
-        };
-
-        try {
-            await feed(enc.header);
-            const CH = enc.chunkSize;
-            const total = file.size;
-            for (let off = 0; off < total || off === 0;) {
-                const end = Math.min(off + CH, total);
-                const last = end >= total;
-                const slice = new Uint8Array(await file.slice(off, end).arrayBuffer());
-                await feed(enc.encryptChunk(slice, last));
-                off = end;
-                if (last) { break; }
-            }
-            // Stream the Padmé pad (random bytes) after the final frame so the
-            // uploaded/stored length is the bucket size, not the exact ciphertext.
-            for (let padLeft = paddedSize - cipherSize; padLeft > 0;) {
-                const chunk = new Uint8Array(Math.min(padLeft, 1 << 20));
-                crypto.getRandomValues(chunk);
-                await feed(chunk);
-                padLeft -= chunk.length;
-            }
-            if (bufLen > 0) { await flush(pull(bufLen)); } // final part (any size)
-
-            const comp = await fetch(chunkCompleteUrl, {
-                method: 'POST',
-                headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': config.token },
-                body: JSON.stringify({ token, parts }),
-            });
-            if (! comp.ok) throw new Error('complete failed');
-            entry.progress = 100;
-            return { id: (await comp.json()).id, encFileKey: enc.sealKey() };
-        } catch (e) {
-            fetch(chunkAbortUrl, {
-                method: 'POST',
-                headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': config.token },
-                body: JSON.stringify({ token }),
-            }).catch(() => {});
-            throw e;
-        }
-    },
-
-    // Upload one part via XHR, reporting overall byte progress into the tray.
-    // partUrl defaults to config.chunkPartUrl; shared uploads pass the vault URL.
-    _uploadPart(token, part, blob, entry, offsetStart, totalSize, partUrl = config.chunkPartUrl) {
-        return new Promise((resolve, reject) => {
-            const data = new FormData();
-            data.append('_token', config.token);
-            data.append('token', token);
-            data.append('part', part);
-            data.append('chunk', blob, 'chunk');
-            const xhr = new XMLHttpRequest();
-            xhr.open('POST', partUrl);
-            xhr.setRequestHeader('Accept', 'application/json');
-            xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
-            xhr.timeout = 600000;
-            xhr.upload.onprogress = (ev) => {
-                if (ev.lengthComputable) entry.progress = Math.round(((offsetStart + ev.loaded) / totalSize) * 100);
-            };
-            xhr.onload = () => {
-                if (xhr.status === 413) { const err = new Error('quota'); err.quota = true; reject(err); return; }
-                if (xhr.status < 200 || xhr.status >= 300) { reject(new Error('part failed')); return; }
-                try { resolve(JSON.parse(xhr.responseText).etag); } catch (e) { reject(e); }
-            };
-            xhr.onerror = () => { const e = new Error('network'); e.unreadable = true; reject(e); };
-            xhr.ontimeout = () => reject(new Error('timeout'));
             try { xhr.send(data); } catch (e) { const err = new Error('read'); err.unreadable = true; reject(err); }
         });
     },

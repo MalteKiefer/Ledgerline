@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Models\FileBlob;
+use App\Models\SharedFolderBlob;
 use App\Models\UserSetting;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -33,6 +34,11 @@ class FileController extends BlobStoreController
         return 'files';
     }
 
+    protected function usedBytes(int $userId): int
+    {
+        return parent::usedBytes($userId) + (int) SharedFolderBlob::where('owner_id', $userId)->sum('size');
+    }
+
     /** Files allow larger whole-uploads than the gallery. */
     protected function maxUploadMb(): int
     {
@@ -49,7 +55,7 @@ class FileController extends BlobStoreController
 
         return view('files.index', [
             'maxVersions' => min(200, max(1, (int) UserSetting::for($uid)->file_max_versions)),
-            'usage' => ['used' => $this->usedBytes($uid), 'quota' => $this->quotaBytes()],
+            'usage' => ['used' => $this->usedBytes($uid), 'quota' => $this->quotaBytes($uid)],
         ]);
     }
 }

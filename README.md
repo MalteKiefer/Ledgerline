@@ -36,6 +36,7 @@ code somewhere safe, separate from the server and its backups.
   - [Browser extension](#browser-extension)
   - [Authentication & device tokens](#authentication--device-tokens)
   - [Audit logging](#audit-logging)
+  - [Laravel Cloud](#laravel-cloud)
   - [Backups](#backups)
   - [Deletion & crypto-shred](#deletion--crypto-shred)
   - [Transport, headers, SSRF](#transport-headers-ssrf)
@@ -536,7 +537,7 @@ stack will not function without it; everything else has a working default.
 | `SESSION_ENCRYPT` | Encrypt session payloads. | `true` | no |
 | `SESSION_SECURE_COOKIE` | Emit Secure cookies + HSTS. Set `true` behind TLS. | `true` when `APP_ENV=production` | no |
 | `QUEUE_CONNECTION` | Queue backend. | `redis` | no |
-| `REDIS_QUEUE_RETRY_AFTER` | Retry window (s); keep above the worker `--timeout`. | `700` | no |
+| `REDIS_QUEUE_RETRY_AFTER` | Retry window (s); keep above the worker `--timeout`. | `3900` | no |
 
 ### Object storage / blob disk
 
@@ -610,10 +611,12 @@ password floor are workspace/framework settings, not env:
 | `EXPLORE_BLOB_ORPHAN_GRACE_HOURS` | Grace before an unreferenced explore blob is swept. | `24` | no |
 | `VAULT_MANIFEST_MAX_BYTES` | Max sealed-manifest size accepted server-side. | `16000000` | no |
 
-### Backups
+### Backup settings
 
 | Variable | Purpose | Default | Required |
 | --- | --- | --- | --- |
+| `BACKUP_QUEUE` | Queue for backups and scheduled verification. | connection default | no |
+| `BACKUP_PART_MIB` | S3 archive part size in MiB. | `32` | no |
 | `BACKUP_PASSPHRASE` | Passphrase for encrypted backup archives. Keep it outside the database. Prefer a mounted secret. | — | recommended |
 | `BACKUP_RECONCILE_HOURS` | Full list-and-prune vs. fast incremental delta cadence. | `24` | no |
 
@@ -909,6 +912,69 @@ invite/remove/accept/role-change, **rotate (revocation)**, identity key publish,
 public-share create, and the destructive `store:reset-v3` clean-slate command.
 The log records ids/roles/counts only — **never** tokens, ciphertext bodies, keys,
 or any decrypted value.
+
+## Laravel Cloud
+
+Use an isolated environment with synthetic data for the first deployment.
+Keep separate keys, databases, cache instances and buckets for each environment.
+
+1. Select PHP 8.5, Node 24 and PostgreSQL 18. Build with
+   `composer install --no-dev --no-interaction --optimize-autoloader`,
+   `npm ci --include=dev` and `npm run build`. Run the existing schema setup
+   with `php artisan migrate --force` during deployment. Keep the application
+   key stable across deployments. Never embed production secrets in build artifacts.
+2. Attach a [private bucket](https://laravel.com/cloud/docs/resources/object-storage)
+   as the unscoped disk `files`. Set `FILES_DISK=files`. Do not enable a public
+   URL. Check actual bucket permissions independently. The app rejects a local,
+   scoped or visibly public disk on Cloud. Uploaded files and gallery originals
+   above 8 MiB after encryption and padding use multipart transfer on S3.
+   Allow at least 8 MiB per file plus form overhead at every HTTP layer.
+   Check larger single request limits for other endpoints separately.
+3. Set `APP_ENV=production`, `APP_DEBUG=false`, an HTTPS `APP_URL`,
+   `SESSION_SECURE_COOKIE=true`, `SESSION_ENCRYPT=true` and a random `APP_KEY`.
+   Confirm HTTPS and client IP detection behind the provider proxy.
+   Use shared Redis compatible storage with `SESSION_DRIVER=redis`,
+   `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`, `REDIS_QUEUE_RETRY_AFTER=3900`
+   and `BACKUP_QUEUE=backups`. Select `REDIS_CLIENT=predis` if phpredis is absent.
+4. Enable [scheduled tasks](https://laravel.com/cloud/docs/scheduled-tasks)
+   every minute and keep workers running. Use a worker for the default queue
+   and a dedicated worker equivalent to
+   `php artisan queue:work redis --queue=backups --timeout=3600 --tries=1`.
+   Reserve more than 2 GiB per backup worker. Key derivation alone can use 1 GiB
+   outside PHP's memory limit. Benchmark a full batch and verification within
+   the one hour job timeout. Avoid deployments during these jobs.
+5. Configure a separate private S3 backup destination with independent credentials,
+   a strong external `BACKUP_PASSPHRASE` and an encrypted `all` archive job.
+   A passphrase alone does not enable encryption. Store recovery material offline.
+   Enable cleanup of abandoned multipart uploads on both buckets where supported.
+   S3 and B2 stream archives in parts of `BACKUP_PART_MIB` (default 32, range
+   5 to 256, maximum 10,000 parts per object). Object lists still consume memory.
+   SFTP and WebDAV adapters may buffer internally.
+6. Run `php artisan cloud:check` and then `php artisan cloud:check --probe`
+   in the runtime. The probe checks PostgreSQL client compatibility, acquires
+   a cache lock, reads queue sizes and writes, reads and deletes a random 64 KiB
+   object. Check worker execution and scheduled tasks separately. Upload a file
+   and a photo larger than 8 MiB, restart the runtime and verify both downloads.
+   Run the [restore drill](#restore-drill) against an isolated target before launch.
+
+Cloud access logs can retain IP addresses, paths, timing and response sizes.
+Disable external request recording and inspect platform logs using synthetic data.
+Ledgerline suppresses the extra Cloud exception reporter. Invitations and password
+reset links use URL fragments and require JavaScript. Reissue links created before
+this change. The privacy restrictions in the module descriptions also apply on Cloud.
+
+### Local deployment checks
+
+Run `npm run build` with Vite stopped, then `npm run test:browser` with Chrome
+installed. The test starts an isolated app and creates a temporary SQLite database.
+For S3 tests, start a disposable local emulator with private buckets `ll-browser`
+and `ll-uploads`, region `us-east-1` and test credentials `testing` for both fields.
+Set `LEDGERLINE_TEST_S3_ENDPOINT` to its loopback HTTP URL for the browser test and
+`vendor/bin/phpunit --filter GalleryMultipartTest`. Dispose of the buckets afterward.
+
+Run `bash scripts/test-postgres-restore.sh` with Docker, PostgreSQL 18 clients,
+Node and PHP with pdo_pgsql. This restores ten encrypted artifacts into isolated
+storage and checks each blob ledger from fresh clients using both recovery methods.
 
 ## Backups
 

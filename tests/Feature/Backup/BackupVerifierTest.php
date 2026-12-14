@@ -78,6 +78,18 @@ class BackupVerifierTest extends TestCase
         $this->assertSame('ok', $run->fresh()->verify_status);
     }
 
+    public function test_partial_or_appended_gzip_streams_are_never_valid_dumps(): void
+    {
+        $path = $this->gzDump("CREATE TABLE users (id int);\n");
+        $original = file_get_contents($path);
+        $run = $this->makeRun('database.sql.gz');
+        foreach ([substr($original, 0, -4), $original.'junk'] as $invalid) {
+            file_put_contents($path, $invalid);
+            $result = app(BackupVerifier::class)->verify($run, null);
+            $this->assertFalse($result['ok']);
+        }
+    }
+
     public function test_it_verifies_an_encrypted_dump_with_the_passphrase(): void
     {
         $plain = $this->gzDump("CREATE TABLE users (id int);\n");

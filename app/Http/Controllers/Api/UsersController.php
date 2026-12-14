@@ -222,7 +222,7 @@ class UsersController extends Controller
             'created_by' => $this->requireUser($request)->id,
         ])->save();
 
-        $url = route('invite.show', ['invite' => $link->id, 'token' => $token]);
+        $url = route('invite.show', $link).'#token='.rawurlencode($token);
 
         AuditLog::record('user.invite_link_created', null, [
             'user_id' => $user->id,

@@ -32,6 +32,7 @@ use App\Http\Controllers\NoteBlobController;
 use App\Http\Controllers\NotesStoreController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PasswordBlobController;
+use App\Http\Controllers\PasswordLinkController;
 use App\Http\Controllers\PasswordsStoreController;
 use App\Http\Controllers\PreferencesController;
 use App\Http\Controllers\ProfileController;
@@ -84,11 +85,11 @@ Route::prefix('s/{token}')->name('public.share.')->whereAlphaNumeric('token')->g
 // First-party auth (login, registration, password reset, email verification,
 // two-factor) is owned by Laravel Fortify — see FortifyServiceProvider.
 
-// Mail-independent invite / password-reset links: public consumption. The token
-// is a hashed, single-use, expiring secret in the URL; the route is throttled and
-// verifies it in constant time. Consuming it sets the user's password.
-Route::get('/invite/{invite}/{token}', [InviteLinkController::class, 'show'])->middleware('throttle:20,1')->name('invite.show');
-Route::post('/invite/{invite}/{token}', [InviteLinkController::class, 'store'])->middleware('throttle:10,1')->name('invite.store');
+// Link credentials arrive in POST bodies only, never in the request target.
+Route::get('/invite/{invite}', [InviteLinkController::class, 'show'])->whereNumber('invite')->middleware('throttle:20,1')->name('invite.show');
+Route::post('/invite/{invite}/check', [InviteLinkController::class, 'check'])->whereNumber('invite')->middleware('throttle:20,1')->name('invite.check');
+Route::post('/invite/{invite}', [InviteLinkController::class, 'store'])->whereNumber('invite')->middleware('throttle:10,1')->name('invite.store');
+Route::post('/reset-password/check', [PasswordLinkController::class, 'check'])->middleware(['guest', 'throttle:10,1'])->name('password.check');
 
 // Authenticated routes.
 Route::middleware('auth')->group(function (): void {
@@ -232,10 +233,10 @@ Route::middleware('auth')->group(function (): void {
     // while staying generous enough for a normal batch upload.
     Route::post('/files/upload', [FileController::class, 'upload'])
         ->middleware('throttle:1200,1')->name('files.upload');
-    Route::post('/files/upload/init', [FileController::class, 'chunkInit'])->middleware('throttle:600,1')->name('files.upload.init');
-    Route::post('/files/upload/part', [FileController::class, 'chunkPart'])->middleware('throttle:6000,1')->name('files.upload.part');
-    Route::post('/files/upload/complete', [FileController::class, 'chunkComplete'])->middleware('throttle:600,1')->name('files.upload.complete');
-    Route::post('/files/upload/abort', [FileController::class, 'chunkAbort'])->middleware('throttle:600,1')->name('files.upload.abort');
+    Route::post('/files/upload/init', [FileController::class, 'chunkInit'])->middleware(['module:files', 'throttle:600,1'])->name('files.upload.init');
+    Route::post('/files/upload/part', [FileController::class, 'chunkPart'])->middleware(['module:files', 'throttle:6000,1'])->name('files.upload.part');
+    Route::post('/files/upload/complete', [FileController::class, 'chunkComplete'])->middleware(['module:files', 'throttle:600,1'])->name('files.upload.complete');
+    Route::post('/files/upload/abort', [FileController::class, 'chunkAbort'])->middleware(['module:files', 'throttle:600,1'])->name('files.upload.abort');
     // Encrypted bytes stream back verbatim; the browser decrypts them. Version
     // history is manifest-side, so a version download is just a raw blob fetch.
     Route::get('/files/raw/{blob}', [FileController::class, 'raw'])->middleware('throttle:3000,1')->name('files.raw');
@@ -324,10 +325,10 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/gallery/usage', [GalleryBlobController::class, 'usage'])->name('gallery.usage');
     Route::post('/gallery/blobs/reconcile', [GalleryBlobController::class, 'reconcile'])->middleware('throttle:600,1')->name('gallery.blobs.reconcile');
     Route::post('/gallery/upload', [GalleryBlobController::class, 'upload'])->middleware('throttle:1200,1')->name('gallery.upload');
-    Route::post('/gallery/upload/init', [GalleryBlobController::class, 'chunkInit'])->middleware('throttle:600,1')->name('gallery.upload.init');
-    Route::post('/gallery/upload/part', [GalleryBlobController::class, 'chunkPart'])->middleware('throttle:6000,1')->name('gallery.upload.part');
-    Route::post('/gallery/upload/complete', [GalleryBlobController::class, 'chunkComplete'])->middleware('throttle:600,1')->name('gallery.upload.complete');
-    Route::post('/gallery/upload/abort', [GalleryBlobController::class, 'chunkAbort'])->middleware('throttle:600,1')->name('gallery.upload.abort');
+    Route::post('/gallery/upload/init', [GalleryBlobController::class, 'chunkInit'])->middleware(['module:gallery', 'throttle:600,1'])->name('gallery.upload.init');
+    Route::post('/gallery/upload/part', [GalleryBlobController::class, 'chunkPart'])->middleware(['module:gallery', 'throttle:6000,1'])->name('gallery.upload.part');
+    Route::post('/gallery/upload/complete', [GalleryBlobController::class, 'chunkComplete'])->middleware(['module:gallery', 'throttle:600,1'])->name('gallery.upload.complete');
+    Route::post('/gallery/upload/abort', [GalleryBlobController::class, 'chunkAbort'])->middleware(['module:gallery', 'throttle:600,1'])->name('gallery.upload.abort');
     Route::get('/gallery/raw/{blob}', [GalleryBlobController::class, 'raw'])->middleware('throttle:3000,1')->name('gallery.raw');
     Route::post('/gallery/raw-batch', [GalleryBlobController::class, 'rawBatch'])->middleware('throttle:3000,1')->name('gallery.raw-batch');
     // Generous limit: emptying a large trash frees hundreds of blobs at once, and
@@ -471,10 +472,10 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/usage', [SharedFolderBlobController::class, 'usage'])->name('usage');
         Route::post('/reconcile', [SharedFolderBlobController::class, 'reconcile'])->middleware('throttle:120,1')->name('reconcile');
         Route::post('/upload', [SharedFolderBlobController::class, 'upload'])->middleware('throttle:1200,1')->name('upload');
-        Route::post('/upload/init', [SharedFolderBlobController::class, 'chunkInit'])->middleware('throttle:600,1')->name('upload.init');
-        Route::post('/upload/part', [SharedFolderBlobController::class, 'chunkPart'])->middleware('throttle:6000,1')->name('upload.part');
-        Route::post('/upload/complete', [SharedFolderBlobController::class, 'chunkComplete'])->middleware('throttle:600,1')->name('upload.complete');
-        Route::post('/upload/abort', [SharedFolderBlobController::class, 'chunkAbort'])->middleware('throttle:600,1')->name('upload.abort');
+        Route::post('/upload/init', [SharedFolderBlobController::class, 'chunkInit'])->middleware(['module:files', 'throttle:600,1'])->name('upload.init');
+        Route::post('/upload/part', [SharedFolderBlobController::class, 'chunkPart'])->middleware(['module:files', 'throttle:6000,1'])->name('upload.part');
+        Route::post('/upload/complete', [SharedFolderBlobController::class, 'chunkComplete'])->middleware(['module:files', 'throttle:600,1'])->name('upload.complete');
+        Route::post('/upload/abort', [SharedFolderBlobController::class, 'chunkAbort'])->middleware(['module:files', 'throttle:600,1'])->name('upload.abort');
         Route::get('/raw/{blob}', [SharedFolderBlobController::class, 'raw'])->middleware('throttle:3000,1')->name('raw');
         Route::delete('/{blob}', [SharedFolderBlobController::class, 'deleteBlob'])->middleware('throttle:3000,1')->name('destroy');
     });

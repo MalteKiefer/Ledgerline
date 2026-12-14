@@ -57,7 +57,7 @@ class DiskMirror
         // half-finished mirror leaves no orphaned blobs at the destination.
         $written = [];
         try {
-            foreach ($sourceSet as $key => $_) {
+            foreach ($sourceSet as $key => $size) {
                 if (isset($existing[$key])) {
                     continue; // immutable blob already mirrored → skip (no size() HEAD)
                 }
@@ -65,8 +65,10 @@ class DiskMirror
                 if ($read === null) {
                     throw new \RuntimeException('Could not read a listed mirror object.');
                 }
-                $dest->writeStream($destPrefix.'/'.$key, $read);
-                if (is_resource($read)) {
+                try {
+                    $chunks = BackupArtifact::read($read, is_int($size) ? $size : $disk->size($key));
+                    ArchiveUpload::send($dest, $destPrefix.'/'.$key, $chunks, $checkCancel ?? static fn () => null);
+                } finally {
                     fclose($read);
                 }
                 $written[] = $destPrefix.'/'.$key;
@@ -138,8 +140,10 @@ class DiskMirror
 
                     continue;
                 }
-                $dest->writeStream($destPrefix.'/'.$key, $read);
-                if (is_resource($read)) {
+                try {
+                    $chunks = BackupArtifact::read($read, $disk->size($key));
+                    ArchiveUpload::send($dest, $destPrefix.'/'.$key, $chunks, $checkCancel ?? static fn () => null);
+                } finally {
                     fclose($read);
                 }
                 $written[] = $destPrefix.'/'.$key;

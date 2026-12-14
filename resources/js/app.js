@@ -1,3 +1,4 @@
+import './shared/secret-link';
 import Alpine from 'alpinejs';
 import intersect from '@alpinejs/intersect';
 import { Vault, ShareCrypto } from './vault';

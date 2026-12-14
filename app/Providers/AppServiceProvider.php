@@ -27,7 +27,18 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Laravel Cloud replaces the entire named disk at bootstrap. Apply the
+        // vault's transfer policy after that, keeping Cloud's credentials and endpoint.
+        $disk = config('files.disk');
+        if (is_string($disk) && config("filesystems.disks.$disk.driver") === 's3') {
+            $key = "filesystems.disks.$disk";
+            config([
+                "$key.stream_reads" => true,
+                "$key.throw" => true,
+                "$key.request_checksum_calculation" => config("$key.request_checksum_calculation", 'when_required'),
+                "$key.response_checksum_validation" => config("$key.response_checksum_validation", 'when_required'),
+            ]);
+        }
     }
 
     /**

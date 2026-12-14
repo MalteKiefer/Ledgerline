@@ -51,12 +51,13 @@ return [
 
         's3' => [
             'driver' => 's3',
+            'stream_reads' => true,
             'key' => env('AWS_ACCESS_KEY_ID'),
             'secret' => Secret::get('AWS_SECRET_ACCESS_KEY'),
-            'region' => env('AWS_DEFAULT_REGION'),
+            'region' => env('AWS_DEFAULT_REGION', env('AWS_REGION')),
             'bucket' => env('AWS_BUCKET'),
             'url' => env('AWS_URL'),
-            'endpoint' => env('AWS_ENDPOINT'),
+            'endpoint' => env('AWS_ENDPOINT', env('AWS_ENDPOINT_URL')),
             'use_path_style_endpoint' => env('AWS_USE_PATH_STYLE_ENDPOINT', false),
             'throw' => false,
             'report' => false,
@@ -64,19 +65,20 @@ return [
 
         // Private, S3-compatible object storage for uploaded files. MinIO in
         // local development; Cloudflare R2 / S3 in production. The FILES_S3_*
-        // variables take precedence, falling back to the standard AWS_* set so
-        // a Laravel Cloud R2 bucket (which provides AWS_*) works unchanged.
+        // variables take precedence over AWS_*. Cloud can also inject a named
+        // S3 disk at bootstrap, replacing the whole disk configuration.
         //
         // No object ACL/visibility is set: R2 rejects S3 ACLs, and files are
         // never publicly listable — every download streams through the app
         // behind team authorization, so the bucket stays private.
         'files' => [
             'driver' => 's3',
+            'stream_reads' => true,
             'key' => env('FILES_S3_KEY', env('AWS_ACCESS_KEY_ID')),
             'secret' => Secret::get('FILES_S3_SECRET', Secret::get('AWS_SECRET_ACCESS_KEY')),
             'region' => env('FILES_S3_REGION', env('AWS_DEFAULT_REGION', 'auto')),
             'bucket' => env('FILES_S3_BUCKET', env('AWS_BUCKET')),
-            'endpoint' => env('FILES_S3_ENDPOINT', env('AWS_ENDPOINT')),
+            'endpoint' => env('FILES_S3_ENDPOINT', env('AWS_ENDPOINT', env('AWS_ENDPOINT_URL'))),
             'use_path_style_endpoint' => env('FILES_S3_USE_PATH_STYLE', env('AWS_USE_PATH_STYLE_ENDPOINT', true)),
             // aws-sdk-php >= 3.337 sends integrity checksums (x-amz-checksum-*)
             // by default, which several S3-compatible providers (Hetzner Object

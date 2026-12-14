@@ -1,13 +1,13 @@
 <x-layouts.guest :title="__('auth_ui.invite_title')">
     <div class="ll-card">
         <h1 class="text-center text-xl font-semibold text-gray-900 dark:text-gray-100">{{ __('auth_ui.invite_title') }}</h1>
-        <p class="mt-2 text-center text-sm text-gray-500 dark:text-gray-400">{{ __('auth_ui.invite_subtitle', ['email' => $email]) }}</p>
+        <p class="mt-2 text-center text-sm text-gray-500 dark:text-gray-400" data-link-subtitle></p>
 
-        @if ($errors->any())
-            <x-alert variant="error" class="mt-4" role="alert">{{ $errors->first() }}</x-alert>
-        @endif
+        <x-alert variant="error" class="mt-4" role="alert" data-link-error hidden></x-alert>
 
-        <form method="POST" action="{{ route('invite.store', ['invite' => $invite->id, 'token' => $token]) }}" class="mt-6 space-y-4">
+        <form method="POST" hidden class="mt-6 space-y-4"
+              action="{{ route('invite.store', $invite) }}" data-secret-link="{{ route('invite.check', $invite) }}" data-success="{{ route('dashboard') }}"
+              data-invalid="{{ __('auth_ui.invite_invalid') }}" data-failure="{{ __('vault.err_generic') }}">
             @csrf
             <div>
                 <label for="password" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{{ __('auth_ui.password') }}</label>

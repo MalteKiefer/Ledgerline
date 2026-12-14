@@ -10,10 +10,13 @@ use App\Models\InviteLink;
 use App\Models\User;
 use App\Notifications\InviteLinkNotification;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Mail-independent invite / password-reset links. An admin generates a link (chosen
@@ -39,7 +42,7 @@ class InviteLinkController extends Controller
             'created_by' => $this->requireUser($request)->id,
         ])->save();
 
-        $url = route('invite.show', ['invite' => $link->id, 'token' => $token]);
+        $url = route('invite.show', $link).'#token='.rawurlencode($token);
 
         AuditLog::record('user.invite_link_created', null, [
             'user_id' => $user->id,
@@ -53,50 +56,53 @@ class InviteLinkController extends Controller
             $sent = true;
         }
 
-        // The plaintext URL is shown once so the admin can copy it. It is never
-        // stored (only the token hash is) and never logged.
+        // Flash once for copying. Only the digest belongs in the invitation row.
         return back()->with('invite_url', $url)->with('invite_sent', $sent);
     }
 
-    /** Public: show the set-password form if the token is valid. */
-    public function show(Request $request, InviteLink $invite, string $token): View|RedirectResponse
+    public function show(string $invite): View
     {
-        $user = $invite->user;
-        if ($user === null || ! $invite->matches($token) || ! $invite->isValid()) {
-            return redirect()->route('login')->withErrors(['email' => __('auth_ui.invite_invalid')]);
-        }
-
-        return view('auth.invite', [
-            'invite' => $invite,
-            'token' => $token,
-            'email' => $user->email,
-        ]);
+        return view('auth.invite', compact('invite'));
     }
 
-    /** Public: consume the link — set the password, sign the user in. */
-    public function store(Request $request, InviteLink $invite, string $token): RedirectResponse
+    public function check(Request $request, InviteLink $invite): JsonResponse
     {
-        $user = $invite->user;
-        if ($user === null || ! $invite->matches($token) || ! $invite->isValid()) {
-            return redirect()->route('login')->withErrors(['email' => __('auth_ui.invite_invalid')]);
+        $user = $this->recipient($request, $invite);
+
+        return response()->json(['subtitle' => __('auth_ui.invite_subtitle', ['email' => $user->email])])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function recipient(Request $request, InviteLink $link): User
+    {
+        $token = $request->post('token');
+        if (! is_string($token) || ! $link->matches($token) || ! $link->isValid() || $link->user === null) {
+            throw ValidationException::withMessages(['token' => __('auth_ui.invite_invalid')]);
         }
 
-        $request->validate([
-            'password' => ['required', 'string', 'min:12', 'confirmed'],
-        ]);
+        return $link->user;
+    }
 
-        $user->forceFill([
-            'password' => Hash::make($request->string('password')->value()),
-            'email_verified_at' => $user->email_verified_at ?? now(),
-        ])->save();
+    public function store(Request $request, string $invite): JsonResponse|RedirectResponse
+    {
+        $request->validate(['password' => ['required', 'string', 'min:12', 'confirmed']]);
 
-        $invite->forceFill(['used_at' => now()])->save();
+        $user = DB::transaction(function () use ($request, $invite): User {
+            $link = InviteLink::whereKey($invite)->lockForUpdate()->firstOrFail();
+            $user = $this->recipient($request, $link);
+            $user->forceFill([
+                'password' => Hash::make($request->string('password')->value()),
+                'email_verified_at' => $user->email_verified_at ?? now(),
+            ])->save();
+            $link->forceFill(['used_at' => now()])->save();
+            AuditLog::record('user.invite_link_used', null, ['user_id' => $user->id]);
 
-        AuditLog::record('user.invite_link_used', null, ['user_id' => $user->id]);
+            return $user;
+        });
 
         Auth::login($user);
         $request->session()->regenerate();
 
-        return redirect()->route('dashboard');
+        return $request->expectsJson() ? response()->json(['ok' => true]) : redirect()->route('dashboard');
     }
 }

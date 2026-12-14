@@ -19,11 +19,6 @@ final class GallerySource extends DiskArchiveSource implements MirrorableSource
         return 'gallery';
     }
 
-    protected function name(): string
-    {
-        return 'gallery';
-    }
-
     public function diskPrefix(): string
     {
         return 'gallery';

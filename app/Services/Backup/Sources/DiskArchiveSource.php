@@ -5,84 +5,78 @@ declare(strict_types=1);
 namespace App\Services\Backup\Sources;
 
 use App\Services\Backup\BackupArtifact;
+use App\Services\Backup\BackupFailure;
 use App\Support\ArchiveName;
 use App\Support\BlobStore;
-use PharData;
-use RuntimeException;
+use Generator;
 
-/**
- * Archives every object under a prefix of the files disk into a gzipped tar.
- *
- * Files are streamed from the (possibly remote) disk into a local staging
- * directory preserving their relative paths, then packed — so memory stays
- * bounded regardless of how many objects or how large they are.
- */
+/** Write regular USTAR entries directly from the blob disk, followed by two zero blocks. */
 abstract class DiskArchiveSource implements BackupSource
 {
-    /** Disk path prefix to archive (e.g. "files", "photos"). */
     abstract protected function prefix(): string;
 
-    /** Base name for the produced archive (e.g. "files", "gallery"). */
-    abstract protected function name(): string;
-
     /** @param  array<string, int>|null  $files */
-    public function build(string $workDir, ?array $files = null): BackupArtifact
+    public function build(?array $files = null): BackupArtifact
     {
-        $disk = BlobStore::disk();
-        $staging = $workDir.'/'.$this->name();
-        $this->makeDir($staging);
-
-        $staged = 0;
-        $files ??= array_fill_keys($disk->allFiles($this->prefix()), null);
-        foreach ($files as $file => $expectedSize) {
-            // Object keys come from the disk; refuse any that would escape the
-            // staging directory (defence-in-depth against a crafted key).
-            $real = ArchiveName::safe($staging, $file);
-            $this->makeDir(dirname($real));
-            $read = $disk->readStream($file);
-            if ($read === null) {
-                throw new RuntimeException('Could not read '.$file.' for backup.');
-            }
-            $write = fopen($real, 'wb');
-            if ($write === false) {
-                fclose($read);
-                throw new RuntimeException('Could not stage '.$file.' for backup.');
-            }
-            $copied = stream_copy_to_stream($read, $write);
-            fclose($write);
-            fclose($read);
-            if ($copied === false || ($expectedSize !== null && $copied !== $expectedSize)) {
-                throw new RuntimeException('Failed to copy '.$file.' into the archive.');
-            }
-            $staged++;
-        }
-
-        // PharData refuses to build from an empty directory, so an empty source
-        // (e.g. a files disk with nothing yet) would throw. Stage a marker so the
-        // archive is always valid — restore just ignores it.
-        if ($staged === 0) {
-            file_put_contents($staging.'/.ledgerline-empty', "This backup source was empty at backup time.\n");
-        }
-
-        $tarPath = $workDir.'/'.$this->name().'.tar';
-        $archive = new PharData($tarPath);
-        $archive->buildFromDirectory($staging);
-        $archive->compress(\Phar::GZ);
-        unset($archive);
-
-        $gzPath = $tarPath.'.gz';
-        if (! is_file($gzPath)) {
-            throw new RuntimeException('Failed to compress archive for '.$this->name().'.');
-        }
-        @unlink($tarPath);
-
-        return new BackupArtifact($gzPath, 'tar.gz');
+        return new BackupArtifact($this->tar($files), 'tar.gz');
     }
 
-    private function makeDir(string $dir): void
+    /**
+     * @param  array<string, int>|null  $files
+     * @return Generator<int, string>
+     */
+    private function tar(?array $files): Generator
     {
-        if (! is_dir($dir) && ! mkdir($dir, 0700, true) && ! is_dir($dir)) {
-            throw new RuntimeException('Could not create staging directory: '.$dir);
+        $disk = BlobStore::disk();
+        $files ??= array_fill_keys($disk->allFiles($this->prefix()), null);
+        foreach ($files as $file => $expected) {
+            ArchiveName::safe('', $file);
+            if (! str_starts_with($file, $this->prefix().'/')) {
+                throw new BackupFailure('Unexpected archive entry prefix.');
+            }
+            $size = $expected ?? $disk->size($file);
+            yield $this->header($file, $size);
+            $read = $disk->readStream($file);
+            if ($read === null) {
+                throw new BackupFailure('Could not open source object.');
+            }
+            try {
+                yield from BackupArtifact::read($read, $size);
+            } finally {
+                fclose($read);
+            }
+            if ($size % 512 !== 0) {
+                yield str_repeat("\0", 512 - $size % 512);
+            }
         }
+        if ($files === []) {
+            yield $this->header('.ledgerline-empty', 0);
+        }
+        yield str_repeat("\0", 1024);
+    }
+
+    private function header(string $file, int $size): string
+    {
+        $prefix = '';
+        if (strlen($file) > 100) {
+            $split = strrpos(substr($file, 0, 156), '/');
+            if ($split === false || strlen($file) - $split - 1 > 100) {
+                throw new BackupFailure('Object name exceeds the tar path limit.');
+            }
+            $prefix = substr($file, 0, $split);
+            $file = substr($file, $split + 1);
+        }
+
+        // GNU base-256 is needed for an individual object of 8 GiB or more.
+        $length = $size < 8589934592 ? sprintf("%011o\0", $size) : "\x80\0\0\0".pack('J', $size);
+        $header = pack('a100a8a8a8a12a12a8a1a100a6a2a32a32a8a8a155a12',
+            $file, '0000600', '0000000', '0000000', $length, sprintf('%011o', time()),
+            '        ', '0', '', 'ustar', '00', '', '', '0000000', '0000000', $prefix, '');
+        $sum = 0;
+        for ($i = 0; $i < 512; $i++) {
+            $sum += ord($header[$i]);
+        }
+
+        return substr_replace($header, sprintf("%06o\0 ", $sum), 148, 8);
     }
 }

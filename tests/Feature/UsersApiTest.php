@@ -367,7 +367,7 @@ class UsersApiTest extends TestCase
         $resp->assertJsonStructure(['url', 'expires_at', 'sent']);
         $url = $resp->json('url');
         $this->assertIsString($url);
-        $this->assertStringContainsString('invite', $url);
+        $this->assertMatchesRegularExpression('~/invite/[0-9]+#token=[A-Za-z0-9]{48}$~D', $url);
         $this->assertFalse((bool) $resp->json('sent'));
         $this->assertDatabaseCount('invite_links', 1);
     }

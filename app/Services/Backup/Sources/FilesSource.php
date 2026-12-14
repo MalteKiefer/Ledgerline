@@ -6,19 +6,10 @@ namespace App\Services\Backup\Sources;
 
 use App\Models\FileBlob;
 
-/**
- * Archives the stored files (the "files/" prefix on the files disk). Files are
- * plain (unencrypted) now, so the archive can optionally be encrypted by the
- * backup job like the database dump.
- */
+/** Archive the client-encrypted blobs under the files/ prefix. */
 final class FilesSource extends DiskArchiveSource implements MirrorableSource
 {
     protected function prefix(): string
-    {
-        return 'files';
-    }
-
-    protected function name(): string
     {
         return 'files';
     }

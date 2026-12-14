@@ -1,0 +1,192 @@
+// End-to-end test of the production asset bundle. Never connects to a deployed site.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, writeFileSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+import { chromium } from 'playwright-core';
+
+assert(existsSync('public/build/manifest.json') && !existsSync('public/hot'), 'Build assets and stop Vite before testing');
+const temp = mkdtempSync(join(tmpdir(), 'ledgerline-browser-'));
+const storage = join(temp, 'storage');
+const database = join(temp, 'test.sqlite');
+const listener = createServer().listen(0, '127.0.0.1');
+await once(listener, 'listening');
+const address = '127.0.0.1:' + listener.address().port;
+listener.close();
+const baseURL = 'http://' + address;
+const password = randomBytes(24).toString('hex');
+const phrase = randomBytes(24).toString('hex');
+const note = 'canary-' + randomBytes(20).toString('hex');
+const env = {
+    PATH: process.env.PATH, HOME: temp, APP_URL: baseURL, APP_ENV: 'production', APP_DEBUG: 'false',
+    APP_KEY: 'base64:' + randomBytes(32).toString('base64'), APP_CONFIG_CACHE: temp + '/config.php',
+    APP_ROUTES_CACHE: temp + '/routes.php', LARAVEL_STORAGE_PATH: storage, DB_CONNECTION: 'sqlite',
+    DB_DATABASE: database, DB_URL: '', QUEUE_CONNECTION: 'sync', CACHE_STORE: 'file', FILES_DISK: 'local',
+    SESSION_DRIVER: 'file', SESSION_ENCRYPT: 'true', SESSION_SECURE_COOKIE: 'false', MAIL_MAILER: 'array',
+    LOG_CHANNEL: 'single', BROWSER_TEST_PASSWORD: password,
+};
+const endpoint = process.env.LEDGERLINE_TEST_S3_ENDPOINT;
+if (endpoint) {
+    assert.match(endpoint, /^http:\/\/127\.0\.0\.1:\d+$/);
+    Object.assign(env, {
+        FILES_DISK: 'files', FILES_S3_ENDPOINT: endpoint, FILES_S3_BUCKET: 'll-browser',
+        FILES_S3_KEY: 'testing', FILES_S3_SECRET: 'testing', FILES_S3_REGION: 'us-east-1', FILES_S3_USE_PATH_STYLE: 'true',
+    });
+}
+let server, browser;
+try {
+    for (const dir of ['app/private', 'logs', 'framework/cache/data', 'framework/sessions', 'framework/views']) {
+        mkdirSync(join(storage, dir), { recursive: true });
+    }
+    writeFileSync(database, '');
+    const php = args => execFileSync('php', ['-d', 'variables_order=EGPCS', ...args], {env, encoding: 'utf8'});
+    php(['artisan', 'migrate', '--force']);
+    const links = JSON.parse(php(['-r', String.raw`
+        require 'vendor/autoload.php';
+        $app = require 'bootstrap/app.php';
+        $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        App\Models\User::factory()->admin()->create(['email'=>'browser@example.test','password'=>getenv('BROWSER_TEST_PASSWORD')]);
+        $user = App\Models\User::factory()->create();
+        $reset = Illuminate\Support\Facades\Password::createToken($user);
+        $token = App\Models\InviteLink::newToken();
+        $link = new App\Models\InviteLink;
+        $link->forceFill(['user_id'=>App\Models\User::factory()->create()->id,
+             'token_hash'=>App\Models\InviteLink::hashToken($token),'expires_at'=>now()->addDay()])->save();
+        echo json_encode([
+            (new Illuminate\Auth\Notifications\ResetPassword($reset))->toMail($user)->actionUrl,
+            route('invite.show',$link).'#token='.$token,
+        ]);
+    `]));
+    server = spawn('php', ['-d', 'variables_order=EGPCS', '-d', 'upload_max_filesize=80M', '-d', 'post_max_size=82M',
+        '-S', address, resolve('vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php')],
+        {cwd: 'public', env, stdio: 'ignore'});
+    browser = await chromium.launch({channel: 'chrome', headless: true});
+    const context = await browser.newContext({baseURL, serviceWorkers: 'block'});
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    const secrets = [note, phrase];
+    await context.route('**/*', route => {
+        const req = route.request();
+        if (new URL(req.url()).origin !== baseURL) {
+            errors.push('external request');
+            return route.abort();
+        }
+        if (secrets.some(secret => req.url().includes(secret) || req.postDataBuffer()?.includes(secret))) errors.push('cleartext request');
+        return route.continue();
+    });
+    page.on('pageerror', e => errors.push('browser error: ' + e.name + ' ' + e.message.slice(0,95)));
+    page.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + new URL(r.url()).pathname); });
+    const check = () => assert.deepEqual(errors, []);
+    const visit = async path => {
+        const res = await page.goto(path, {waitUntil:'load'});
+        assert(res.ok() && new URL(res.url()).pathname === path, 'Unexpected response for ' + path);
+        await page.waitForFunction(() => window.Alpine?.store('vault')?.ready);
+        check();
+    };
+    const tokens = links.map(url => new URLSearchParams(new URL(url).hash.slice(1)).get('token'));
+    context.on('request', req => {
+        if (tokens.some(token => req.url().includes(token))) errors.push('token in URL');
+    });
+    const auth = await context.newPage();
+    auth.setDefaultTimeout(12000);
+    for (const [i, url] of links.entries()) {
+        await auth.goto(url);
+        await auth.fill('form[data-secret-link] #password', password + 'Aa1!');
+        assert(!new URL(auth.url()).hash);
+        await auth.fill('#password_confirmation', password + 'Aa1!');
+        await auth.click('form[data-secret-link] button[type=submit]');
+        await auth.waitForURL(i ? '**/dashboard' : '**/login');
+        check();
+    }
+    await auth.close();
+    await context.clearCookies();
+    await page.goto('/login');
+    await page.fill('#email', 'browser@example.test');
+    await page.fill('#password', password);
+    await page.click('button[type=submit]');
+    await page.waitForURL('**/dashboard');
+    check();
+    const modal = page.locator('[role=dialog]:visible');
+    await modal.locator('[x-model=pass]').fill(phrase);
+    await modal.locator('[x-model=pass2]').fill(phrase);
+    await modal.locator('button').last().click();
+    const recovery = await modal.locator('pre').innerText();
+    assert.equal(recovery.replace(/\s/g, '').length, 64);
+    secrets.push(recovery);
+    await modal.locator('button').last().click();
+    await visit('/notes');
+    await page.waitForFunction(() => window.LLNotesStore.loaded);
+    await page.locator('[\\@click="newNote()"]:visible').first().click();
+    await page.locator('textarea[x-model="current.content"]:visible').fill(note);
+    assert(await page.evaluate(() => window.LLNotesStore.flush()));
+    await visit('/files');
+    await page.waitForFunction(() => window.LLFilesStore.loaded);
+    const file = Buffer.alloc(9 * 1024 * 1024, note);
+    const stored = page.waitForResponse(r => r.url().endsWith('/files/store') && r.request().method() === 'PUT');
+    await page.locator('input[type=file][multiple]').first().setInputFiles({ name:note + '.txt', mimeType:'text/plain', buffer:file });
+    assert((await stored).ok());
+    await visit('/files');
+    await page.waitForFunction(text => window.LLFilesStore.data?.files.some(item => item.name === text + '.txt'), note);
+    await visit('/gallery');
+    await page.waitForFunction(() => window.LLGalleryStore.loaded);
+    const png = await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.getContext('2d').fillRect(0,0,120,120);
+        return canvas.toDataURL().split(',')[1];
+    });
+    const photoSaved = page.waitForResponse(r => r.url().endsWith('/gallery/store') && r.request().method() === 'PUT');
+    await page.locator('input[type=file][multiple]').first().setInputFiles({
+        name:note + '.png', mimeType:'image/png', buffer:Buffer.concat([Buffer.from(png,'base64'),file]),
+    });
+    assert((await photoSaved).ok());
+    await visit('/gallery');
+    await page.waitForFunction(text => window.LLGalleryStore.data?.photos.some(item => item.name === text + '.png' && item.originalRef), note);
+    for (const path of ['/dashboard','/files','/gallery','/passwords','/todos','/bookmarks','/contacts','/mail',
+        '/finance','/health','/explore','/calendar','/profile/calendar','/profile/mail-keys','/profile/encryption','/settings/backup']) {
+        console.log('Checking', path);
+        await visit(path);
+        assert(await page.evaluate(() => window.Vault.unlocked()), 'Unexpected lock on ' + path);
+        await page.waitForLoadState('networkidle');
+        check();
+    }
+    await visit('/notes');
+    await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);
+    const second = await context.newPage();
+    await second.goto(baseURL + '/notes');
+    await second.waitForFunction(() => window.Alpine?.store('vault')?.ready);
+    await second.evaluate(() => { window.Vault.lock(); });
+    await page.waitForFunction(() => window.Alpine?.store('vault')?.ready && !window.Vault.unlocked());
+    assert(!await page.evaluate(() => !!window.LLNotesStore.data));
+    check();
+    await second.close();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('vault-recover')));
+    await modal.locator('textarea[x-model=code]').fill(recovery);
+    await modal.locator('button').last().click();
+    const replacement = randomBytes(24).toString('hex');
+    secrets.push(replacement);
+    await modal.locator('[x-model=pass]').fill(replacement);
+    await modal.locator('[x-model=pass2]').fill(replacement);
+    await modal.locator('button').last().click();
+    const rotated = await modal.locator('pre').innerText();
+    assert.notEqual(rotated, recovery);
+    secrets.push(rotated);
+    await modal.locator('button').last().click();
+    await visit('/notes');
+    await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);
+    check();
+    for (const file of readdirSync(temp,{recursive:true,withFileTypes:true})) {
+        if (!file.isFile()) continue;
+        const contents = readFileSync(join(file.parentPath, file.name));
+        assert(!secrets.some(value => contents.includes(value)), 'Cleartext found in server data');
+    }
+    console.log('Browser checks passed');
+} finally {
+    await browser?.close();
+    server?.kill();
+    rmSync(temp,{force:true,recursive:true});
+}

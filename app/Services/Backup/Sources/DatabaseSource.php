@@ -6,146 +6,118 @@ namespace App\Services\Backup\Sources;
 
 use App\Services\Backup\BackupArtifact;
 use App\Services\Backup\BackupFailure;
-use RuntimeException;
-use Spatie\DbDumper\Compressors\GzipCompressor;
-use Spatie\DbDumper\Databases\MySql;
-use Spatie\DbDumper\Databases\PostgreSql;
+use Generator;
+use Illuminate\Support\ConfigurationUrlParser;
 
-/**
- * Dumps the application database to a gzipped SQL file (or, for SQLite, a
- * gzipped copy of the database file). The dump contains ALL data: the sealed
- * zero-knowledge manifest rows are ciphertext, but the non-ZK rows
- * (blob-ownership ledgers, user + workspace settings) and — critically — the
- * wrapped-vault-key material are present in plaintext (the latter is an offline
- * passphrase-cracking oracle). An operator opting out of encryption must
- * protect the destination as carefully as the live database.
- */
 final class DatabaseSource implements BackupSource
 {
-    public function build(string $workDir): BackupArtifact
+    public function build(): BackupArtifact
     {
-        $connection = config('database.default');
-        $connection = is_string($connection) ? $connection : '';
-        $rawConfig = config("database.connections.{$connection}");
-        if (! is_array($rawConfig)) {
-            throw new RuntimeException("No database connection configured for backup: {$connection}");
+        $name = config('database.default');
+        $config = $this->connection(is_string($name) ? $name : '');
+        $driver = $config['driver'] ?? null;
+        if ($driver === 'pgsql' && $name === 'pgsql' && config('database.connections.pgsql-unpooled') !== null) {
+            $config = $this->connection('pgsql-unpooled');
+            if (($config['driver'] ?? null) !== 'pgsql') {
+                throw new BackupFailure('Invalid unpooled PostgreSQL connection.');
+            }
         }
-        $config = [];
-        foreach ($rawConfig as $key => $value) {
-            $config[(string) $key] = $value;
+        $database = $config['database'] ?? null;
+        if (! is_string($database) || $database === '') {
+            throw new BackupFailure('Missing database name.');
         }
-        $driver = is_string($config['driver'] ?? null) ? $config['driver'] : '';
-
-        return match ($driver) {
-            'sqlite' => $this->dumpSqlite($config, $workDir),
-            'mysql', 'mariadb' => $this->dumpWithDumper($this->mysql($config), $workDir),
-            'pgsql' => $this->dumpWithDumper($this->postgres($config), $workDir),
-            default => throw new RuntimeException("Unsupported database driver for backup: {$driver}"),
-        };
-    }
-
-    private function dumpWithDumper(MySql|PostgreSql $dumper, string $workDir): BackupArtifact
-    {
-        $path = $workDir.'/database.sql.gz';
-        try {
-            $dumper->useCompressor(new GzipCompressor)->dumpToFile($path);
-        } catch (\Throwable) {
-            // The dumper shells out to pg_dump/mysqldump (+ gzip). Turn the raw
-            // "command not found" into an actionable message.
-            throw new BackupFailure(
-                'Database dump failed. Ensure the client tools (pg_dump/mysqldump and gzip) are installed on the server.',
-            );
+        if ($driver === 'sqlite') {
+            return new BackupArtifact($this->sqlite($database), 'sqlite.gz');
+        }
+        if (! in_array($driver, ['pgsql', 'mysql', 'mariadb'], true)) {
+            throw new BackupFailure('Unsupported database driver.');
         }
 
-        return new BackupArtifact($path, 'sql.gz');
-    }
-
-    /**
-     * @param  array<string, mixed>  $config
-     */
-    private function dumpSqlite(array $config, string $workDir): BackupArtifact
-    {
-        $db = $config['database'] ?? '';
-        if (! is_string($db) || ! is_file($db)) {
-            throw new RuntimeException('SQLite database file not found for backup.');
+        $pg = $driver === 'pgsql';
+        $command = $pg ? ['pg_dump', '--no-owner', '--no-acl', '--no-password'] : ['mysqldump', '--single-transaction', '--quick'];
+        foreach (['host' => 'host', 'port' => 'port', 'username' => $pg ? 'username' : 'user'] as $field => $flag) {
+            $value = $config[$field] ?? null;
+            if (is_scalar($value) && (string) $value !== '') {
+                $command[] = '--'.$flag.'='.$value;
+            }
         }
-        $path = $workDir.'/database.sqlite.gz';
-        $in = fopen($db, 'rb');
-        if ($in === false) {
-            throw new RuntimeException('Could not open the SQLite database for backup.');
-        }
-        $out = gzopen($path, 'wb9');
-        if ($out === false) {
-            fclose($in);
-            throw new RuntimeException('Could not open the backup archive for writing.');
-        }
-        try {
-            while (! feof($in)) {
-                $chunk = fread($in, 262144);
-                if ($chunk === false) {
-                    throw new RuntimeException('Error reading the SQLite database during backup.');
-                }
-                if ($chunk !== '' && gzwrite($out, $chunk) === 0) {
-                    throw new RuntimeException('Error writing the SQLite backup (disk full?).');
+        $command[] = '--';
+        $command[] = $database;
+        $password = $config['password'] ?? '';
+        $env = [$pg ? 'PGPASSWORD' : 'MYSQL_PWD' => is_string($password) ? $password : ''];
+        if ($pg) {
+            foreach (['sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'sslcrl', 'channel_binding'] as $setting) {
+                if (is_string($config[$setting] ?? null) && $config[$setting] !== '') {
+                    $env['PG'.strtoupper(str_replace('_', '', $setting))] = $config[$setting];
                 }
             }
-        } finally {
-            fclose($in);
-            gzclose($out);
         }
 
-        return new BackupArtifact($path, 'sqlite.gz');
+        return new BackupArtifact($this->dump($command, $env), 'sql.gz');
     }
 
-    /**
-     * @param  array<string, mixed>  $c
-     */
-    private function mysql(array $c): MySql
+    /** @return array<string, mixed> */
+    private function connection(string $name): array
     {
-        return MySql::create()
-            ->setHost($this->str($c, 'host', '127.0.0.1'))
-            ->setPort($this->int($c, 'port', 3306))
-            ->setDbName($this->str($c, 'database', ''))
-            ->setUserName($this->str($c, 'username', ''))
-            ->setPassword($this->str($c, 'password', ''));
+        $raw = config('database.connections.'.$name);
+        if (! is_array($raw) && ! is_string($raw)) {
+            throw new BackupFailure('Invalid database configuration.');
+        }
+
+        return (new ConfigurationUrlParser)->parseConfiguration(is_array($raw)
+            ? array_filter($raw, 'is_string', ARRAY_FILTER_USE_KEY)
+            : $raw);
     }
 
-    /**
-     * @param  array<string, mixed>  $c
-     */
-    private function postgres(array $c): PostgreSql
+    /** @return Generator<int, string> */
+    private function sqlite(string $path): Generator
     {
-        return PostgreSql::create()
-            ->setHost($this->str($c, 'host', '127.0.0.1'))
-            ->setPort($this->int($c, 'port', 5432))
-            ->setDbName($this->str($c, 'database', ''))
-            ->setUserName($this->str($c, 'username', ''))
-            ->setPassword($this->str($c, 'password', ''));
+        $in = is_file($path) ? fopen($path, 'rb') : false;
+        if ($in === false) {
+            throw new BackupFailure('SQLite database file not found.');
+        }
+        try {
+            yield from BackupArtifact::read($in);
+        } finally {
+            fclose($in);
+        }
     }
 
     /**
-     * Narrow a mixed connection-config value to a string, falling back to the
-     * given default when the key is absent or non-string.
+     * Direct argv execution, no shell and no password on the command line.
+     * Drain stdout with backpressure. Driver stderr may include credentials.
      *
-     * @param  array<string, mixed>  $c
+     * @param  array<string, string>  $env
+     * @param  list<string>  $command
+     * @return Generator<int, string>
      */
-    private function str(array $c, string $key, string $default): string
+    private function dump(array $command, #[\SensitiveParameter] array $env): Generator
     {
-        $v = $c[$key] ?? null;
-
-        return is_string($v) ? $v : $default;
-    }
-
-    /**
-     * Narrow a mixed connection-config value to an int, accepting numeric
-     * strings (config ports are commonly strings), else the given default.
-     *
-     * @param  array<string, mixed>  $c
-     */
-    private function int(array $c, string $key, int $default): int
-    {
-        $v = $c[$key] ?? null;
-
-        return is_numeric($v) ? (int) $v : $default;
+        $process = proc_open($command, [
+            0 => ['file', '/dev/null', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['file', '/dev/null', 'w'],
+        ], $pipes, null, $env + ['PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin']);
+        if (! is_resource($process)) {
+            throw new BackupFailure('Could not start the database dump.');
+        }
+        $finished = false;
+        $bytes = 0;
+        try {
+            foreach (BackupArtifact::read($pipes[1]) as $chunk) {
+                $bytes += strlen($chunk);
+                yield $chunk;
+            }
+            $finished = true;
+        } finally {
+            fclose($pipes[1]);
+            if (! $finished) {
+                proc_terminate($process);
+            }
+            $exit = proc_close($process);
+        }
+        if ($exit !== 0 || $bytes === 0) {
+            throw new BackupFailure('Database dump failed. Check client tools and database access.');
+        }
     }
 }

@@ -7,7 +7,6 @@ namespace App\Services\Backup;
 use App\Models\BackupDestination;
 use App\Support\OutboundUrl;
 use Aws\S3\S3Client;
-use League\Flysystem\AwsS3V3\AwsS3V3Adapter;
 use League\Flysystem\Filesystem;
 use League\Flysystem\PhpseclibV3\SftpAdapter;
 use League\Flysystem\PhpseclibV3\SftpConnectionProvider;
@@ -35,8 +34,11 @@ class BackupDestinationFactory
      */
     public function makeFromParts(string $driver, array $c): Filesystem
     {
+        if (in_array($driver, ['s3', 'b2'], true)) {
+            return $this->s3($c);
+        }
+
         return new Filesystem(match ($driver) {
-            's3', 'b2' => $this->s3($c),
             'sftp' => $this->sftp($c),
             'webdav' => $this->webdav($c),
             default => throw new RuntimeException("Unknown backup driver: {$driver}"),
@@ -91,7 +93,7 @@ class BackupDestinationFactory
     /**
      * @param  array<string, mixed>  $c
      */
-    private function s3(array $c): AwsS3V3Adapter
+    private function s3(array $c): BucketFilesystem
     {
         $args = [
             'version' => 'latest',
@@ -109,7 +111,7 @@ class BackupDestinationFactory
             $args['use_path_style_endpoint'] = (bool) ($c['use_path_style'] ?? true);
         }
 
-        return new AwsS3V3Adapter(new S3Client($args), is_string($c['bucket'] ?? null) ? $c['bucket'] : '', trim(is_string($c['path'] ?? null) ? $c['path'] : '', '/'));
+        return new BucketFilesystem(new S3Client($args), is_string($c['bucket'] ?? null) ? $c['bucket'] : '', trim(is_string($c['path'] ?? null) ? $c['path'] : '', '/'));
     }
 
     /**

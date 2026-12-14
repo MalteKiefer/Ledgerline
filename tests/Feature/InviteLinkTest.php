@@ -36,7 +36,12 @@ class InviteLinkTest extends TestCase
 
         $this->post(route('settings.users.invite', $target), ['ttl_hours' => 24])
             ->assertRedirect()
-            ->assertSessionHas('invite_url');
+            ->assertSessionHas('invite_url', function (string $url): bool {
+                $this->assertNull(parse_url($url, PHP_URL_QUERY));
+                $this->assertSame('/invite/'.InviteLink::sole()->id, parse_url($url, PHP_URL_PATH));
+
+                return preg_match('/^token=[a-zA-Z0-9]{48}$/', parse_url($url, PHP_URL_FRAGMENT)) === 1;
+            });
 
         $this->assertDatabaseCount('invite_links', 1);
     }
@@ -58,7 +63,9 @@ class InviteLinkTest extends TestCase
     public function test_a_valid_link_shows_the_set_password_form(): void
     {
         [$link, $token] = $this->link(User::factory()->create());
-        $this->get(route('invite.show', ['invite' => $link->id, 'token' => $token]))->assertOk();
+        $this->get(route('invite.show', $link))->assertOk()->assertDontSee($link->user->email)->assertDontSee($token);
+        $this->postJson(route('invite.check', $link), compact('token'))->assertOk()->assertSee($link->user->email);
+        $this->postJson(route('invite.check', $link).'?token='.$token)->assertUnprocessable()->assertDontSee($link->user->email);
     }
 
     public function test_consuming_a_link_sets_the_password_and_signs_in(): void
@@ -66,7 +73,8 @@ class InviteLinkTest extends TestCase
         $user = User::factory()->create(['email_verified_at' => null]);
         [$link, $token] = $this->link($user);
 
-        $this->post(route('invite.store', ['invite' => $link->id, 'token' => $token]), [
+        $this->post(route('invite.store', $link), [
+            'token' => $token,
             'password' => 'a-brand-new-passphrase', 'password_confirmation' => 'a-brand-new-passphrase',
         ])->assertRedirect(route('dashboard'));
 
@@ -82,29 +90,37 @@ class InviteLinkTest extends TestCase
         $user = User::factory()->create();
         [$link, $token] = $this->link($user, used: now());
 
-        $this->get(route('invite.show', ['invite' => $link->id, 'token' => $token]))->assertRedirect(route('login'));
-        $this->post(route('invite.store', ['invite' => $link->id, 'token' => $token]), [
+        $this->postJson(route('invite.check', $link), compact('token'))->assertUnprocessable();
+        $this->postJson(route('invite.store', $link), [
+            'token' => $token,
             'password' => 'a-brand-new-passphrase', 'password_confirmation' => 'a-brand-new-passphrase',
-        ])->assertRedirect(route('login'));
+        ])->assertUnprocessable();
     }
 
     public function test_an_expired_link_is_rejected(): void
     {
         [$link, $token] = $this->link(User::factory()->create(), expires: now()->subHour());
-        $this->get(route('invite.show', ['invite' => $link->id, 'token' => $token]))->assertRedirect(route('login'));
+        $this->postJson(route('invite.check', $link), compact('token'))->assertUnprocessable();
     }
 
     public function test_a_wrong_token_is_rejected(): void
     {
         [$link] = $this->link(User::factory()->create());
-        $this->get(route('invite.show', ['invite' => $link->id, 'token' => 'not-the-real-token']))->assertRedirect(route('login'));
+        $this->postJson(route('invite.check', $link), ['token' => 'not-the-real-token'])
+            ->assertUnprocessable()->assertDontSee($link->user->email);
     }
 
     public function test_the_password_floor_is_enforced(): void
     {
         [$link, $token] = $this->link(User::factory()->create());
-        $this->post(route('invite.store', ['invite' => $link->id, 'token' => $token]), [
+        $this->post(route('invite.store', $link), [
+            'token' => $token,
             'password' => 'short', 'password_confirmation' => 'short',
-        ])->assertSessionHasErrors('password');
+        ])->assertSessionHasErrors('password')->assertSessionMissing('_old_input.token');
+        $this->postJson(route('invite.store', $link), [
+            'token' => $token,
+            'password' => 'a-brand-new-passphrase', 'password_confirmation' => 'a-brand-new-passphrase',
+        ])->assertOk();
+        $this->postJson(route('invite.check', $link), compact('token'))->assertUnprocessable();
     }
 }

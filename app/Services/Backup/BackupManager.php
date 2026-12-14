@@ -18,7 +18,6 @@ use App\Support\BlobStore;
 use App\Support\Bytes;
 use Carbon\Carbon;
 use Illuminate\Filesystem\FilesystemAdapter;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use League\Flysystem\FileAttributes;
 use League\Flysystem\Filesystem;
@@ -77,20 +76,16 @@ final class BackupManager
     private function runSource(BackupJob $job, string $source, ?string $batch = null): BackupRun
     {
         $run = $job->runs()->create(['source' => $source, 'batch_id' => $batch, 'status' => 'running', 'started_at' => Carbon::now()]);
-        $workDir = storage_path('app/backup-tmp/'.Str::uuid()->toString());
-        File::ensureDirectoryExists($workDir, 0700);
-        // Fail loud + actionable instead of a cryptic repeated mkdir warning when
-        // the storage/app volume is owned by the wrong uid (e.g. after a base-image
-        // change): the fix is to chown storage/app to the container's app user.
-        if (! is_dir($workDir) || ! is_writable($workDir)) {
-            throw new RuntimeException('Backup work directory is not writable: '.$workDir.'. Check ownership of storage/app (chown it to the app container user).');
-        }
-
         // Stop at the next checkpoint if the operator requested cancellation
         // (a fresh read, since the flag is set from another process).
-        $checkCancel = function () use ($run): void {
+        $nextHeartbeat = time() + 60;
+        $checkCancel = function () use ($run, &$nextHeartbeat): void {
             if (BackupRun::whereKey($run->id)->value('cancel_requested')) {
                 throw new BackupCancelled('Backup cancelled.');
+            }
+            if (time() >= $nextHeartbeat) {
+                $run->touch();
+                $nextHeartbeat = time() + 60;
             }
         };
 
@@ -201,47 +196,25 @@ final class BackupManager
             } else {
                 $step('Building '.$source.' archive…');
                 $artifact = $sourceObj instanceof DiskArchiveSource && $sourceObj instanceof MirrorableSource
-                    ? $sourceObj->build($workDir, $this->checkedFiles($sourceObj))
-                    : $sourceObj->build($workDir);
-                $uploadPath = $artifact->path;
+                    ? $sourceObj->build($this->checkedFiles($sourceObj))
+                    : $sourceObj->build();
+                $chunks = $artifact->chunks();
                 $extension = $artifact->extension;
-                $step('Archive built: '.Bytes::format((int) (filesize($uploadPath) ?: 0)).'.');
-
                 if ($job->encrypt) {
                     $passphrase = $job->effectivePassphrase();
                     if ($passphrase === null) {
                         throw new BackupFailure('Encryption is enabled but no passphrase is set.');
                     }
-                    $step('Encrypting archive…');
-                    $encPath = $artifact->path.'.enc';
-                    $this->cipher->encryptFile($artifact->path, $encPath, $passphrase);
-                    @unlink($artifact->path);
-                    $uploadPath = $encPath;
+                    $chunks = $this->cipher->encrypt($chunks, $passphrase);
                     $extension .= '.enc';
-                    $step('Encrypted: '.Bytes::format((int) (filesize($uploadPath) ?: 0)).'.');
                 }
 
                 $filename = $prefix.'/'.Carbon::now()->format('Y-m-d_His').'-'.sprintf('%020d', $run->id).'.'.$extension;
-                $step('Uploading archive…');
-                $archiveHash = hash_file('sha256', $uploadPath);
-                if ($archiveHash === false) {
-                    throw new BackupFailure('Could not hash the staged archive.');
-                }
-                $stream = fopen($uploadPath, 'rb');
-                if ($stream === false) {
-                    throw new BackupFailure('Could not open the staged archive for upload.');
-                }
-                try {
-                    $fs->writeStream($filename, $stream);
-                } finally {
-                    if (is_resource($stream)) {
-                        fclose($stream);
-                    }
-                }
+                $step('Streaming archive to destination…');
+                [$bytes, $archiveHash] = ArchiveUpload::send($fs, $filename, $chunks, $checkCancel);
                 $uploadedArchive = $filename;
                 $step('Upload complete.');
 
-                $bytes = (int) (filesize($uploadPath) ?: 0);
                 $deleted = $this->prune($fs, $prefix, $job->retention, $filename);
                 // Once retention has run, cancellation must not remove the remaining copy.
                 $log[] = Carbon::now()->format('H:i:s').'  '.($deleted > 0
@@ -281,8 +254,6 @@ final class BackupManager
             $log[] = Carbon::now()->format('H:i:s').'  FAILED: '.$detail;
             $run->update(['status' => 'failed', 'finished_at' => Carbon::now(), 'message' => Str::limit($detail, 1000), 'log' => implode("\n", $log)]);
             $this->notifier->notify($job, false, Str::limit($detail, 300));
-        } finally {
-            File::deleteDirectory($workDir);
         }
 
         return $run->refresh();

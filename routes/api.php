@@ -119,10 +119,10 @@ Route::prefix('v1')->group(function (): void {
         Route::put('/files/store', [FilesStoreController::class, 'save'])->middleware(['throttle:120,1', 'module:files'])->name('api.files.store.save');
         Route::post('/files/blobs/reconcile', [FileController::class, 'reconcile'])->middleware('throttle:600,1')->name('api.files.reconcile');
         Route::post('/files/upload', [FileController::class, 'upload'])->middleware('throttle:1200,1')->name('api.files.upload');
-        Route::post('/files/upload/init', [FileController::class, 'chunkInit'])->middleware('throttle:600,1')->name('api.files.upload.init');
-        Route::post('/files/upload/part', [FileController::class, 'chunkPart'])->middleware('throttle:6000,1')->name('api.files.upload.part');
-        Route::post('/files/upload/complete', [FileController::class, 'chunkComplete'])->middleware('throttle:600,1')->name('api.files.upload.complete');
-        Route::post('/files/upload/abort', [FileController::class, 'chunkAbort'])->middleware('throttle:600,1')->name('api.files.upload.abort');
+        Route::post('/files/upload/init', [FileController::class, 'chunkInit'])->middleware(['module:files', 'throttle:600,1'])->name('api.files.upload.init');
+        Route::post('/files/upload/part', [FileController::class, 'chunkPart'])->middleware(['module:files', 'throttle:6000,1'])->name('api.files.upload.part');
+        Route::post('/files/upload/complete', [FileController::class, 'chunkComplete'])->middleware(['module:files', 'throttle:600,1'])->name('api.files.upload.complete');
+        Route::post('/files/upload/abort', [FileController::class, 'chunkAbort'])->middleware(['module:files', 'throttle:600,1'])->name('api.files.upload.abort');
         Route::get('/files/raw/{blob}', [FileController::class, 'raw'])->middleware('throttle:600,1')->name('api.files.raw');
         Route::post('/files/raw-batch', [FileController::class, 'rawBatch'])->middleware('throttle:600,1')->name('api.files.raw-batch');
 
@@ -187,10 +187,10 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/gallery/usage', [GalleryBlobController::class, 'usage'])->name('api.gallery.usage');
         Route::post('/gallery/blobs/reconcile', [GalleryBlobController::class, 'reconcile'])->middleware('throttle:600,1')->name('api.gallery.reconcile');
         Route::post('/gallery/upload', [GalleryBlobController::class, 'upload'])->middleware('throttle:1200,1')->name('api.gallery.upload');
-        Route::post('/gallery/upload/init', [GalleryBlobController::class, 'chunkInit'])->middleware('throttle:600,1')->name('api.gallery.upload.init');
-        Route::post('/gallery/upload/part', [GalleryBlobController::class, 'chunkPart'])->middleware('throttle:6000,1')->name('api.gallery.upload.part');
-        Route::post('/gallery/upload/complete', [GalleryBlobController::class, 'chunkComplete'])->middleware('throttle:600,1')->name('api.gallery.upload.complete');
-        Route::post('/gallery/upload/abort', [GalleryBlobController::class, 'chunkAbort'])->middleware('throttle:600,1')->name('api.gallery.upload.abort');
+        Route::post('/gallery/upload/init', [GalleryBlobController::class, 'chunkInit'])->middleware(['module:gallery', 'throttle:600,1'])->name('api.gallery.upload.init');
+        Route::post('/gallery/upload/part', [GalleryBlobController::class, 'chunkPart'])->middleware(['module:gallery', 'throttle:6000,1'])->name('api.gallery.upload.part');
+        Route::post('/gallery/upload/complete', [GalleryBlobController::class, 'chunkComplete'])->middleware(['module:gallery', 'throttle:600,1'])->name('api.gallery.upload.complete');
+        Route::post('/gallery/upload/abort', [GalleryBlobController::class, 'chunkAbort'])->middleware(['module:gallery', 'throttle:600,1'])->name('api.gallery.upload.abort');
         Route::get('/gallery/raw/{blob}', [GalleryBlobController::class, 'raw'])->middleware('throttle:600,1')->name('api.gallery.raw');
         Route::post('/gallery/raw-batch', [GalleryBlobController::class, 'rawBatch'])->middleware('throttle:600,1')->name('api.gallery.raw-batch');
         Route::delete('/gallery/blob/{blob}', [GalleryBlobController::class, 'deleteBlob'])->middleware('throttle:3000,1')->name('api.gallery.blob.destroy');
@@ -294,10 +294,10 @@ Route::prefix('v1')->group(function (): void {
                 Route::get('/usage', [SharedFolderBlobController::class, 'usage'])->name('usage');
                 Route::post('/reconcile', [SharedFolderBlobController::class, 'reconcile'])->middleware('throttle:120,1')->name('reconcile');
                 Route::post('/upload', [SharedFolderBlobController::class, 'upload'])->middleware('throttle:1200,1')->name('upload');
-                Route::post('/upload/init', [SharedFolderBlobController::class, 'chunkInit'])->middleware('throttle:600,1')->name('upload.init');
-                Route::post('/upload/part', [SharedFolderBlobController::class, 'chunkPart'])->middleware('throttle:6000,1')->name('upload.part');
-                Route::post('/upload/complete', [SharedFolderBlobController::class, 'chunkComplete'])->middleware('throttle:600,1')->name('upload.complete');
-                Route::post('/upload/abort', [SharedFolderBlobController::class, 'chunkAbort'])->middleware('throttle:600,1')->name('upload.abort');
+                Route::post('/upload/init', [SharedFolderBlobController::class, 'chunkInit'])->middleware(['module:files', 'throttle:600,1'])->name('upload.init');
+                Route::post('/upload/part', [SharedFolderBlobController::class, 'chunkPart'])->middleware(['module:files', 'throttle:6000,1'])->name('upload.part');
+                Route::post('/upload/complete', [SharedFolderBlobController::class, 'chunkComplete'])->middleware(['module:files', 'throttle:600,1'])->name('upload.complete');
+                Route::post('/upload/abort', [SharedFolderBlobController::class, 'chunkAbort'])->middleware(['module:files', 'throttle:600,1'])->name('upload.abort');
                 Route::get('/raw/{blob}', [SharedFolderBlobController::class, 'raw'])->middleware('throttle:600,1')->name('raw');
                 Route::delete('/{blob}', [SharedFolderBlobController::class, 'deleteBlob'])->middleware('throttle:3000,1')->name('destroy');
             });

@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Support\BlobAudit;
 use App\Support\BlobStore;
 use App\Support\SealedStream;
+use Aws\S3\Exception\S3Exception;
 use Aws\S3\S3Client;
 use Carbon\Carbon;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -303,11 +304,7 @@ abstract class BlobStoreController extends Controller
         ]);
 
         $uid = $this->ownerId($request);
-        // Best-effort quota check (NOT under the per-user write lock): holding the
-        // lock across the slow object-storage write serialised all concurrent
-        // uploads and timed them out into 429s during a bulk upload. A minor
-        // quota overshoot from concurrent uploads is acceptable; blocking bulk
-        // uploads is not.
+        // Reject early, then recheck under the same lock as multipart completion.
         $incoming = (int) $request->file('file')->getSize();
         abort_if($this->quotaExceeded($uid, $incoming), 413, __('files.quota_exceeded'));
 
@@ -325,11 +322,17 @@ abstract class BlobStoreController extends Controller
         // ownership ledger (quota + access control + orphan reclaim).
         $model = $this->blobModel();
         $size = (int) $request->file('file')->getSize();
-        $model::create(array_merge($this->stampAttributes($request), [
-            'blob' => $id,
-            'size' => $size,
-            'created_at' => $this->stampedAt(),
-        ]));
+        $this->withUserLock($uid, function () use ($model, $request, $id, $size, $uid, $prefix): void {
+            if ($this->quotaExceeded($uid, $size)) {
+                $this->disk()->delete($prefix.'/'.$id);
+                abort(413, __('files.quota_exceeded'));
+            }
+            $model::create(array_merge($this->stampAttributes($request), [
+                'blob' => $id,
+                'size' => $size,
+                'created_at' => $this->stampedAt(),
+            ]));
+        });
 
         BlobAudit::record('create', $this->module(), [
             'blob' => $id,
@@ -352,25 +355,40 @@ abstract class BlobStoreController extends Controller
     /** Begin a multipart upload; returns an opaque session token + the blob id. */
     public function chunkInit(Request $request): JsonResponse
     {
+        $this->authorizeChunk($request);
         $request->validate([
             // max_upload_mb bounds a single POST body — irrelevant here since the
             // file arrives in small parts. Bound by the S3 multipart ceiling
             // instead (10 000 parts) so multi-GB uploads are allowed.
-            'size' => ['required', 'integer', 'min:1', 'max:'.(10000 * self::CHUNK_PART_SIZE)],
+            'size' => ['required', 'integer', 'min:48', 'max:'.(10000 * self::CHUNK_PART_SIZE)],
+            'name' => ['sometimes', 'in:blob.enc'],
         ]);
         $user = $this->requireUser($request);
-        abort_if($this->quotaExceeded($this->chunkOwnerId($request), $request->integer('size')), 413, __('files.quota_exceeded'));
+        $size = $request->integer('size');
+        $owner = $this->chunkOwnerId($request);
+        $extra = $this->chunkSessionExtra($request);
+        abort_unless(SealedStream::isPaddedSize($size), 422);
+        abort_if($this->quotaExceeded($owner, $size), 413, __('files.quota_exceeded'));
 
         $id = (string) Str::uuid();
-        $key = $this->module().'/'.$id;
+        $disk = $this->disk();
+        abort_unless($disk instanceof AwsS3V3Adapter, 500);
+        $key = $disk->path($this->module().'/'.$id);
         $res = $this->s3()->createMultipartUpload(['Bucket' => $this->bucket(), 'Key' => $key]);
 
+        $uploadId = $res['UploadId'] ?? null;
+        abort_unless(is_string($uploadId) && $uploadId !== '', 502, __('files.upload_failed'));
+
         $token = (string) Str::uuid();
-        Cache::put($this->chunkKey($token), array_merge([
-            'uploadId' => $res['UploadId'], 'key' => $key, 'id' => $id,
+        $stored = Cache::put($this->chunkKey($token), array_merge([
+            'uploadId' => $uploadId, 'key' => $key, 'id' => $id,
             'actor' => (int) $user->id,
-            'owner' => $this->chunkOwnerId($request),
-        ], $this->chunkSessionExtra($request)), now()->addHours(12));
+            'owner' => $owner, 'size' => $size,
+        ], $extra), now()->addHours(12));
+        if (! $stored) {
+            $this->s3()->abortMultipartUpload(['Bucket' => $this->bucket(), 'Key' => $key, 'UploadId' => $uploadId]);
+            abort(503, __('files.upload_failed'));
+        }
 
         return response()->json(['token' => $token, 'id' => $id, 'partSize' => self::CHUNK_PART_SIZE]);
     }
@@ -380,15 +398,18 @@ abstract class BlobStoreController extends Controller
     {
         $this->authorizeChunk($request);
         $request->validate([
-            'token' => ['required', 'string'],
+            'token' => ['required', 'uuid'],
             'part' => ['required', 'integer', 'min:1', 'max:10000'],
-            'chunk' => ['required', 'file', 'max:'.((int) (self::CHUNK_PART_SIZE / 1024) + 1024)],
+            'chunk' => ['required', 'file', 'max:'.(self::CHUNK_PART_SIZE / 1024)],
         ]);
         $s = $this->chunkSession($request);
         $part = $request->integer('part');
         $chunk = $request->file('chunk');
-        abort_unless($chunk->getClientOriginalName() === 'chunk'
-            && ($part !== 1 || SealedStream::valid($chunk, true)), 422);
+        abort_if(isset($s['finished']), 404);
+        $remaining = $s['size'] - ($part - 1) * self::CHUNK_PART_SIZE;
+        abort_unless($remaining > 0 && $chunk->getSize() === min($remaining, self::CHUNK_PART_SIZE)
+            && $chunk->getClientOriginalName() === 'chunk'
+            && ($part !== 1 || SealedStream::valid($chunk, $s['size'] > self::CHUNK_PART_SIZE)), 422);
         $body = fopen($chunk->getRealPath(), 'rb');
         abort_if($body === false, 500, __('files.upload_failed'));
         try {
@@ -411,76 +432,92 @@ abstract class BlobStoreController extends Controller
     {
         $this->authorizeChunk($request);
         $request->validate([
-            'token' => ['required', 'string'],
+            'token' => ['required', 'uuid'],
             'parts' => ['required', 'array', 'min:1', 'max:10000'],
             'parts.*.part' => ['required', 'integer', 'min:1'],
-            'parts.*.etag' => ['required', 'string'],
+            'parts.*.etag' => ['required', 'string', 'max:256'],
         ]);
-        // Keep the session until completion SUCCEEDS: only forget it after S3
-        // confirms, so a transient S3 error doesn't strand a fully-uploaded
-        // multi-GB file with no retry/abort path. Both completeMultipartUpload
-        // (idempotent for identical parts) and firstOrCreate dedupe a replayed
-        // completion, so leaving the session in place is safe.
-        $token = $request->string('token')->toString();
-        $s = $this->chunkSession($request);
+        $owner = $this->chunkOwnerId($request);
 
-        /** @var array<int, array{part: int|string, etag: string}> $inputParts */
-        $inputParts = $request->input('parts');
-        $parts = collect($inputParts)
-            ->map(fn (array $p): array => ['PartNumber' => (int) $p['part'], 'ETag' => $p['etag']])
-            ->sortBy('PartNumber')->all();
+        return $this->withUserLock($owner, function () use ($request, $owner): JsonResponse {
+            $s = $this->chunkSession($request);
+            $cacheKey = $this->chunkKey($request->string('token')->toString());
+            /** @var array<int, array{part: int|string, etag: string}> $input */
+            $input = $request->input('parts');
+            $parts = collect($input)
+                ->map(fn (array $p): array => ['PartNumber' => (int) $p['part'], 'ETag' => $p['etag']])
+                ->sortBy('PartNumber')->all();
+            $parts = array_values($parts);
+            $expected = (int) ceil($s['size'] / self::CHUNK_PART_SIZE);
+            abort_unless(array_column($parts, 'PartNumber') === range(1, $expected), 422);
+            $digest = hash('sha256', json_encode($parts, JSON_THROW_ON_ERROR));
+            if (isset($s['finished'])) {
+                abort_unless($s['finished'] === $digest, 409);
 
-        abort_unless(array_column($parts, 'PartNumber') === range(1, count($parts)), 422);
-        $this->s3()->completeMultipartUpload([
-            'Bucket' => $this->bucket(), 'Key' => $s['key'], 'UploadId' => $s['uploadId'],
-            'MultipartUpload' => ['Parts' => array_values($parts)],
-        ]);
-        // Authoritative size of the ASSEMBLED object (never the client's declared
-        // size, which would let a caller understate a large upload to beat the
-        // quota). One HEAD per completed multipart upload — rare (>64 MB files).
-        $contentLength = $this->s3()->headObject(['Bucket' => $this->bucket(), 'Key' => $s['key']])['ContentLength'] ?? 0;
-        $size = is_scalar($contentLength) ? (int) $contentLength : 0;
-        $model = $this->blobModel();
-        $blobId = $s['id'];
-        $model::firstOrCreate(
-            ['blob' => $blobId],
-            array_merge($this->chunkLedgerAttributes($s), ['size' => $size, 'created_at' => $this->stampedAt()]),
-        );
-        Cache::forget($this->chunkKey($token));
+                return response()->json(['id' => $s['id']], 201);
+            }
+            abort_if($this->quotaExceeded($owner, $s['size']), 413, __('files.quota_exceeded'));
 
-        // Large (chunked) blobs are not hashed here — reading a multi-GB object back
-        // would be prohibitive; the ref + size + actor still give full traceability.
-        BlobAudit::record('create', $this->module(), [
-            'blob' => $blobId,
-            'size' => $size,
-            'user_id' => $this->chunkOwnerId($request),
-            'reason' => 'upload_chunked',
-        ]);
+            $object = ['Bucket' => $this->bucket(), 'Key' => $s['key']];
+            try {
+                $this->s3()->completeMultipartUpload($object + [
+                    'UploadId' => $s['uploadId'], 'MultipartUpload' => ['Parts' => $parts],
+                ]);
+            } catch (S3Exception $e) {
+                if (in_array($e->getAwsErrorCode(), ['InvalidPart', 'InvalidPartOrder', 'EntityTooSmall'], true)) {
+                    abort(422);
+                }
+                // Retry a lost completion response only for the exact object
+                // created by this server-issued session. HEAD verifies its size.
+                if ($e->getAwsErrorCode() !== 'NoSuchUpload') {
+                    throw $e;
+                }
+            }
+            $length = $this->s3()->headObject($object)['ContentLength'] ?? null;
+            if (! is_numeric($length) || (int) $length !== $s['size']) {
+                $this->s3()->deleteObject($object);
+                Cache::forget($cacheKey);
+                abort(502, __('files.upload_failed'));
+            }
+            $model = $this->blobModel();
+            $model::firstOrCreate(
+                ['blob' => $s['id']],
+                array_merge($this->chunkLedgerAttributes($s), ['size' => $s['size'], 'created_at' => $this->stampedAt()]),
+            );
+            // Keep a short receipt for retries, never the chunk bytes.
+            Cache::put($cacheKey, $s + ['finished' => $digest], now()->addMinutes(15));
+            BlobAudit::record('create', $this->module(), [
+                'blob' => $s['id'], 'size' => $s['size'], 'user_id' => $owner, 'reason' => 'upload_chunked',
+            ]);
 
-        return response()->json(['id' => $s['id']], 201);
+            return response()->json(['id' => $s['id']], 201);
+        });
     }
 
-    /** Abort a multipart upload and drop the staged parts. */
+    /** Aborting an expired or completed session never removes a committed object. */
     public function chunkAbort(Request $request): JsonResponse
     {
-        $request->validate(['token' => ['required', 'string']]);
-        $token = $request->string('token')->toString();
-        // Tolerate an already-gone session (nothing to abort) so aborting is
-        // always safe/idempotent and never a dead-end 404.
-        $user = $this->requireUser($request);
-        $s = Cache::get($this->chunkKey($token));
-        $actor = is_array($s) ? ($s['actor'] ?? 0) : null;
-        if (is_array($s) && is_scalar($actor) && (int) $actor === (int) $user->id
-            && is_string($s['key'] ?? null) && is_string($s['uploadId'] ?? null)) {
-            try {
-                $this->s3()->abortMultipartUpload(['Bucket' => $this->bucket(), 'Key' => $s['key'], 'UploadId' => $s['uploadId']]);
-            } catch (\Throwable) {
-                // best effort — the object-storage lifecycle rule reclaims stale parts
-            }
-            Cache::forget($this->chunkKey($token));
-        }
+        $this->authorizeChunk($request);
+        $request->validate(['token' => ['required', 'uuid']]);
 
-        return response()->json(['ok' => true]);
+        return $this->withUserLock($this->chunkOwnerId($request), function () use ($request): JsonResponse {
+            $key = $this->chunkKey($request->string('token')->toString());
+            if (Cache::has($key)) {
+                $s = $this->chunkSession($request);
+                if (! isset($s['finished'])) {
+                    try {
+                        $this->s3()->abortMultipartUpload(['Bucket' => $this->bucket(), 'Key' => $s['key'], 'UploadId' => $s['uploadId']]);
+                    } catch (S3Exception $e) {
+                        if ($e->getAwsErrorCode() !== 'NoSuchUpload') {
+                            throw $e;
+                        }
+                    }
+                    Cache::forget($key);
+                }
+            }
+
+            return response()->json(['ok' => true]);
+        });
     }
 
     private function s3(): S3Client
@@ -504,13 +541,13 @@ abstract class BlobStoreController extends Controller
 
     private function chunkKey(string $token): string
     {
-        return 'chunk-upload:'.$token;
+        return 'chunk-upload:'.$this->module().':'.$token;
     }
 
     /**
      * Load + authorise a chunk session (must belong to the acting user).
      *
-     * @return array{key: string, uploadId: string, id: string, ...<string, mixed>}
+     * @return array{key: string, uploadId: string, id: string, size: int, ...<string, mixed>}
      */
     private function chunkSession(Request $request): array
     {
@@ -529,7 +566,11 @@ abstract class BlobStoreController extends Controller
         }
 
         abort_unless(is_string($session['key'] ?? null) && is_string($session['uploadId'] ?? null)
-            && is_string($session['id'] ?? null), 404);
+            && is_string($session['id'] ?? null) && is_int($session['size'] ?? null)
+            && ($session['owner'] ?? null) === $this->chunkOwnerId($request), 404);
+        foreach ($this->chunkSessionExtra($request) as $key => $value) {
+            abort_unless(($session[$key] ?? null) === $value, 404);
+        }
 
         return $session;
     }
@@ -582,7 +623,9 @@ abstract class BlobStoreController extends Controller
         // Long TTL so the lock can't auto-expire mid-operation and admit a second
         // writer; a genuine contention timeout becomes a clean 429 (retryable).
         try {
-            return Cache::lock($this->module().'-write:'.$userId, 120)->block(20, $fn);
+            $scope = $this->module() === 'shared-folders' ? 'files' : $this->module();
+
+            return Cache::lock($scope.'-write:'.$userId, 120)->block(20, $fn);
         } catch (LockTimeoutException $e) {
             abort(429, __('files.busy'));
         }

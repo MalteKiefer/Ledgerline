@@ -11,6 +11,17 @@ final class SealedStream
 {
     private const FRAME = 4194304 + 17;
 
+    public static function isPaddedSize(int $size): bool
+    {
+        if ($size < 45) {
+            return false;
+        }
+        $e = (int) floor(log($size, 2));
+        $step = 1 << ($e - (int) floor(log($e, 2)) - 1);
+
+        return $size % $step === 0;
+    }
+
     public static function valid(UploadedFile $file, bool $firstPart = false): bool
     {
         $size = $file->getSize();

@@ -9,6 +9,7 @@ use App\Support\ApiAccessTrail;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Bootstrap\HandleExceptions;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -22,7 +23,7 @@ use Laravel\Sanctum\Http\Middleware\CheckForAnyAbility;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
-return Application::configure(basePath: dirname(__DIR__))
+$app = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
@@ -112,3 +113,13 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
     })->create();
+
+// Cloud can register a second reporter that serializes exception messages,
+// request context and command input. Only send the sanitized events above.
+if (laravel_cloud()) {
+    $app->beforeBootstrapping(HandleExceptions::class, static function (Application $app): void {
+        $app['config']->set('_cloud.exceptions', null);
+    });
+}
+
+return $app;

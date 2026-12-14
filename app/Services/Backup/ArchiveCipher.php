@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Backup;
 
+use Generator;
 use RuntimeException;
 
 /**
@@ -30,109 +31,97 @@ final class ArchiveCipher
 
     public function encryptFile(string $inPath, string $outPath, string $passphrase): void
     {
-        $in = $this->open($inPath, 'rb');
-        $out = $this->open($outPath, 'wb');
-        try {
-            // Argon2id at SENSITIVE cost — this passphrase protects the DB dump +
-            // wrapped vault-key material at rest on untrusted remote storage, so it
-            // is an offline-cracking target and warrants the strongest KDF preset.
-            $ops = SODIUM_CRYPTO_PWHASH_OPSLIMIT_SENSITIVE;
-            $mem = SODIUM_CRYPTO_PWHASH_MEMLIMIT_SENSITIVE;
-            $salt = random_bytes(SODIUM_CRYPTO_PWHASH_SALTBYTES);
-            $key = $this->deriveKey($passphrase, $salt, $ops, $mem);
-            [$state, $header] = $this->initPush($key);
-
-            // Header: magic | opslimit(u32) | memlimit(u32) | salt | stream-header.
-            $this->write($out, self::MAGIC_V2);
-            $this->write($out, pack('N', $ops));
-            $this->write($out, pack('N', $mem));
-            $this->write($out, $salt);
-            $this->write($out, $header);
-
-            while (! feof($in)) {
-                $chunk = fread($in, self::CHUNK);
-                if ($chunk === false) {
-                    throw new RuntimeException('Read error while encrypting.');
-                }
-                $tag = feof($in)
-                    ? SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL
-                    : SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE;
-                $cipher = sodium_crypto_secretstream_xchacha20poly1305_push($state, $chunk, '', $tag);
-                $this->write($out, pack('N', strlen($cipher)));
-                $this->write($out, $cipher);
-            }
-        } finally {
-            fclose($in);
-            fclose($out);
-        }
+        $this->transform($inPath, $outPath, $passphrase, true);
     }
 
     public function decryptFile(string $inPath, string $outPath, string $passphrase): void
     {
-        $in = $this->open($inPath, 'rb');
-        $out = $this->open($outPath, 'wb');
-        try {
-            $magic = fread($in, strlen(self::MAGIC_V2));
-            if ($magic === self::MAGIC_V2) {
-                // KDF params are stored in the header (raisable without a break).
-                $ops = $this->readU32($in);
-                $mem = $this->readU32($in);
-            } elseif ($magic === self::MAGIC_V1) {
-                // Legacy archives derived with the MODERATE preset.
-                $ops = SODIUM_CRYPTO_PWHASH_OPSLIMIT_MODERATE;
-                $mem = SODIUM_CRYPTO_PWHASH_MEMLIMIT_MODERATE;
-            } else {
-                throw new RuntimeException('Not a Ledgerline backup archive.');
-            }
-            $salt = $this->readExactly($in, SODIUM_CRYPTO_PWHASH_SALTBYTES, 'salt');
-            $header = $this->readExactly($in, SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES, 'stream header');
-            $key = $this->deriveKey($passphrase, $salt, $ops, $mem);
-            $state = sodium_crypto_secretstream_xchacha20poly1305_init_pull($header, $key);
+        $this->transform($inPath, $outPath, $passphrase, false);
+    }
 
-            $sawFinal = false;
-            while (! feof($in)) {
-                $lenRaw = fread($in, 4);
-                if ($lenRaw === '' || $lenRaw === false) {
-                    break;
-                }
-                if (strlen($lenRaw) !== 4) {
-                    throw new RuntimeException('Truncated archive (chunk length).');
-                }
-                $unpacked = unpack('N', $lenRaw);
-                if ($unpacked === false) {
-                    throw new RuntimeException('Corrupt archive (chunk length).');
-                }
-                $lenValue = $unpacked[1] ?? null;
-                $len = is_numeric($lenValue) ? (int) $lenValue : 0;
-                if ($len < 1) {
-                    throw new RuntimeException('Corrupt archive (chunk length).');
-                }
-                $cipher = fread($in, $len);
-                if ($cipher === false || strlen($cipher) !== $len) {
-                    throw new RuntimeException('Truncated archive (chunk body).');
-                }
-                $result = sodium_crypto_secretstream_xchacha20poly1305_pull($state, $cipher);
-                if ($result === false) {
-                    throw new RuntimeException('Wrong passphrase or corrupted archive.');
-                }
-                [$plain, $tag] = $result;
-                if (! is_string($plain)) {
-                    throw new RuntimeException('Wrong passphrase or corrupted archive.');
-                }
-                $this->write($out, $plain);
-                if ($tag === SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL) {
-                    $sawFinal = true;
-                    break;
-                }
-            }
-            // The stream must end with the FINAL tag; otherwise it was truncated
-            // and the surviving prefix must not be accepted as a complete restore.
-            if (! $sawFinal) {
-                throw new RuntimeException('Archive is incomplete (missing final marker).');
+    private function transform(string $inPath, string $outPath, string $passphrase, bool $encrypt): void
+    {
+        $in = $this->open($inPath, 'rb');
+        try {
+            $out = $this->open($outPath, 'wb');
+            $chunks = $encrypt
+                ? $this->encrypt(BackupArtifact::read($in), $passphrase)
+                : $this->decrypt(new ArchiveReader($in), $passphrase);
+            foreach ($chunks as $chunk) {
+                $this->write($out, $chunk);
             }
         } finally {
             fclose($in);
-            fclose($out);
+            if (isset($out)) {
+                fclose($out);
+            }
+        }
+    }
+
+    /**
+     * @param  iterable<string>  $chunks
+     * @return Generator<int, string>
+     */
+    public function encrypt(iterable $chunks, #[\SensitiveParameter] string $passphrase): Generator
+    {
+        $ops = SODIUM_CRYPTO_PWHASH_OPSLIMIT_SENSITIVE;
+        $mem = SODIUM_CRYPTO_PWHASH_MEMLIMIT_SENSITIVE;
+        $salt = random_bytes(SODIUM_CRYPTO_PWHASH_SALTBYTES);
+        $key = $this->deriveKey($passphrase, $salt, $ops, $mem);
+        [$state, $header] = $this->initPush($key);
+        sodium_memzero($key);
+        yield self::MAGIC_V2.pack('NN', $ops, $mem).$salt.$header;
+
+        foreach ($chunks as $data) {
+            for ($offset = 0; $offset < strlen($data); $offset += self::CHUNK) {
+                $cipher = sodium_crypto_secretstream_xchacha20poly1305_push($state, substr($data, $offset, self::CHUNK));
+                yield pack('N', strlen($cipher)).$cipher;
+            }
+        }
+        $final = sodium_crypto_secretstream_xchacha20poly1305_push($state, '', '', SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL);
+        yield pack('N', strlen($final)).$final;
+    }
+
+    /** @return Generator<int, string> */
+    public function decrypt(ArchiveReader $in, #[\SensitiveParameter] string $passphrase): Generator
+    {
+        $magic = $in->exact(strlen(self::MAGIC_V2));
+        if ($magic === self::MAGIC_V2) {
+            $ops = $in->uint32();
+            $mem = $in->uint32();
+            if ($ops > SODIUM_CRYPTO_PWHASH_OPSLIMIT_SENSITIVE || $mem > SODIUM_CRYPTO_PWHASH_MEMLIMIT_SENSITIVE) {
+                throw new BackupFailure('Invalid archive KDF parameters.');
+            }
+        } elseif ($magic === self::MAGIC_V1) {
+            $ops = SODIUM_CRYPTO_PWHASH_OPSLIMIT_MODERATE;
+            $mem = SODIUM_CRYPTO_PWHASH_MEMLIMIT_MODERATE;
+        } else {
+            throw new BackupFailure('Not a Ledgerline backup archive.');
+        }
+        $salt = $in->exact(SODIUM_CRYPTO_PWHASH_SALTBYTES);
+        $header = $in->exact(SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES);
+        $key = $this->deriveKey($passphrase, $salt, $ops, $mem);
+        $state = sodium_crypto_secretstream_xchacha20poly1305_init_pull($header, $key);
+        sodium_memzero($key);
+        while (true) {
+            $length = $in->uint32();
+            if ($length < 1 || $length > self::CHUNK + SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_ABYTES) {
+                throw new BackupFailure('Invalid encrypted frame length.');
+            }
+            $result = sodium_crypto_secretstream_xchacha20poly1305_pull($state, $in->exact($length));
+            if ($result === false || ! is_string($result[0])) {
+                throw new BackupFailure('Wrong passphrase or corrupt archive.');
+            }
+            if ($result[0] !== '') {
+                yield $result[0];
+            }
+            if ($result[1] === SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL) {
+                if ($in->read(1) !== '') {
+                    throw new BackupFailure('Trailing bytes after final frame.');
+                }
+
+                return;
+            }
         }
     }
 
@@ -176,45 +165,6 @@ final class ArchiveCipher
         if ($written === false || $written !== $expected) {
             throw new RuntimeException('Short write while encrypting/decrypting the archive.');
         }
-    }
-
-    /**
-     * Read exactly $length bytes or throw: a short read means the archive was
-     * truncated/corrupt, which must fail loudly before any crypto touches it.
-     *
-     * @param  resource  $in
-     */
-    private function readExactly($in, int $length, string $what): string
-    {
-        if ($length < 1) {
-            throw new RuntimeException("Invalid read length for {$what}.");
-        }
-        $data = fread($in, $length);
-        if ($data === false || strlen($data) !== $length) {
-            throw new RuntimeException("Truncated archive ({$what}).");
-        }
-
-        return $data;
-    }
-
-    /**
-     * Read a big-endian u32 or throw on a truncated/corrupt header.
-     *
-     * @param  resource  $in
-     */
-    private function readU32($in): int
-    {
-        $raw = $this->readExactly($in, 4, 'KDF parameter');
-        $unpacked = unpack('N', $raw);
-        if ($unpacked === false) {
-            throw new RuntimeException('Corrupt archive (KDF parameter).');
-        }
-        $value = $unpacked[1] ?? null;
-        if (! is_numeric($value)) {
-            throw new RuntimeException('Corrupt archive (KDF parameter).');
-        }
-
-        return (int) $value;
     }
 
     /** @return resource */

@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    // S3/B2: one in-memory part per worker, up to 10,000 parts per object.
+    'part_mib' => (int) env('BACKUP_PART_MIB', 32),
 
     /*
     |--------------------------------------------------------------------------

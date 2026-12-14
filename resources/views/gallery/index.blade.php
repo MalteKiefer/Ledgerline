@@ -1,5 +1,6 @@
 <x-layouts.app :title="__('gallery.title')">
   <div x-data="vaultGallery({
+        multipart: @js(config('filesystems.disks.'.config('files.disk').'.driver') === 's3'),
         uploadUrl: '{{ url('/gallery/upload') }}',
         rawBase: '{{ url('/gallery/raw') }}',
         blobBase: '{{ url('/gallery/blob') }}',

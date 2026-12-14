@@ -11,6 +11,7 @@ use App\Models\SharedVaultMember;
 use App\Models\SharedVaultStore;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -73,6 +74,25 @@ class SharedFolderBlobTest extends TestCase
 
         Storage::disk(config('files.disk'))->assertExists('shared-folders/'.$blob);
         $this->actingAs($editor)->get(route('vaults.blobs.raw', ['vault' => $vault->id, 'blob' => $blob]))->assertOk();
+    }
+
+    public function test_chunk_session_cannot_be_replayed_in_another_folder_or_after_revocation(): void
+    {
+        $owner = User::factory()->create();
+        $editor = User::factory()->create();
+        $folder = $this->folderVaultWith($owner, $editor);
+        $other = $this->folderVaultWith($owner, $editor);
+        $token = (string) Str::uuid();
+        $id = (string) Str::uuid();
+        Cache::put('chunk-upload:shared-folders:'.$token, [
+            'actor' => $editor->id, 'owner' => $owner->id, 'vault_id' => $folder->id,
+            'key' => 'shared-folders/'.$id, 'id' => $id, 'uploadId' => 'session', 'size' => 1024,
+        ]);
+        $this->actingAs($editor);
+        $this->postJson(route('vaults.blobs.upload.abort', $other), compact('token'))->assertNotFound();
+        SharedVaultMember::where('vault_id', $folder->id)->where('user_id', $editor->id)->delete();
+        $this->postJson(route('vaults.blobs.upload.abort', $folder), compact('token'))->assertNotFound();
+        $this->assertTrue(Cache::has('chunk-upload:shared-folders:'.$token));
     }
 
     public function test_viewer_cannot_upload(): void

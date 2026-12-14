@@ -35,11 +35,6 @@ final class ModuleBlobSource extends DiskArchiveSource implements MirrorableSour
         return BlobRegistry::prefix($this->module);
     }
 
-    protected function name(): string
-    {
-        return $this->module;
-    }
-
     public function diskPrefix(): string
     {
         return BlobRegistry::prefix($this->module);

@@ -1,3 +1,4 @@
+import { needsMultipart, uploadEncryptedParts } from '../shared/multipart-upload';
 import { addCoordinateGrid, localCoordinates } from '../shared/offline-map';
 import { shareKeys, sealLabel } from '../shared/share-password';
 // Gallery module (ZK photos/albums/people/search/map). Extracted from app.js.
@@ -274,7 +275,7 @@ return {
             // (Separately-uploaded pairs are still merged later by content_id.)
             const base = (n) => n.replace(/\.[^.]+$/, '').toLowerCase();
             const isVid = (f) => f.type.startsWith('video/') || /\.(mov|mp4|m4v)$/i.test(f.name);
-            const byBase = {};
+            const byBase = Object.create(null);
             for (const f of files) { const b = base(f.name); (byBase[b] = byBase[b] || []).push(f); }
             const motionFor = new Map();
             const consumed = new Set();
@@ -305,6 +306,10 @@ return {
             // encryption, so an identical file is never uploaded in the first place.
             const seen = new Set(this.index.photos.filter((p) => ! p.trashed && p.sig).map((p) => p.sig));
             const uploadOne = async (file, entry) => {
+                if (config.multipart && needsMultipart(file.size)) {
+                    const { id, encFileKey } = await uploadEncryptedParts(file, entry, config.uploadUrl, config.token);
+                    return { id, key: encFileKey };
+                }
                 const enc = await window.Vault.encryptFile(file);
                 const cipher = new File([await this._padBlob(enc.blob)], 'blob.enc', { type: 'application/octet-stream' });
                 const id = await this._uploadBlob(cipher, entry);
@@ -333,6 +338,13 @@ return {
                         const clip = motionFor.get(file);
                         if (clip) { const m = await uploadOne(clip, null); photo.motionRef = m.id; photo.motionKey = m.key; }
                         await this._deriveOnDevice(photo, file);
+                        // Do not immediately download a large original twice when
+                        // this browser cannot decode it. Manual retry remains available.
+                        if (photo.thumbPending && config.multipart && needsMultipart(file.size)) {
+                            photo.failed = true;
+                            photo._tries = 2;
+                            photo.procError = labels.procErrFailed || 'Local preview unavailable';
+                        }
                         this.index.photos.unshift(photo);
                         entry.state = 'done'; entry.progress = 100;
                         this._save();
@@ -589,7 +601,7 @@ return {
             // absent/unparseable value stays null and we simply defer to `created`.
             let exif = { taken_at: null, lat: null, lon: null, camera: null };
             if (/^image\/jpe?g$/i.test(p.mime) || /\.jpe?g$/i.test(p.name)) {
-                try { exif = readJpegExif(await file.arrayBuffer()); } catch (e) { /* keep nulls */ }
+                try { exif = readJpegExif(await file.slice(0, 1024 * 1024).arrayBuffer()); } catch (e) { /* keep nulls */ }
             }
             // Keep existing annotations when repairing a missing preview.
             const previous = p.metaRef ? JSON.parse(new TextDecoder().decode(await this._decryptBlob(p.metaRef, p.metaKey))) : null;

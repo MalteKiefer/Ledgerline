@@ -13,6 +13,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Throwable;
 
 /**
@@ -48,7 +49,7 @@ class SystemStatus
         return [
             'version' => is_scalar($appVersion) ? (string) $appVersion : '',
             'queue' => [
-                'pending' => $this->tableCount('jobs'),
+                'pending' => $this->queueSize(),
                 'failed' => $this->tableCount('failed_jobs'),
             ],
             'storage' => [
@@ -75,6 +76,17 @@ class SystemStatus
                 'total' => (int) (@disk_total_space(storage_path()) ?: 0),
             ],
         ];
+    }
+
+    private function queueSize(): int
+    {
+        if (config('queue.default') !== 'redis') {
+            return $this->tableCount('jobs');
+        }
+        $backup = config('queue.backup_queue');
+        $separate = is_string($backup) && $backup !== '' && $backup !== config('queue.connections.redis.queue');
+
+        return Queue::size() + ($separate ? Queue::size($backup) : 0);
     }
 
     private function tableCount(string $table): int

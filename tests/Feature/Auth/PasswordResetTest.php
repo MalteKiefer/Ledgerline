@@ -27,7 +27,25 @@ class PasswordResetTest extends TestCase
 
         $this->post(route('password.email'), ['email' => $user->email]);
 
-        Notification::assertSentTo($user, ResetPassword::class);
+        Notification::assertSentTo($user, ResetPassword::class, function (ResetPassword $notification) use ($user) {
+            $url = $notification->toMail($user)->actionUrl;
+            $this->assertSame('/reset-password', parse_url($url, PHP_URL_PATH));
+            $this->assertNull(parse_url($url, PHP_URL_QUERY));
+            parse_str(parse_url($url, PHP_URL_FRAGMENT), $fields);
+            $this->assertSame(['token' => $notification->token, 'email' => $user->email], $fields);
+            $this->get(route('password.reset'))->assertOk()->assertDontSee($user->email)->assertDontSee($notification->token);
+            $this->postJson(route('password.check'), ['token' => str_repeat('0', 64)] + $fields)
+                ->assertUnprocessable()->assertDontSee($user->email);
+            $this->postJson(route('password.check'), $fields)->assertOk()->assertJson(['email' => $user->email]);
+            $this->postJson(route('password.update'), ['password' => 'tiny', 'password_confirmation' => 'tiny'] + $fields)
+                ->assertUnprocessable()->assertJsonValidationErrors('password');
+            $payload = ['password' => 'a-long-new-password', 'password_confirmation' => 'a-long-new-password'] + $fields;
+            $this->postJson(route('password.update').'?token='.$fields['token'], $payload)->assertBadRequest();
+            $this->postJson(route('password.update'), $payload)->assertOk()->assertSessionHas('status');
+            $this->postJson(route('password.update'), $payload)->assertUnprocessable();
+
+            return true;
+        });
     }
 
     public function test_a_user_can_reset_their_password_with_a_valid_token(): void

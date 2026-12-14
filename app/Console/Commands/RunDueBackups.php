@@ -22,6 +22,7 @@ class RunDueBackups extends Command
     public function handle(): int
     {
         $dispatched = 0;
+        $failed = false;
         // Evaluate cron against the app timezone so "0 3 * * *" means 03:00 local,
         // not 03:00 in the server's default timezone.
         $tz = config('app.timezone');
@@ -33,12 +34,13 @@ class RunDueBackups extends Command
                     $dispatched++;
                 }
             } catch (\Throwable $e) {
+                $failed = true;
                 $this->warn("Skipping job #{$job->id}: ".class_basename($e));
             }
         }
 
         $this->info("Dispatched {$dispatched} backup job(s).");
 
-        return self::SUCCESS;
+        return $failed ? self::FAILURE : self::SUCCESS;
     }
 }

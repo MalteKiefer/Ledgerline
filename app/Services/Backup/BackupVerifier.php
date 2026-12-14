@@ -6,28 +6,14 @@ namespace App\Services\Backup;
 
 use App\Models\BackupRun;
 use App\Support\Bytes;
-use App\Support\DiskTempFile;
 use Carbon\Carbon;
 use League\Flysystem\FileAttributes;
 use League\Flysystem\Filesystem;
-use RuntimeException;
 use Throwable;
 
-/**
- * Non-destructive integrity + dry-run-restore check for a completed backup run.
- *
- * It fetches the stored object from its destination, confirms it is intact and
- * (for encrypted archives) that the passphrase actually decrypts it — the
- * secretstream's authentication tags make a clean decrypt a full end-to-end
- * integrity proof — then inspects the inner archive to confirm it is a
- * restorable database dump (gzip-decompressible, recognisable dump header, a
- * plausible table count). Nothing is ever written to live data.
- */
+/** Verify stored bytes, authentication and archive structure without staging a copy. */
 final class BackupVerifier
 {
-    /** Cap on the decompressed bytes scanned during the dry run (safety valve). */
-    private const SCAN_CAP = 8 * 1024 * 1024 * 1024;
-
     public function __construct(
         private readonly BackupDestinationFactory $factory,
         private readonly ArchiveCipher $cipher,
@@ -40,6 +26,8 @@ final class BackupVerifier
     {
         try {
             $result = $this->run($run, $passphrase);
+        } catch (BackupFailure $e) {
+            $result = ['ok' => false, 'message' => $e->getMessage()];
         } catch (Throwable $e) {
             $result = ['ok' => false, 'message' => 'Verification failed ('.class_basename($e).').'];
         }
@@ -74,117 +62,75 @@ final class BackupVerifier
             return ['ok' => false, 'message' => 'The archive is missing from its destination.'];
         }
 
-        $encHandle = DiskTempFile::create('llvenc');
-        $decHandle = null;
-        $this->download($fs, $run->filename, $encHandle->path());
-        if ($run->archive_sha256 !== null && hash_file('sha256', $encHandle->path()) !== $run->archive_sha256) {
-            return ['ok' => false, 'message' => 'Archive checksum mismatch.'];
-        }
-        $storedBytes = (int) (filesize($encHandle->path()) ?: 0);
-
         $encrypted = str_ends_with($run->filename, '.enc');
-        if ($encrypted) {
-            if (($passphrase ?? '') === '') {
-                return ['ok' => false, 'message' => 'A passphrase is required to verify an encrypted archive.'];
-            }
-            $decHandle = DiskTempFile::create('llvdec');
-            try {
-                $this->cipher->decryptFile($encHandle->path(), $decHandle->path(), (string) $passphrase);
-            } catch (Throwable) {
-                return ['ok' => false, 'message' => 'Decryption failed — wrong passphrase or the archive is corrupt.'];
-            }
+        if ($encrypted && ($passphrase === null || $passphrase === '')) {
+            throw new BackupFailure('A passphrase is required to verify an encrypted archive.');
         }
-
-        $inspectPath = $decHandle !== null ? $decHandle->path() : $encHandle->path();
-        $inner = $this->inspect($inspectPath, (string) $run->filename);
-
-        $parts = ['Downloaded '.Bytes::format($storedBytes).'.'];
-        if ($encrypted) {
-            $parts[] = 'Decrypted successfully (integrity verified).';
-        }
-        $parts[] = $inner['message'];
-
-        return ['ok' => $inner['ok'], 'message' => implode(' ', $parts)];
-    }
-
-    /**
-     * Dry-run inspect a decrypted archive: prove it decompresses and looks like
-     * the expected dump, and estimate its contents.
-     *
-     * @return array{ok: bool, message: string}
-     */
-    private function inspect(string $path, string $filename): array
-    {
-        // SQLite: a gzipped copy of the DB file — verify the magic header.
-        if (str_contains($filename, '.sqlite.gz')) {
-            $gz = gzopen($path, 'rb');
-            if ($gz === false) {
-                return ['ok' => false, 'message' => 'Could not open the archive.'];
-            }
-            $head = gzread($gz, 16);
-            gzclose($gz);
-
-            return str_starts_with((string) $head, 'SQLite format 3')
-                ? ['ok' => true, 'message' => 'Valid SQLite database image — restorable.']
-                : ['ok' => false, 'message' => 'The archive is not a valid SQLite image.'];
-        }
-
-        // SQL dump (pg_dump / mysqldump), gzip-compressed. Stream the whole thing
-        // to prove it fully decompresses, counting tables as a restore preview.
-        if (str_contains($filename, '.sql.gz')) {
-            return $this->inspectSqlDump($path);
-        }
-
-        // Unknown archive kind — at least confirm it is a readable gzip stream.
-        $magic = @file_get_contents($path, false, null, 0, 2);
-
-        return $magic === "\x1f\x8b"
-            ? ['ok' => true, 'message' => 'Archive present and readable.']
-            : ['ok' => true, 'message' => 'Archive present.'];
-    }
-
-    /**
-     * @return array{ok: bool, message: string}
-     */
-    private function inspectSqlDump(string $path): array
-    {
-        $gz = gzopen($path, 'rb');
-        if ($gz === false) {
-            return ['ok' => false, 'message' => 'Could not open the archive.'];
-        }
-
-        $tables = 0;
-        $bytes = 0;
-        $carry = '';
+        $stream = $fs->readStream($run->filename);
         try {
-            while (! gzeof($gz)) {
-                $chunk = gzread($gz, 262144);
-                if ($chunk === false) {
-                    return ['ok' => false, 'message' => 'The archive is corrupt — decompression failed.'];
+            $reader = new ArchiveReader($stream);
+            $chunks = $encrypted ? $this->cipher->decrypt($reader, (string) $passphrase) : $reader->chunks();
+            $summary = $this->inspect($chunks, $run->filename);
+            if ($run->archive_sha256 !== null && ! hash_equals($run->archive_sha256, $reader->digest())) {
+                throw new BackupFailure('Archive checksum mismatch.');
+            }
+
+            return ['ok' => true, 'message' => 'Verified '.Bytes::format($reader->bytes).'. '.$summary];
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    /** @param  iterable<string>  $chunks */
+    private function inspect(iterable $chunks, string $filename): string
+    {
+        $decoder = inflate_init(ZLIB_ENCODING_GZIP);
+        if ($decoder === false) {
+            throw new BackupFailure('Could not initialize gzip.');
+        }
+        $sql = str_contains($filename, '.sql.gz');
+        $compressed = $bytes = $tables = 0;
+        $header = $tail = '';
+        foreach ($chunks as $chunk) {
+            // Limit the output of one inflate call even for highly compressible data.
+            for ($offset = 0; $offset < strlen($chunk); $offset += 8192) {
+                if (inflate_get_status($decoder) === ZLIB_STREAM_END) {
+                    throw new BackupFailure('Trailing bytes after gzip stream.');
                 }
-                $bytes += strlen($chunk);
-                // Count CREATE TABLE across chunk boundaries by keeping a small tail.
-                $window = $carry.$chunk;
-                $tables += substr_count($window, 'CREATE TABLE ');
-                $carry = substr($window, -16);
-                if ($bytes > self::SCAN_CAP) {
-                    break;
+                $input = substr($chunk, $offset, 8192);
+                $compressed += strlen($input);
+                $data = @inflate_add($decoder, $input);
+                if ($data === false) {
+                    throw new BackupFailure('Invalid gzip data.');
+                }
+                $bytes += strlen($data);
+                if (strlen($header) < 512) {
+                    $header .= substr($data, 0, 512 - strlen($header));
+                }
+                if ($sql) {
+                    $window = $tail.$data;
+                    $tables += substr_count($window, 'CREATE TABLE ');
+                    $tail = substr($window, -12);
+                } else {
+                    $tail = strlen($data) >= 1024 ? substr($data, -1024) : substr($tail.$data, -1024);
                 }
             }
-        } finally {
-            gzclose($gz);
+        }
+        if (inflate_get_status($decoder) !== ZLIB_STREAM_END || inflate_get_read_len($decoder) !== $compressed) {
+            throw new BackupFailure('Incomplete or trailing gzip data.');
+        }
+        if ($sql && $tables > 0) {
+            return sprintf('SQL dump: %s, %d table(s) detected.', Bytes::format($bytes), $tables);
+        }
+        if (str_contains($filename, '.sqlite.gz') && str_starts_with($header, "SQLite format 3\0")) {
+            return 'SQLite image header verified.';
+        }
+        if (str_contains($filename, '.tar.gz') && substr($header, 257, 5) === 'ustar'
+            && $bytes % 512 === 0 && $tail === str_repeat("\0", 1024)) {
+            return 'Tar archive header and end blocks verified.';
         }
 
-        if ($bytes === 0) {
-            return ['ok' => false, 'message' => 'The dump is empty.'];
-        }
-
-        return [
-            'ok' => $tables > 0,
-            'message' => $tables > 0
-                ? sprintf('Valid SQL dump — decompresses to %s across %d table(s). Restorable.', Bytes::format($bytes), $tables)
-                : sprintf('Decompressed %s but found no table definitions — the dump may be incomplete.', Bytes::format($bytes)),
-        ];
+        throw new BackupFailure('Unrecognized or incomplete archive contents.');
     }
 
     /**
@@ -213,27 +159,5 @@ final class BackupVerifier
         return $count > 0
             ? ['ok' => true, 'message' => sprintf('Mirror present: %d object(s), %s.', $count, Bytes::format($bytes))]
             : ['ok' => false, 'message' => 'The mirror folder is empty or missing.'];
-    }
-
-    /**
-     * @param  Filesystem  $fs
-     */
-    private function download($fs, string $path, string $to): void
-    {
-        $stream = $fs->readStream($path);
-        if ($stream === null) {
-            throw new RuntimeException('Could not read the archive from its destination.');
-        }
-        $out = fopen($to, 'wb');
-        if ($out === false) {
-            fclose($stream);
-            throw new RuntimeException('Could not stage the archive locally.');
-        }
-        try {
-            stream_copy_to_stream($stream, $out);
-        } finally {
-            fclose($out);
-            fclose($stream);
-        }
     }
 }
