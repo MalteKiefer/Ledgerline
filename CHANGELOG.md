@@ -7,6 +7,8 @@
 * Serve public album and file shares with the CSP build of Alpine. Restrict
   JavaScript string evaluation to successful renders of the authenticated
   layout and block inline script attributes.
+* Add an isolated PostgreSQL and S3 Cloud restore drill with scheduled worker
+  dispatch, measured recovery objectives and exact encrypted object verification.
 
 * Bound raw blob batches by bytes and time, and emit only complete frames.
 * Aggregate backup history in the database and briefly cache storage gauges.

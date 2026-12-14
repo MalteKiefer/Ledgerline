@@ -96,6 +96,13 @@ the approved limits. A mirror only represents current state. Refresh older
 mirrors before relying on inventory verification. Record missing evidence as
 pending.
 
+The offline Cloud drill verifies the oldest of two synthetic archive batches
+using real PostgreSQL, a database-backed worker and readback from private
+object storage. It reports synthetic recovery timings and both native Vault
+unlock paths. Keep the accompanying client smoke results, infrastructure
+access review and business recovery targets as separate evidence. Use the
+exact run ID to clean up if the drill is stopped externally.
+
 ## Operational data and retention
 
 | Flow | Recipient and fields | Retention and verification |
