@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Tests\Feature\Calendar;
 
 use App\Console\Commands\DispatchCalendarReminders;
+use App\Jobs\SendCalendarReminderPush;
 use App\Models\AppNotification;
 use App\Models\AppSettings;
 use App\Models\CalendarReminder;
 use App\Models\User;
+use App\Services\Notifications\ChannelNotifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -104,12 +107,45 @@ class CalendarReminderTest extends TestCase
         $this->assertDatabaseCount('app_notifications', 1);
     }
 
-    public function test_failed_push_reports_partial_delivery_without_repeating_the_bell(): void
+    public function test_queue_outage_leaves_one_bell_and_retries_the_enqueue(): void
     {
-        $this->reminder(User::factory()->create(), 'new', Carbon::now()->subMinute());
-        AppSettings::current()->forceFill(['ntfy_enabled' => true, 'ntfy_url' => null])->save();
+        $reminder = $this->reminder(User::factory()->create(), 'new', Carbon::now()->subMinute());
+        AppSettings::current()->forceFill(['ntfy_enabled' => true])->save();
+        Bus::shouldReceive('dispatch')->once()->andThrow(new \RuntimeException('queue unavailable'));
+        Bus::shouldReceive('dispatch')->once()->withArgs(fn (SendCalendarReminderPush $job) => $job->reminderId === $reminder->id);
+
         $this->artisan(DispatchCalendarReminders::class)->assertFailed();
+        $this->assertTrue($reminder->refresh()->getAttribute('push_pending'));
         $this->artisan(DispatchCalendarReminders::class)->assertSuccessful();
+        $this->assertDatabaseCount('app_notifications', 1);
+    }
+
+    public function test_calendar_push_is_queued_and_retried_without_repeating_the_bell(): void
+    {
+        Bus::fake([SendCalendarReminderPush::class]);
+        $reminder = $this->reminder(User::factory()->create(), 'new', Carbon::now()->subMinute());
+        AppSettings::current()->forceFill(['ntfy_enabled' => true])->save();
+
+        $this->artisan(DispatchCalendarReminders::class)->assertSuccessful();
+        $this->artisan(DispatchCalendarReminders::class)->assertSuccessful();
+        $this->assertDatabaseCount('app_notifications', 1);
+        Bus::assertDispatchedTimes(SendCalendarReminderPush::class, 1);
+        Bus::assertDispatched(SendCalendarReminderPush::class, fn (SendCalendarReminderPush $job) => $job->reminderId === $reminder->id);
+
+        $job = new SendCalendarReminderPush($reminder->id);
+        $notifier = $this->mock(ChannelNotifier::class);
+        $notifier->shouldReceive('ntfy')->once()->andThrow(new \RuntimeException('temporary'));
+        $notifier->shouldReceive('ntfy')->once();
+        try {
+            $job->handle($notifier);
+            $this->fail('A failed push must be retriable by the queue.');
+        } catch (\RuntimeException $error) {
+            $this->assertStringContainsString('Calendar push failed', $error->getMessage());
+        }
+        $this->assertTrue($reminder->refresh()->getAttribute('push_pending'));
+        $job->handle($notifier);
+        $this->assertFalse($reminder->refresh()->getAttribute('push_pending'));
+        $job->handle($notifier);
         $this->assertDatabaseCount('app_notifications', 1);
     }
 }

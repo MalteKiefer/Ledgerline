@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* Bound raw blob batches by bytes and time, and emit only complete frames.
+* Aggregate backup history in the database and briefly cache storage gauges.
+* Deliver calendar phone pushes on a retryable queue independently of the bell.
+* Sweep expired multipart uploads under the configured S3 blob namespace.
+
 * Use the database dump snapshot for every object inventory in a complete
   backup. Keep the prior generation when an expected object cannot be copied.
   Verify each source before recording its success.

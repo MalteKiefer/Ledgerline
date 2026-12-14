@@ -35,11 +35,7 @@ class SystemStatus
      */
     public function snapshot(): array
     {
-        $sizes = [];
-        foreach (BlobRegistry::modules() as $module) {
-            $sizes[$module] = (int) BlobRegistry::model($module)::query()->sum('size');
-        }
-        $database = $this->databaseBytes();
+        $storage = $this->cachedStorageSizes();
 
         $lastError = ErrorEvent::whereNull('resolved_at')->max('last_seen_at');
         $jobs = [];
@@ -70,11 +66,7 @@ class SystemStatus
                 'pending' => $this->queueSize(),
                 'failed' => $this->tableCount('failed_jobs'),
             ],
-            'storage' => [
-                ...$sizes,
-                'database' => $database,
-                'total' => array_sum($sizes) + $database,
-            ],
+            'storage' => $storage,
             'errors' => [
                 'unresolved' => ErrorEvent::whereNull('resolved_at')->count(),
                 'total' => (int) ErrorEvent::sum('count'),
@@ -94,6 +86,30 @@ class SystemStatus
                 'total' => (int) (@disk_total_space(storage_path()) ?: 0),
             ],
         ];
+    }
+
+    /** @return array<string, int> */
+    private function cachedStorageSizes(): array
+    {
+        // Only aggregate sizes can tolerate brief staleness. Backup and
+        // heartbeat state stay live. The optimization must not gate scraping.
+        try {
+            return Cache::remember('ops:storage-sizes', 30, $this->storageSizes(...));
+        } catch (Throwable) {
+            return $this->storageSizes();
+        }
+    }
+
+    /** @return array<string, int> */
+    private function storageSizes(): array
+    {
+        $sizes = [];
+        foreach (BlobRegistry::modules() as $module) {
+            $sizes[$module] = (int) BlobRegistry::model($module)::query()->sum('size');
+        }
+        $database = $this->databaseBytes();
+
+        return $sizes + ['database' => $database, 'total' => array_sum($sizes) + $database];
     }
 
     private function queueSize(): int

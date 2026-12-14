@@ -6,11 +6,15 @@ namespace Tests\Feature;
 
 use App\Models\GalleryBlob;
 use App\Models\User;
+use App\Support\BlobRegistry;
+use Aws\CommandInterface;
 use Aws\MockHandler;
 use Aws\Result;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class GalleryMultipartTest extends TestCase
@@ -121,6 +125,62 @@ class GalleryMultipartTest extends TestCase
             ->assertStatus(502);
         $this->assertSame('DeleteObject', $this->mock->getLastCommand()->getName());
         $this->assertDatabaseCount('gallery_blobs', 0);
+    }
+
+    public function test_batch_read_uses_one_bounded_storage_request_per_owned_blob(): void
+    {
+        if (! $this->mock) {
+            $this->markTestSkipped('Requires a simulated storage download.');
+        }
+        $owner = $this->signIn();
+        $id = (string) Str::uuid();
+        GalleryBlob::create(['blob' => $id, 'user_id' => $owner->id, 'size' => 3]);
+        $this->mock->append(function (CommandInterface $command) use ($id): Result {
+            $this->assertSame('GetObject', $command->getName());
+            $this->assertSame('test-prefix/gallery/'.$id, $command['Key']);
+            $this->assertSame('bytes=0-3', $command['Range']);
+
+            return new Result(['Body' => Utils::streamFor('abc')]);
+        });
+
+        $response = $this->postJson('/gallery/raw-batch', ['blobs' => [$id]])->assertOk();
+        $this->assertSame(pack('V', strlen($id)).$id.pack('V', 3).'abc', $response->streamedContent());
+    }
+
+    public function test_scheduled_sweep_aborts_only_aged_uploads_in_the_owned_blob_prefix(): void
+    {
+        if (! $this->mock) {
+            $this->markTestSkipped('Requires a simulated storage listing.');
+        }
+        $this->freezeTime();
+        $old = now()->subHours(25)->toDateTimeImmutable();
+        $fresh = now()->subHour()->toDateTimeImmutable();
+        $eligible = 'test-prefix/gallery/'.Str::uuid();
+        $this->mock->append(
+            new Result(['Uploads' => [
+                ['Key' => 'different/gallery/'.Str::uuid(), 'UploadId' => 'foreign', 'Initiated' => $old],
+                ['Key' => 'test-prefix/gallery/another/app/'.Str::uuid(), 'UploadId' => 'nested', 'Initiated' => $old],
+                ['Key' => 'test-prefix/gallery/'.Str::uuid(), 'UploadId' => 'fresh', 'Initiated' => $fresh],
+                ['Key' => $eligible, 'UploadId' => 'aged', 'Initiated' => $old],
+            ]]),
+            function (CommandInterface $command) use ($eligible): Result {
+                $this->assertSame('AbortMultipartUpload', $command->getName());
+                $this->assertSame($eligible, $command['Key']);
+                $this->assertSame('aged', $command['UploadId']);
+
+                return new Result;
+            },
+        );
+        foreach (array_slice(BlobRegistry::modules(), 1) as $module) {
+            $this->mock->append(function (CommandInterface $command) use ($module): Result {
+                $this->assertSame('ListMultipartUploads', $command->getName());
+                $this->assertSame('test-prefix/'.$module.'/', $command['Prefix']);
+
+                return new Result;
+            });
+        }
+
+        $this->artisan('blobs:sweep-multipart')->expectsOutput('Aborted 1 expired multipart upload(s).')->assertSuccessful();
     }
 
     public function test_disabled_modules_cannot_start_or_continue_multipart_uploads(): void

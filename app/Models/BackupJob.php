@@ -121,14 +121,32 @@ class BackupJob extends Model
      */
     public function statistics(): array
     {
-        // Use the loaded relation when eager-loaded (index page), else load once.
-        $runs = $this->runs;
-        $ok = $runs->where('status', 'success');
-        $failed = $runs->where('status', 'failed');
-        $last = $runs->sortByDesc('started_at')->first();
-        $lastOk = $ok->sortByDesc('started_at')->first();
+        $query = $this->runs();
+        // Keep the entire history in the database. Only aggregate values and the
+        // latest rows travel to PHP regardless of the retained run count.
+        $duration = match ($query->getRelated()->getConnection()->getDriverName()) {
+            'pgsql' => 'ABS(EXTRACT(EPOCH FROM (finished_at - started_at)))',
+            'mysql', 'mariadb' => 'ABS(TIMESTAMPDIFF(SECOND, started_at, finished_at))',
+            'sqlsrv' => 'ABS(DATEDIFF_BIG(SECOND, started_at, finished_at))',
+            default => 'ABS(unixepoch(finished_at) - unixepoch(started_at))',
+        };
+        $counts = (clone $query)->toBase()->select('status')
+            ->selectRaw('COUNT(*) AS run_count, SUM(bytes) AS total_bytes, AVG('.$duration.') AS avg_duration')
+            ->groupBy('status')->get()->keyBy('status');
+        $count = (int) $counts->sum(static fn (object $row): int => is_numeric($row->run_count) ? (int) $row->run_count : 0);
+        $ok = $counts->get('success');
+        $successes = $ok?->run_count;
+        $failures = $counts->get('failed')?->run_count;
+        $average = $ok?->avg_duration;
+        $totalBytes = $ok?->total_bytes;
+        $successes = is_numeric($successes) ? (int) $successes : 0;
+        $failures = is_numeric($failures) ? (int) $failures : 0;
+        $average = is_numeric($average) ? (int) round((float) $average) : null;
+        $totalBytes = is_numeric($totalBytes) ? (int) $totalBytes : 0;
 
-        $durations = $ok->map(fn (BackupRun $r): ?int => $r->durationSeconds())->filter(fn (?int $d): bool => $d !== null);
+        $columns = ['id', 'status', 'started_at', 'finished_at', 'bytes'];
+        $last = (clone $query)->latest('started_at')->latest('id')->first($columns);
+        $lastOk = $query->where('status', 'success')->latest('started_at')->latest('id')->first($columns);
 
         $nextRun = null;
         try {
@@ -140,16 +158,16 @@ class BackupJob extends Model
         }
 
         return [
-            'runs' => $runs->count(),
-            'ok' => $ok->count(),
-            'failed' => $failed->count(),
-            'successRate' => $runs->count() > 0 ? (int) round($ok->count() / $runs->count() * 100) : null,
+            'runs' => $count,
+            'ok' => $successes,
+            'failed' => $failures,
+            'successRate' => $count > 0 ? (int) round($successes / $count * 100) : null,
             'lastStatus' => $this->last_status ?? $last?->status,
             'lastRun' => $last?->started_at,
             'lastDuration' => $lastOk?->durationSeconds(),
-            'avgDuration' => $durations->isNotEmpty() ? (int) round($durations->avg() ?? 0) : null,
+            'avgDuration' => $average,
             'lastBytes' => $lastOk?->bytes,
-            'totalBytes' => (int) $ok->sum(fn (BackupRun $r): int => (int) $r->bytes),
+            'totalBytes' => $totalBytes,
             'nextRun' => $nextRun,
         ];
     }

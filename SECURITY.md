@@ -90,7 +90,7 @@ pending.
 | Login and application traffic | Platform operator sees IP, path, timing and size | Inventory proxy, access, worker, application, audit and backup logs. Record readers and expiry per provider. Check exports for absence of synthetic body markers. |
 | Gallery and Explore street maps | OpenStreetMap receives IP, origin and tile area | External policy. Confirm tiles load with synthetic positions. |
 | Explicit place search | Photon receives query, IP and origin | External policy. Confirm no request until explicit submission. |
-| Calendar reminders | Server receives user and due time | Scheduled dispatch prunes delivered rows after seven days. The desktop notification is primary. Phone push is best effort. |
+| Calendar reminders | Server receives user and due time | The in-app reminder is committed first. A worker retries generic phone pushes. Scheduled dispatch prunes delivered rows after seven days. |
 | Archived mail | Server retains encrypted originals | Hiding preserves the original for the archive lifetime. Check visibility and objects before and after account removal and sweep. |
 | Active account | Operator controls active storage, logs and backups | Verify deletion, sweep and backup expiry separately. Users control device copies and recipients control exports. |
 | Sealed history | Operator stores encrypted roots by version | Count limit of 20 by default. No elapsed time guarantee. Check oldest timestamps per module under daily and sporadic edits against policy. |
