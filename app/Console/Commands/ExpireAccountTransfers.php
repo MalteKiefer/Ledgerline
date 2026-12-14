@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 use App\Models\AccountTransferObject;
 use App\Models\AccountTransferRun;
 use App\Models\PublicShareHandoff;
+use App\Support\AccountTransferMultipart;
 use App\Support\BlobRegistry;
 use App\Support\BlobStore;
 use Illuminate\Console\Command;
@@ -81,6 +82,9 @@ final class ExpireAccountTransfers extends Command
                     }
                     $paths[] = BlobRegistry::prefix($module).'/'.$blob;
                 }
+            }
+            foreach ($batch as $object) {
+                AccountTransferMultipart::abort($object);
             }
             if (! BlobStore::disk()->delete($paths)) {
                 throw new \RuntimeException('The staging objects could not be reclaimed.');
