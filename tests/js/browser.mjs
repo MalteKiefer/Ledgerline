@@ -472,6 +472,7 @@ try {
     secrets.push(replacement);
     await modal.locator('[x-model=pass]').fill(replacement);
     await modal.locator('[x-model=pass2]').fill(replacement);
+    await modal.locator('[x-model=accountPassword]').fill(password);
     await modal.locator('button').last().click();
     const rotated = await modal.locator('pre').innerText().catch(async error => {
         check();
