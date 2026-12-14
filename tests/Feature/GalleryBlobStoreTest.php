@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\GalleryBlob;
+use App\Models\GalleryStore;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -86,11 +87,23 @@ class GalleryBlobStoreTest extends TestCase
         GalleryBlob::create(['blob' => $orphanOld, 'user_id' => $user->id, 'size' => 10, 'created_at' => now()->subDays(3)]);
         GalleryBlob::create(['blob' => $orphanNew, 'user_id' => $user->id, 'size' => 10, 'created_at' => now()]);
 
-        $this->postJson(route('gallery.blobs.reconcile'), ['blobs' => [$live]])->assertOk()->assertJson(['used' => 20]);
+        $this->postJson(route('gallery.blobs.reconcile'), ['version' => 0, 'blobs' => [$live]])->assertOk()->assertJson(['used' => 20]);
 
         $this->assertNotNull(GalleryBlob::find($live));
         $this->assertNotNull(GalleryBlob::find($orphanNew));
         $this->assertNull(GalleryBlob::find($orphanOld));
         $disk->assertMissing('gallery/'.$orphanOld);
+    }
+
+    public function test_stale_cleanup_cannot_remove_a_newer_devices_objects(): void
+    {
+        $user = $this->signIn();
+        $blob = (string) Str::uuid();
+        GalleryBlob::create(['user_id' => $user->id, 'blob' => $blob, 'size' => 20, 'created_at' => now()->subDays(3)]);
+        GalleryStore::create(['user_id' => $user->id, 'ciphertext' => 'opaque', 'version' => 2]);
+        $payload = ['blobs' => [], 'allow_empty' => true];
+        $this->postJson(route('gallery.blobs.reconcile'), $payload)->assertUnprocessable();
+        $this->postJson(route('gallery.blobs.reconcile'), $payload + ['version' => 1])->assertConflict();
+        $this->assertTrue(GalleryBlob::query()->whereKey($blob)->exists());
     }
 }

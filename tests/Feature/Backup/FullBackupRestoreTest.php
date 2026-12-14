@@ -10,6 +10,7 @@ use App\Models\SharedVault;
 use App\Models\User;
 use App\Services\Backup\BackupDestinationFactory;
 use App\Services\Backup\BackupManager;
+use App\Services\Backup\BackupVerifier;
 use App\Support\BlobRegistry;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -120,10 +121,41 @@ class FullBackupRestoreTest extends TestCase
         $overdue->runs()->save($old);
         $this->artisan('backups:verify')->assertFailed();
         $overdue->delete();
-        $this->assertSame(10, $job->runs()->where('verify_status', 'ok')->count());
+        $this->assertSame(20, $job->runs()->where('verify_status', 'ok')->count());
+
+        if ($mode === 'mirror') {
+            $key = $files->files('gallery')[0];
+            $remote->delete($prefix.'gallery/'.$key);
+            $remote->put($prefix.'gallery/gallery/'.Str::uuid(), $expected[$key]);
+            $this->artisan('backups:verify')->assertFailed();
+            $this->assertSame('failed', $job->runs()->where('source', 'gallery')->latest('id')->first()->verify_status);
+            $remote->put($prefix.'gallery/'.$key, $expected[$key]);
+            $this->artisan('backups:verify')->assertSuccessful();
+        }
 
         if ($mode === 'archive') {
-            $archive = $remote->files($prefix.'gallery/')[1];
+            // With retention one, a late failure must not displace any
+            // component of the last known complete generation.
+            $job->update(['retention' => 1]);
+            $key = $files->files('shared-folders')[0];
+            $files->delete($key);
+            $broken = app(BackupManager::class)->run($job->refresh());
+            $this->assertSame('failed', $broken->status);
+            $this->assertSame('shared-folders', $broken->source);
+            foreach ($runs as $good) {
+                $this->assertTrue($remote->exists($good->filename));
+                $this->assertSame($good->archive_sha256, hash('sha256', $remote->get($good->filename)));
+            }
+            $files->put($key, $expected[$key]);
+            $this->assertSame('success', app(BackupManager::class)->run($job->refresh())->status);
+            foreach (BackupJob::SOURCES as $name) {
+                $this->assertCount(1, $remote->files($prefix.$name));
+            }
+            $dumps = $remote->files($prefix.'database');
+        }
+
+        if ($mode === 'archive') {
+            $archive = $remote->files($prefix.'gallery/')[0];
             $remote->put($archive, $remote->get($archive).'corrupt');
             $this->artisan('backups:verify')->assertFailed();
             $this->assertSame('failed', $job->runs()->where('source', 'gallery')->latest('id')->first()->verify_status);
@@ -145,13 +177,27 @@ class FullBackupRestoreTest extends TestCase
         $this->assertStringContainsString('registered blob is missing', $failed->message);
         if ($mode === 'mirror') {
             $this->assertSame($expected[$missing], $remote->get($prefix.'files/'.$missing));
+            // A deletion on an otherwise healthy source must also wait for
+            // this failed batch to recover. Retain the old inventory and key.
+            $removed = $files->files('gallery')[0];
+            $files->delete($removed);
+            BlobRegistry::model('gallery')::where('blob', basename($removed))->delete();
+            $this->assertSame('failed', app(BackupManager::class)->run($job->refresh())->status);
+            $previous = $runs->firstWhere('source', 'gallery');
+            $this->assertTrue(app(BackupVerifier::class)->verify($previous, null)['ok']);
+            $this->assertSame($expected[$removed], $remote->get($prefix.'gallery/'.$removed));
         } else {
-            $this->assertCount(2, $remote->files($prefix.'files'));
+            $this->assertCount(1, $remote->files($prefix.'files'));
         }
         $files->put($missing, 'short');
         $truncated = app(BackupManager::class)->run($job->refresh());
         $this->assertSame('failed', $truncated->status);
         $this->assertStringContainsString('wrong size', $truncated->message);
+        if ($mode === 'mirror') {
+            $files->put($missing, $expected[$missing]);
+            $this->assertSame('success', app(BackupManager::class)->run($job->refresh())->status);
+            $this->assertFalse($remote->exists($prefix.'gallery/'.$removed));
+        }
         DB::disconnect('backup_fixture');
     }
 }

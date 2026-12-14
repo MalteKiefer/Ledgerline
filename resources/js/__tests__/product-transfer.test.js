@@ -1,0 +1,119 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { unzipSync, strFromU8 } from 'fflate';
+import { folderArchive } from '../components/files-subtree';
+import calendar from '../components/calendar';
+import mail from '../components/mail-archive';
+import contacts from '../components/contacts';
+import bookmarks from '../components/bookmarks';
+import { saveBlobAs } from '../shared/dom';
+import { csvRows } from '../shared/health-metrics';
+
+vi.mock('../shared/dom', async original => ({ ...await original(), saveBlobAs: vi.fn() }));
+vi.mock('../shared/mail-import', () => ({ sealEml: vi.fn(() => 'sealed') }));
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it('exports originals into their folder without trash or path traversal', async () => {
+    const tree = { folders: [{ id: 'a', name: 'Root', parent: null }],
+        files: ['one', 'two', 'removed'].map(name => ({ name, folder: 'a', trashed: name === 'removed', size: 3 })) };
+    const read = f => new TextEncoder().encode(f.name);
+    const files = unzipSync(await folderArchive(tree, read));
+    expect(strFromU8(files['Root/one'])).toBe('one');
+    expect(strFromU8(files['Root/two'])).toBe('two');
+    expect(files['Root/removed']).toBeUndefined();
+    tree.files[0].name = '../one';
+    await expect(folderArchive(tree, read)).rejects.toThrow();
+});
+
+it('refreshes matching ICS UIDs only after approval and within the selected calendar', async () => {
+    vi.stubGlobal('window', {});
+    const ask = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const page = Object.assign(calendar({ updateEvents: ':n' }), { state: 'ready', _save: vi.fn(), _queueRemSync: vi.fn(),
+        calendars: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], $store: { confirm: { ask } } });
+    const importTitle = title => page.importIcs([new Blob([['BEGIN:VCALENDAR','BEGIN:VEVENT','UID:xyz','DTSTART:20260708T150000Z','SUMMARY:' + title,'END:VEVENT','END:VCALENDAR'].join('\r\n')])]);
+    const conflicting = ['first', 'second'].map(title => new Blob([['BEGIN:VCALENDAR','BEGIN:VEVENT','UID:xyz','DTSTART:20260708T150000Z','SUMMARY:' + title,'END:VEVENT','END:VCALENDAR'].join('\r\n')]));
+    await page.importIcs(conflicting);
+    expect(page.events).toHaveLength(0);
+    await importTitle('one');
+    await importTitle('discard');
+    expect(page.events[0].title).toBe('one');
+    await importTitle('updated');
+    page.transferCal = 'b';
+    await importTitle('two');
+    expect(page.events.map(e => e.title)).toEqual(['updated', 'two']);
+    page.exportIcs('b');
+    expect(saveBlobAs.mock.calls[0][0]).toContain('SUMMARY:two');
+    expect(saveBlobAs.mock.calls[0][0]).not.toContain('updated');
+});
+
+it('separates failed and pending files when an import stops', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok: true, json: () => ({ id: 1 }) })
+        .mockResolvedValueOnce({ ok: true, json: () => ({ duplicate: true }) }).mockResolvedValue({ status: 419 }));
+    const page = mail({ importSummary: ':added :duplicates :failed :pending' });
+    page.$store = { vault: { unlocked: true } };
+    page.load = vi.fn();
+    const files = Array.from({ length: 10 }, (_, n) => new File([], n + '.eml'));
+    await page.importMail({ files });
+    expect(page.importResult).toBe('1 1 1 7');
+    expect(page.failedFiles[0].name).toBe('2.eml');
+    expect(page.pendingFiles[0].name).toBe('3.eml');
+});
+
+it('compares contact changes before updating the matching UID', async () => {
+    vi.stubGlobal('window', { LLModuleStore: { contacts: { newId: () => 'id' } } });
+    const ask = vi.fn().mockResolvedValue(true);
+    const page = Object.assign(contacts({}, { imported: ':n :same :changed :updated' }), { state: 'ready', _save: vi.fn(), $store: { confirm: { ask } } });
+    const add = phone => page.importFile({ target: { files: [new Blob([['BEGIN:VCARD','VERSION:3.0','UID:test','FN:Alex','TEL:' + phone,'END:VCARD'].join('\r\n')])] } });
+    await add('123');
+    await add('123');
+    expect(ask).not.toHaveBeenCalled();
+    await add('456');
+    expect(ask).toHaveBeenCalledWith(expect.stringContaining('456'));
+    expect(page.contacts).toHaveLength(1);
+    expect(JSON.stringify(page.contacts[0].phones)).toContain('456');
+});
+
+it('exports nested bookmarks as inert text and excludes unsafe URLs', () => {
+    const page = bookmarks();
+    page.folders = [{ id: 'a', name: 'A' }, { id: 'b', parentId: 'a', name: 'B' }];
+    page.bookmarks = [{ folderId: 'b', title: '<name>', url: 'https://example.test' }, { url: 'javascript:void(0)' }];
+    page.exportHtml();
+    const html = saveBlobAs.mock.calls[0][0];
+    expect(html).toMatch(/<H3>A.*<H3>B.*&lt;name&gt;/s);
+    expect(html).not.toContain('javascript:');
+});
+
+it('exports all measurement types in chronological order with units', () => {
+    const rows = csvRows([{ ts: '2026-01-02', metric: 'weight', v: 70 }, { ts: '2026-01-01', metric: 'pulse', v: 75 }], 'all', {});
+    expect(rows.map(row => row[0])).toEqual(['metric', 'pulse', 'weight']);
+    expect(rows[2][5]).toBe('kg');
+});
+
+it('retries the original track without replacing the existing track', async () => {
+    vi.stubGlobal('window', { LLModuleStore: { explore: { newId: () => 'one' } } });
+    const explore = (await import('../components/explore')).default;
+    const upload = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue({ id: 'blob', key: 'key' });
+    const page = Object.assign(explore(), { state: 'ready', _save: vi.fn(), _sealRaw: upload });
+    const file = new File(['<gpx><trk><trkseg><trkpt lat="0" lon="0"></trkpt><trkpt lat="1" lon="1"></trkpt></trkseg></trk></gpx>'], 'trip.gpx');
+    await page._importOne(file);
+    expect(page.tracks[0].rawBlobId).toBeNull();
+    page.tracks[0].name = 'Renamed';
+    await page._importOne(file);
+    await page._importOne(file);
+    expect(page.tracks).toHaveLength(1);
+    expect(page.tracks[0]).toMatchObject({ name: 'Renamed', rawBlobId: 'blob' });
+    expect(upload).toHaveBeenCalledTimes(2);
+});
+
+it('names invoice drafts after each invoice without marking either sent', async () => {
+    vi.stubGlobal('window', { llToast: vi.fn(), addEventListener: vi.fn() });
+    const invoices = (await import('../components/invoices')).default;
+    const page = Object.assign(invoices(), { $store: { vault: { unlocked: true } }, _invoicePdfBlob: () => new Blob(['pdf']) });
+    for (const number of ['2026/01', '2026/02']) {
+        const invoice = { number, status: 'draft' };
+        Object.assign(page, { _mailInv: invoice, mailTo: 'a@example.test', mailSubject: 'Test', mailOpen: true });
+        await page.downloadMailDraft();
+        expect(invoice.status).toBe('draft');
+    }
+    expect(saveBlobAs.mock.calls.map(c => c[1])).toEqual(['invoice-2026_01.eml', 'invoice-2026_02.eml']);
+});

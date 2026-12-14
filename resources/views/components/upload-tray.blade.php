@@ -18,7 +18,10 @@
         <div class="flex items-center px-4">
             <button type="button" class="flex flex-1 items-center gap-2 py-3 text-sm font-semibold" @click="minimized = !minimized" :aria-expanded="!minimized">
                 {{ __('gallery.jobs') }}
-                <span x-show="minimized && uploads.length" class="text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400" x-text="uploadsDone + ' / ' + uploads.length"></span>
+                <span x-show="minimized && uploads.length" class="text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400" x-text="(uploadsDone - uploadErrorCount) + ' / ' + uploads.length"></span>
+                <span x-show="minimized && uploadErrorCount" role="status" class="text-xs text-red-600 dark:text-red-400">
+                    <span x-text="uploadErrorCount"></span> {{ __('gallery.failed_label') }}
+                </span>
                 <span class="ml-auto" :class="{ 'rotate-180': minimized }"><x-icon name="chevron-down" class="h-4 w-4" /></span>
             </button>
             <button type="button" x-show="uploads.length && !uploading && !({{ $busy }})" @click="dismissUploads()"

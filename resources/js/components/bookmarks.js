@@ -1,4 +1,6 @@
 // bookmarks component. Extracted from app.js.
+import { saveBlobAs, escapeHtml } from '../shared/dom';
+import { importBrowserBookmarks, isSafeUrl } from '../../../extension/src/bookmarks';
 import { zkModule } from '../shared/zk-module';
 
 // Monochrome icon paths a bookmark folder can be given (rendered inline so the
@@ -64,6 +66,61 @@ export default (labels = {}) => ({
     ...zkModule({ store: 'bookmarks', map: { bookmarks: 'bookmarks', bookmarkFolders: 'folders' } }),
     folders: [],
     bookmarks: [],
+    async importHtml(file) {
+        if (!file) return;
+        const target = this.bookmarks;
+        try {
+            if (file.size > 8 * 1024 * 1024) throw new Error();
+            const template = document.createElement('template');
+            template.innerHTML = await file.text(); // inert, never mounted
+            if (this.state !== 'ready' || this.bookmarks !== target) return;
+            const items = [];
+            for (const a of template.content.querySelectorAll('dl a[href]')) {
+                const path = [];
+                for (let dl = a.closest('dl'); dl; dl = dl.parentElement?.closest('dl')) {
+                    const h = dl.previousElementSibling;
+                    if (h?.localName === 'h3') path.unshift(h.textContent.trim());
+                }
+                const url = a.getAttribute('href').trim();
+                items.push({ path, title: a.textContent.trim() || url, url: url.length <= 2048 ? url : '' });
+            }
+            if (!items.length) throw new Error();
+            const valid = items.filter(item => isSafeUrl(item.url));
+            const { added, skipped } = importBrowserBookmarks({ bookmarks: target, bookmarkFolders: this.folders }, valid);
+            if (added) this._save();
+            this.error = '';
+            window.llToast?.(labels.result.replace(':n', added).replace(':skip', skipped).replace(':invalid', items.length - valid.length));
+        } catch { this.error = labels.badHtml; }
+    },
+    exportHtml() {
+        const lines = ['<!DOCTYPE NETSCAPE-Bookmark-file-1>', '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">', '<TITLE>Bookmarks</TITLE>', '<H1>Bookmarks</H1>'];
+        const children = new Map();
+        for (const row of this.folders) {
+            const id = row.parentId ?? null;
+            if (!children.has(id)) children.set(id, []);
+            children.get(id).push(row);
+        }
+        const links = new Map();
+        for (const row of this.bookmarks) {
+            if (row.trashed || !isSafeUrl(row.url)) continue;
+            const id = row.folderId ?? null;
+            if (!links.has(id)) links.set(id, []);
+            links.get(id).push(row);
+        }
+        function render(id) {
+            lines.push('<DL><p>');
+            for (const f of children.get(id) || []) {
+                lines.push('<DT><H3>' + escapeHtml(f.name) + '</H3>');
+                render(f.id);
+            }
+            for (const b of links.get(id) || []) {
+                lines.push('<DT><A HREF="' + escapeHtml(b.url) + '">' + escapeHtml(b.title) + '</A>');
+            }
+            lines.push('</DL><p>');
+        }
+        render(null);
+        saveBlobAs(lines.join('\n'), 'bookmarks.html', 'text/html');
+    },
     view: 'all', // all | favorites | readlater | trash | a folder id
     editorOpen: false,
     // Kept a non-null blank so the teleported editor's x-model bindings never

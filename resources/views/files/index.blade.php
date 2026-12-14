@@ -25,6 +25,8 @@
         fingerprintChangedWarn: @js(__('files.folder_fingerprint_changed')),
         saveFailed: @js(__('files.save_failed')),
         uploadFailed: @js(__('files.upload_failed')),
+        zipWarning: @js(__('files.zip_warning')),
+        zipLimit: @js(__('files.zip_limit')),
         downloadFailed: @js(__('files.download_failed')),
         indexDegraded: @js(__('files.index_degraded')),
         rootFolder: @js(__('files.all_files')),

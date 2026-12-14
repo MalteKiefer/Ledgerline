@@ -109,15 +109,16 @@ return [
     'devices_wipe_pending' => 'wipe pending',
 
     'export_heading' => 'Export my data',
-    'export_hint' => 'Download a copy of your data (one JSON file per module).',
+    'export_hint' => 'This JSON copy includes module data and encrypted indexes but excludes original files. It is not a full backup.',
     'export_button' => 'Download my data',
 
     'delete_heading' => 'Delete account',
-    'delete_hint' => 'Permanently deletes your account and all of your data. This cannot be undone.',
+    'delete_hint' => 'This permanently removes the account and its active data. Backups, logs, device copies and copies already shared may remain.',
     'delete_button' => 'Delete my account',
     'delete_modal_title' => 'Delete your account?',
-    'delete_modal_warning' => 'This permanently erases your account and every note, photo, file, contact, calendar and setting you own. This cannot be undone.',
+    'delete_modal_warning' => 'This permanently removes the account and its active data. Backups, logs, device copies and copies already shared may remain.',
     'delete_confirm_label' => 'Type your email address to confirm:',
     'delete_confirm_mismatch' => 'The confirmation did not match your email address.',
-    'deleted' => 'Your account and all your data have been deleted.',
+    'deleted' => 'Your account was deleted. Backups and external copies may remain.',
+    'transfer_files' => 'To move files, use the folder menu in Files to save the originals as an unencrypted ZIP. Extract on the destination device and upload the folder.',
 ];

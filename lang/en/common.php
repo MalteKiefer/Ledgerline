@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    'reload_confirm' => 'Part of the application could not load. Reload now? Unsaved changes may be lost.',
+    'show_more' => 'Show more',
     'load_failed' => 'The data could not be loaded.',
     'retry' => 'Retry',
     'paperless_export' => [

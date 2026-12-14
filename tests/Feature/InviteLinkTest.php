@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\InviteLink;
 use App\Models\User;
+use App\Notifications\InviteLinkNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -122,5 +123,21 @@ class InviteLinkTest extends TestCase
             'password' => 'a-brand-new-passphrase', 'password_confirmation' => 'a-brand-new-passphrase',
         ])->assertOk();
         $this->postJson(route('invite.check', $link), compact('token'))->assertUnprocessable();
+    }
+
+    public function test_the_inviter_can_distinguish_invites_from_resets(): void
+    {
+        $recipient = User::factory()->create();
+        foreach (['de', 'en', 'ru'] as $locale) {
+            app()->setLocale($locale);
+            $subjects = [];
+            foreach ([false, true] as $reset) {
+                $mail = (new InviteLinkNotification('https://vault.example.test/invite', null, 'Alice', $reset))->toMail($recipient);
+                $this->assertStringContainsString('vault.example.test', $mail->subject);
+                $this->assertStringContainsString('Alice', implode(' ', $mail->introLines));
+                $subjects[] = $mail->subject;
+            }
+            $this->assertNotSame($subjects[0], $subjects[1]);
+        }
     }
 }

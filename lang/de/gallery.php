@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 return [
+    'cleanup_failed' => 'Bereinigung ausgesetzt. Galerie neu laden und erneut prüfen. Bei mehr als 100.000 Verweisen ist keine Bereinigung möglich.',
     'selected' => ':count ausgewählt',
     'select_all' => 'Alle auswählen',
     'info_date' => 'Datum',
@@ -43,7 +44,7 @@ return [
     'jobs_done' => 'Aktuell',
     'jobs_run' => 'Starten',
     'bulk_date' => 'Datum & Uhrzeit für die Auswahl setzen',
-    'search_place' => 'Koordinaten (Breite, Länge)',
+    'search_place' => 'Koordinaten oder Ort',
     'no_place_results' => 'Keine Orte gefunden.',
     'library' => 'Bibliothek',
     'albums' => 'Alben',

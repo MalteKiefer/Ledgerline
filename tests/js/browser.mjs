@@ -12,6 +12,16 @@ import { checkScale } from './browser-scale.mjs';
 import { chromium, firefox, webkit } from 'playwright-core';
 
 assert(existsSync('public/build/manifest.json') && !existsSync('public/hot'), 'Build assets and stop Vite before testing');
+// Budget all initial guest scripts including Vite's shared chunks, uncompressed.
+const manifest = JSON.parse(readFileSync('public/build/manifest.json', 'utf8'));
+const guestScripts = new Set(['resources/js/guest.js']);
+let guestBytes = 0;
+for (const key of guestScripts) {
+    const chunk = manifest[key];
+    guestBytes += readFileSync(join('public/build', chunk.file)).length;
+    for (const dep of chunk.imports ?? []) guestScripts.add(dep);
+}
+assert(guestBytes <= 80 * 1024, 'Guest bundle exceeds 80 KiB');
 const temp = mkdtempSync(join(tmpdir(), 'ledgerline-browser-'));
 const storage = join(temp, 'storage');
 const database = join(temp, 'test.sqlite');
@@ -124,6 +134,7 @@ try {
     await authContext.close();
     const login = await page.goto('/login');
     assert(login.ok() && new URL(login.url()).pathname === '/login', 'Expected the signed-out login page');
+    assert.equal(await page.evaluate(() => typeof window.Vault), 'undefined', 'Guest loads no vault or module stores');
     await page.fill('#email', 'browser@example.test');
     await page.fill('#password', password);
     await page.click('button[type=submit]');
@@ -142,6 +153,13 @@ try {
     await page.waitForFunction(() => window.LLNotesStore.loaded);
     await page.locator('[\\@click="newNote()"]:visible').first().click();
     await page.locator('textarea[x-model="current.content"]:visible').fill(note);
+    const prompt = page.waitForEvent('dialog');
+    const failedImport = page.evaluate(() => window.dispatchEvent(new Event('vite:preloadError')));
+    const dialog = await prompt;
+    assert.equal(dialog.type(), 'confirm');
+    await dialog.dismiss();
+    await failedImport;
+    assert.equal(await page.locator('textarea[x-model="current.content"]:visible').inputValue(), note);
     const savedNote = await page.evaluate(() => window.LLNotesStore.flush());
     check();
     assert(savedNote);
@@ -211,6 +229,7 @@ try {
         name:note + '.png', mimeType:'image/png', buffer:Buffer.concat([Buffer.from(png,'base64'),file]),
     });
     assert((await photoSaved).ok());
+    await page.locator('[data-photo-tile]').getByRole('button', { name: note + '.png' }).first().waitFor();
     // The first PUT saves the original. Do not navigate away mid preview upload.
     await page.waitForFunction(() => {
         const gallery = window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]'));
@@ -288,6 +307,8 @@ try {
             await toggle.click();
             await tray.locator('progress').first().waitFor({ state: 'hidden' });
             assert.equal(await tray.locator('progress:visible').count(), 0);
+            assert.match(await toggle.innerText(), /1 \/ 4/);
+            assert.match(await toggle.getByRole('status').innerText(), /1/);
             await toggle.click();
             await root.evaluate((el) => {
                 const data = window.Alpine.$data(el);
@@ -326,8 +347,40 @@ try {
             await page.setViewportSize(desktop);
             check();
         }
+        if (path === '/mail') {
+            const archive = page.locator('[x-data^="mailArchive("]');
+            await archive.evaluate(el => {
+                const data = window.Alpine.$data(el);
+                data.cache = [{ id: 1, subject: 'Keyboard mail', folder: 'INBOX', ok: true, ts: Date.now() }];
+                data.openMessage = row => { el.dataset.opened = row.id; };
+            });
+            await page.getByRole('button', { name: 'Keyboard mail' }).press('Enter');
+            assert.equal(await archive.getAttribute('data-opened'), '1');
+            assert.equal(await archive.evaluate(el => window.Alpine.$data(el).selected.length), 0);
+        }
+        if (path === '/passwords') {
+            const passwords = page.locator('[x-data^="passwords("]');
+            await passwords.evaluate(el => {
+                window.Alpine.$data(el).current = { id: 'temporary', type: 'password', title: 'Keyboard', fields: { password: 'Temporary' } };
+            });
+            const reveal = passwords.locator('button[aria-label]:visible').filter({ has: page.locator('svg[x-show="!reveal[k]"]') });
+            await reveal.press('Enter');
+            assert.equal(await passwords.evaluate(el => window.Alpine.$data(el).reveal.password), true);
+            await reveal.press('Space');
+            assert.equal(await passwords.evaluate(el => window.Alpine.$data(el).reveal.password), false);
+        }
         if (path === '/calendar') {
             const calendar = page.locator('[x-data^="calendar("]');
+            await calendar.evaluate(el => { window.Alpine.$data(el).view = 'day'; });
+            const hours = calendar.locator('button[data-hour]');
+            await hours.first().press('ArrowDown');
+            assert(await hours.nth(1).evaluate(el => el === document.activeElement && !!el.ariaLabel));
+            await page.keyboard.press('Enter');
+            assert.equal(await calendar.evaluate(el => window.Alpine.$data(el).editorOpen), true);
+            // The dialog takes focus on the next animation frame after Alpine renders.
+            await page.locator('[x-dialog="editorOpen"]:focus-within').waitFor();
+            await page.keyboard.press('Escape');
+            await page.locator('[x-dialog="editorOpen"]').waitFor({ state: 'hidden' });
             await calendar.evaluate(el => window.Alpine.$data(el).openShareDialog(1));
             const input = page.locator('[x-model="shareDialog.identifier"]:visible');
             await input.fill('test@example.test');
@@ -347,7 +400,7 @@ try {
     }
     await visit('/notes');
     await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);
-    const search = page.locator('input[type=search][x-model="query"]:visible').first();
+    const search = page.locator('input[data-notes-search]:visible').first();
     await search.fill('missing-note-' + note);
     await page.getByText(/^(Keine Treffer|No matches)\.$/).first().waitFor();
     await search.fill('');

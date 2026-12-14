@@ -3645,8 +3645,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [blobs]
+              required: [blobs, version]
               properties:
+                version:
+                  type: integer
+                  minimum: 0
+                  description: Committed gallery index version. A stale version returns 409.
                 allow_empty:
                   type: boolean
                   description: >
@@ -6550,7 +6554,7 @@ paths:
       operationId: usersInviteLink
       summary: Generate a one-time login/password-set link (admin)
       description: "Single-use, time-limited link; the plaintext token appears only in `url` (never stored/logged — only its SHA-256). Optionally emails it. Throttle 20/min."
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ttl_hours], properties: { ttl_hours: { type: integer, enum: [1, 24, 168, 720] }, send: { type: boolean, default: false } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ttl_hours], properties: { purpose: { type: string, enum: [invite, reset] }, ttl_hours: { type: integer, enum: [1, 24, 168, 720] }, send: { type: boolean, default: false } } } } } }
       responses:
         "200": { description: "Link.", content: { application/json: { schema: { type: object, required: [url, sent], properties: { url: { type: string, format: uri }, expires_at: { type: string, format: date-time, nullable: true }, sent: { type: boolean } } } } } }
         "403": { description: Not an admin. }

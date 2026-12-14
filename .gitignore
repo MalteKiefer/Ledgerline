@@ -64,3 +64,5 @@ HANDOVER.md
 /lang/php_*.json
 /public/face-models/
 /public/clip/
+
+.deploy/

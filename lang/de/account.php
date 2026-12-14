@@ -109,15 +109,16 @@ return [
     'devices_wipe_pending' => 'Löschung ausstehend',
 
     'export_heading' => 'Meine Daten exportieren',
-    'export_hint' => 'Lade eine Kopie deiner Daten herunter (eine JSON-Datei pro Modul).',
+    'export_hint' => 'Die JSON Kopie enthält Moduldaten und verschlüsselte Verzeichnisse, aber keine Originaldateien. Sie ist keine vollständige Sicherung.',
     'export_button' => 'Meine Daten herunterladen',
 
     'delete_heading' => 'Konto löschen',
-    'delete_hint' => 'Löscht dein Konto und alle deine Daten unwiderruflich. Das kann nicht rückgängig gemacht werden.',
+    'delete_hint' => 'Dein Konto und seine aktiven Daten werden unwiderruflich entfernt. Sicherungen, Protokolle, Gerätekopien und bereits geteilte Kopien können bestehen bleiben.',
     'delete_button' => 'Mein Konto löschen',
     'delete_modal_title' => 'Konto wirklich löschen?',
-    'delete_modal_warning' => 'Dies löscht dein Konto und alle deine Notizen, Fotos, Dateien, Kontakte, Kalender und Einstellungen unwiderruflich. Das kann nicht rückgängig gemacht werden.',
+    'delete_modal_warning' => 'Dein Konto und seine aktiven Daten werden unwiderruflich entfernt. Sicherungen, Protokolle, Gerätekopien und bereits geteilte Kopien können bestehen bleiben.',
     'delete_confirm_label' => 'Gib zur Bestätigung deine E-Mail-Adresse ein:',
     'delete_confirm_mismatch' => 'Die Bestätigung stimmt nicht mit deiner E-Mail-Adresse überein.',
-    'deleted' => 'Dein Konto und alle deine Daten wurden gelöscht.',
+    'deleted' => 'Dein Konto wurde gelöscht. Sicherungen und externe Kopien können weiterhin bestehen.',
+    'transfer_files' => 'Für einen Umzug in Dateien das Ordnermenü öffnen und die Originale als unverschlüsseltes ZIP sichern. Auf dem Zielgerät entpacken und den Ordner hochladen.',
 ];

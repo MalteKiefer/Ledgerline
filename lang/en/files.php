@@ -176,4 +176,7 @@ return [
     'convert_confirm' => 'Share this folder with others? Its contents will be moved into a shared folder — this may take a moment for large folders.',
     'share_enable' => 'Enable sharing',
     'tags_placeholder' => 'Add a tag…',
+    'folder_zip' => 'Save originals as ZIP',
+    'zip_warning' => 'Current files in this folder will be saved without encryption. Trash and earlier versions are excluded. Continue?',
+    'zip_limit' => 'Limit of 128 MiB and 10,000 entries. Download subfolders or individual files.',
 ];

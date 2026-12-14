@@ -42,7 +42,7 @@ final class SecurityHeadersTest extends TestCase
         $this->assertStringNotContainsString('script-src https:', $csp);
     }
 
-    public function test_only_map_views_allow_street_tiles_and_only_explore_allows_place_search(): void
+    public function test_only_map_views_allow_street_tiles_and_place_search(): void
     {
         $this->actingAs(User::factory()->admin()->create());
         $policy = $this->get('/explore')->assertOk()->headers->get('Content-Security-Policy');
@@ -54,7 +54,8 @@ final class SecurityHeadersTest extends TestCase
         $gallery = (string) $this->get('/gallery')->headers->get('Content-Security-Policy');
         $this->assertStringContainsString("img-src 'self' data: blob: https://tile.openstreetmap.org;", $gallery);
         $this->assertStringNotContainsString('tile.openstreetmap.org', (string) $this->get('/files')->headers->get('Content-Security-Policy'));
-        $this->assertStringNotContainsString('photon.komoot.io', $gallery);
+        $this->assertStringContainsString("connect-src 'self' https://photon.komoot.io/api/;", $gallery);
+        $this->assertStringNotContainsString('photon.komoot.io', (string) $this->get('/files')->headers->get('Content-Security-Policy'));
     }
 
     public function test_only_html_opts_out_of_edge_transformations(): void

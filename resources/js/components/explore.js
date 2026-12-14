@@ -1,3 +1,4 @@
+import { canSearchPlace, searchPlaces } from '../shared/place-search';
 import { addStreetMap } from '../shared/offline-map';
 // Explore map module (ZK). Tracks, photo↔track couplings and the coupling
 // tolerances live in the sealed `explore` module store (window.LLModuleStore.
@@ -28,6 +29,10 @@ import {
 import { buildGpx, gpxFilename } from '../shared/track-export';
 import { estimateCalories } from '../shared/explore-calories';
 import { routeGroup } from '../shared/track-similarity';
+
+function mapAnimation() {
+    return !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
 
 // Distinct, deterministic polyline colours cycled per track (iOS-ish accents).
 const TRACK_COLORS = ['#7066f5', '#3b9fd6', '#59ad6b', '#e2915a', '#d9a441', '#3fae9f', '#9e70fa', '#ef4444'];
@@ -275,7 +280,7 @@ export default (config = {}, labels = {}) => ({
         if (! L || ! this._map) return;
         const pts = [];
         for (const t of (this.tracks || [])) for (const p of (t.points || [])) pts.push([p.lat, p.lng]);
-        if (pts.length) { try { this._map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 15 }); } catch (e) { /* ignore */ } }
+        if (pts.length) { try { this._map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 15, animate: mapAnimation() }); } catch (e) { /* ignore */ } }
     },
 
     _drawTracks() {
@@ -443,7 +448,7 @@ export default (config = {}, labels = {}) => ({
             for (const m of this.placedMedia) pts.push([m._lat, m._lng]);
         }
         if (pts.length === 0) return;
-        try { this._map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 15 }); } catch (e) { /* ignore */ }
+        try { this._map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 15, animate: mapAnimation() }); } catch (e) { /* ignore */ }
     },
 
     /* ------------------------------------------------------------- Map search */
@@ -455,12 +460,8 @@ export default (config = {}, labels = {}) => ({
         this.searchMsg = '';
     },
 
-    get canSearchPlace() {
-        const q = this.searchQuery.trim();
-        return q.length >= 2 && q.length <= 200 && !/[:/@#]/.test(q) && classifySearch(q)?.kind === 'geocode';
-    },
+    get canSearchPlace() { return canSearchPlace(this.searchQuery); },
 
-    // One explicit request per click. Never include the viewport, track or photo data.
     async searchPlace() {
         if (this.state !== 'ready' || this._placeRequest || !this.canSearchPlace) return;
         this.resetSearch();
@@ -468,23 +469,9 @@ export default (config = {}, labels = {}) => ({
         this._placeRequest = controller;
         const timer = setTimeout(() => controller.abort(), 10000);
         try {
-            const params = new URLSearchParams({ q: this.searchQuery.trim(), limit: '5' });
-            const response = await fetch('https://photon.komoot.io/api/?' + params, {
-                credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store',
-                signal: controller.signal,
-            });
-            if (!response.ok) throw new Error('Place search unavailable');
-            const { features } = await response.json();
-            if (this._placeRequest !== controller) return;
-            for (const feature of features.slice(0, 5)) {
-                if (feature?.geometry?.type !== 'Point' || !Array.isArray(feature.geometry.coordinates)) continue;
-                const [lng, lat] = feature.geometry.coordinates;
-                if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) continue;
-                const { name, street, housenumber, city, country } = feature.properties || {};
-                const parts = [name, street, housenumber, city, country].filter(s => typeof s === 'string' && s.trim());
-                const display = [...new Set(parts)].join(', ').slice(0, 300);
-                if (display) this.searchResults.push({ display, lat, lng });
-            }
+            const results = await searchPlaces(this.searchQuery, controller.signal);
+            if (this._placeRequest !== controller || this.state !== 'ready') return;
+            this.searchResults = results;
             if (!this.searchResults.length) this.searchMsg = labels.searchNotFound || 'Nothing found.';
         } catch {
             if (this._placeRequest === controller) this.searchMsg = labels.searchFailed || 'Place search failed.';
@@ -529,7 +516,7 @@ export default (config = {}, labels = {}) => ({
             this._searchMarker = L.marker([lat, lng]).addTo(this._map)
                 .bindPopup(`<strong>${escapeHtml(title)}</strong><br><span style="color:#6b7280">${escapeHtml(coordText)}</span>`)
                 .openPopup();
-            this._map.flyTo([lat, lng], Math.max(this._map.getZoom() || 0, 14), { duration: 0.6 });
+            this._map.flyTo([lat, lng], Math.max(this._map.getZoom() || 0, 14), { animate: mapAnimation(), duration: 0.6 });
         } catch (e) { /* ignore */ }
         this.searchMsg = (labels.searchResult || 'Found: :place').replace(':place', title);
     },
@@ -599,36 +586,34 @@ export default (config = {}, labels = {}) => ({
     async _importOne(file) {
         const name = file.name || 'track';
         const ext = (name.split('.').pop() || '').toLowerCase();
-        let track;
-        let rawForBlob = null; // ArrayBuffer or string to seal
-
-        if (ext === 'fit') {
-            const buf = await file.arrayBuffer();
-            track = parseTrackBinary(buf, name);
-            rawForBlob = buf;
-        } else if (ext === 'kmz') {
-            const buf = await file.arrayBuffer();
-            const kml = await this._extractKmlFromKmz(new Uint8Array(buf));
-            track = parseTrack(kml, name.replace(/\.kmz$/i, '.kml'));
-            rawForBlob = buf;
-        } else {
-            // gpx / kml / tcx — text, sniffed if extension unknown.
-            const text = await file.text();
-            track = parseTrack(text, name);
-            rawForBlob = text;
+        const tracks = this.tracks;
+        const active = () => this.state === 'ready' && this.tracks === tracks;
+        const bytes = await file.arrayBuffer();
+        const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+            n => n.toString(16).padStart(2, '0')).join('');
+        if (!active()) return;
+        let entry = tracks.find(t => t.sourceDigest === digest);
+        if (!entry) {
+            let track;
+            if (ext === 'fit') track = parseTrackBinary(bytes, name);
+            else if (ext === 'kmz') {
+                const kml = await this._extractKmlFromKmz(new Uint8Array(bytes));
+                track = parseTrack(kml, name.replace(/\.kmz$/i, '.kml'));
+            } else track = parseTrack(new TextDecoder().decode(bytes), name);
+            entry = { id: window.LLModuleStore.explore.newId(), ...track, importedAt: new Date().toISOString(),
+                sourceDigest: digest, rawBlobId: null, rawBlobKey: null };
         }
-
-        const entry = { id: window.LLModuleStore.explore.newId(), ...track, importedAt: new Date().toISOString(), rawBlobId: null, rawBlobKey: null };
-
-        // Best-effort seal of the original file so it can be re-exported later;
-        // never blocks the import (a failed upload just leaves rawBlobId null).
-        try {
-            const sealed = await this._sealRaw(rawForBlob, name);
-            entry.rawBlobId = sealed.id;
-            entry.rawBlobKey = sealed.key;
-        } catch (e) { /* optional */ }
-
-        this.tracks.push(entry);
+        if (!active()) return;
+        if (!entry.rawBlobId) {
+            try {
+                const sealed = await this._sealRaw(bytes, name);
+                if (!active()) return;
+                entry.rawBlobId = sealed.id;
+                entry.rawBlobKey = sealed.key;
+            } catch { /* The track list indicates when to retry the same file. */ }
+        }
+        if (!active()) return;
+        if (!tracks.some(t => t.id === entry.id)) tracks.push(entry);
         this._save();
         this.selectedTrackId = entry.id;
         this.view = 'tracks';
@@ -1216,7 +1201,7 @@ export default (config = {}, labels = {}) => ({
                 this._applyThumb(marker, photo);
             } catch (e) { /* ignore */ }
         }
-        this._map.flyTo(pos, Math.max(this._map.getZoom() || 0, 15), { duration: 0.6 });
+        this._map.flyTo(pos, Math.max(this._map.getZoom() || 0, 15), { animate: mapAnimation(), duration: 0.6 });
     },
 
     /* --------------------------------------------------------- Thumbnails */

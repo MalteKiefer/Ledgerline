@@ -22,6 +22,13 @@ describe('computeAge', () => {
 });
 
 describe('upcomingBirthdays', () => {
+  it('distinguishes people with identical names by contact ID', () => {
+    const rows = upcomingBirthdays([
+      { id: 'later', displayName: 'Alex', bday: '1990-03-20' },
+      { id: 'earlier', displayName: 'Alex', bday: '1989-03-19' },
+    ], '2026-03-15', 30);
+    expect(rows.map(row => row.id)).toEqual(['earlier', 'later']);
+  });
   const contacts = [
     { id: 'a', displayName: 'A', bday: '1990-03-18' },
     { id: 'b', displayName: 'B', anniversary: '2015-03-16' },

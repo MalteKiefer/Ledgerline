@@ -77,23 +77,30 @@ export default (config = {}, labels = {}) => ({
         while (! vault.ready) { await new Promise((r) => setTimeout(r, 20)); }
         if (! vault.unlocked) { this.state = 'locked'; return; }
 
-        try {
-            await Promise.all(['todos', 'contacts', 'health', 'bookmarks']
-                .map((m) => (window.LLModuleStore[m].loaded ? null : window.LLModuleStore[m].load())));
-            if (! window.LLFilesStore.loaded) await window.LLFilesStore.load();
-            // Notes + passwords + invoices graduated to sharded stores (spec §3b).
-            if (! window.LLNotesStore.loaded) await window.LLNotesStore.load();
-            if (! window.LLPasswordsStore.loaded) await window.LLPasswordsStore.load();
-            if (! window.LLInvoicesStore.loaded) await window.LLInvoicesStore.load();
-        } catch {
-            this.state = vault.unlocked ? 'error' : 'locked';
-            return;
-        }
+        this.failed = {};
+        await Promise.all(['todos', 'contacts', 'health', 'bookmarks', 'files', 'notes', 'passwords', 'invoices']
+            .filter((name) => this.enabled(name))
+            .map((name) => this.loadWidget(name)));
         if (! vault.unlocked) { this.state = 'locked'; return; }
         this.state = 'ready';
-        try { this.galleryReady = await bootGalleryStore(this.$store); } catch (_e) { this.galleryReady = false; }
+        try { this.galleryReady = this.enabled('gallery') && await bootGalleryStore(this.$store); } catch (_e) { this.galleryReady = false; }
         this._loadUsage();
         this.$nextTick(() => this.renderSpark());
+    },
+
+    enabled(name) {
+        return !config.modules || config.modules.includes(name === 'invoices' ? 'finance' : name);
+    },
+    failed: {},
+    async loadWidget(name) {
+        try {
+            const store = window['LL' + name[0].toUpperCase() + name.slice(1) + 'Store'] ?? window.LLModuleStore[name];
+            if (!store.loaded) await store.load();
+            delete this.failed[name];
+            this._mut++;
+        } catch {
+            this.failed[name] = true;
+        }
     },
 
     _revokeThumbCache() {
@@ -289,8 +296,8 @@ export default (config = {}, labels = {}) => ({
     },
 
     async _loadUsage() {
-        try { this.usage.files = await getJson('/files/usage'); } catch (_e) { /* widget shows — */ }
-        try { this.usage.gallery = await getJson('/gallery/usage'); } catch (_e) { /* — */ }
+        try { if (this.enabled('files')) this.usage.files = await getJson('/files/usage'); } catch (_e) { /* widget shows — */ }
+        try { if (this.enabled('gallery')) this.usage.gallery = await getJson('/gallery/usage'); } catch (_e) { /* — */ }
     },
 
     // --- On This Day widget ---

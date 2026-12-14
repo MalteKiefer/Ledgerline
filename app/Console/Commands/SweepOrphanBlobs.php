@@ -38,6 +38,14 @@ abstract class SweepOrphanBlobs extends Command
     /** Config namespace holding blob_orphan_grace_hours (e.g. 'files'). */
     abstract protected function configNs(): string;
 
+    /** @param list<string> $ids
+     * @return list<string>
+     */
+    protected function protectedIds(array $ids): array
+    {
+        return [];
+    }
+
     public function handle(): int
     {
         $disk = BlobStore::disk();
@@ -77,6 +85,9 @@ abstract class SweepOrphanBlobs extends Command
                 continue;
             }
             $known = $model::query()->whereIn('blob', array_keys($candidates))->pluck('blob')->flip();
+            foreach ($this->protectedIds(array_keys($candidates)) as $protected) {
+                unset($candidates[$protected]);
+            }
             foreach ($candidates as $blob => $path) {
                 if (isset($known[$blob])) {
                     continue;
@@ -91,7 +102,9 @@ abstract class SweepOrphanBlobs extends Command
                 if (! $disk->delete($path)) {
                     continue;
                 }
-                $disk->delete('thumbs/'.$blob.'.jpg');
+                if ($prefix !== 'mail') {
+                    $disk->delete('thumbs/'.$blob.'.jpg');
+                }
                 $swept++;
                 BlobAudit::record('sweep_delete', $this->configNs(), [
                     'blob' => $blob,

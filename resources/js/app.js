@@ -33,14 +33,15 @@ import mailArchive from './components/mail-archive';
 
 // After a redeploy, Vite regenerates every chunk hash and the old chunks are
 // gone. A still-open tab holding the previous bundle then 404s when it lazily
-// imports a chunk (map/leaflet, markdown, libsodium…). Reload once to pick up
+// imports a chunk (map/leaflet, markdown, libsodium…). Offer to reload to pick up
 // the fresh assets. A short cooldown prevents a reload loop if the failure is
 // genuinely persistent.
 window.addEventListener('vite:preloadError', () => {
     const last = Number(sessionStorage.getItem('ll-chunk-reload') || 0);
     if (Date.now() - last > 10000) {
         sessionStorage.setItem('ll-chunk-reload', String(Date.now()));
-        window.location.reload();
+        const message = document.querySelector('meta[name="reload-confirm"]')?.content;
+        if (message && window.confirm(message)) window.location.reload();
     }
 });
 

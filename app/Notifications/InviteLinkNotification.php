@@ -14,7 +14,7 @@ use Illuminate\Support\Carbon;
  */
 class InviteLinkNotification extends Notification
 {
-    public function __construct(private readonly string $url, private readonly ?Carbon $expiresAt) {}
+    public function __construct(private readonly string $url, private readonly ?Carbon $expiresAt, private readonly string $inviter = 'Ledgerline', private readonly bool $reset = false) {}
 
     /** @return array<int, string> */
     public function via(object $notifiable): array
@@ -24,10 +24,12 @@ class InviteLinkNotification extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
+        $context = ['host' => parse_url($this->url, PHP_URL_HOST), 'name' => $this->inviter];
+        $subject = $this->reset ? 'auth_ui.reset_mail_subject' : 'auth_ui.invite_mail_subject';
         $mail = (new MailMessage)
-            ->subject(__('auth_ui.invite_mail_subject'))
+            ->subject(__($subject, $context))
             ->greeting(__('auth_ui.invite_mail_greeting'))
-            ->line(__('auth_ui.invite_mail_line'))
+            ->line(__($this->reset ? 'auth_ui.reset_mail_line' : 'auth_ui.invite_mail_line', $context))
             ->action(__('auth_ui.invite_mail_action'), $this->url);
 
         if ($this->expiresAt !== null) {

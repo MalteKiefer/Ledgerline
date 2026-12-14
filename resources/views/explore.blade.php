@@ -261,6 +261,10 @@
                       <template x-if="renamingId !== t.id">
                         <button type="button" @click="openDetail(t.id)" class="min-w-0 flex-1 text-left">
                           <p class="truncate text-sm text-gray-900 dark:text-gray-100" x-text="t.name"></p>
+                          <p x-show="t.importedAt" class="text-xs" :class="t.rawBlobId ? 'text-gray-500' : 'text-amber-700 dark:text-amber-400'">
+                            <span x-show="t.rawBlobId">{{ __('explore.original_saved') }}</span>
+                            <span x-show="!t.rawBlobId">{{ __('explore.original_missing') }}</span>
+                          </p>
                           <p class="text-xs text-gray-500 dark:text-gray-400">
                             <span x-text="fmtDistance(t.stats.distanceM)"></span>
                             <span x-show="t.stats.durationTotalS"> · <span x-text="fmtDuration(t.stats.durationTotalS)"></span></span>
