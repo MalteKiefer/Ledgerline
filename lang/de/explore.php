@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     'title' => 'Entdecken',
     'heatmap' => 'Heatmap',
-    'subtitle' => 'Deine Touren und verorteten Fotos auf einer privaten Karte.',
+    'subtitle' => 'Deine Touren und verorteten Fotos auf der Karte.',
     'search_ph' => 'Streckenname, Koordinaten oder Ort',
     'search_go' => 'Lokal suchen',
     'search_online' => 'Ort online suchen',
@@ -23,9 +23,7 @@ return [
     'empty_tracks' => 'Noch keine Touren. Importiere eine GPX-, KML-, KMZ-, TCX- oder FIT-Datei zum Loslegen.',
     'empty_media' => 'Keine verorteten Fotos gefunden. Importiere Touren, um Fotos automatisch anhand der Uhrzeit zu platzieren.',
     'load_failed' => 'Karte konnte nicht geladen werden.',
-    'street_map' => 'Straßenkarte laden',
-    'local_map' => 'Zur lokalen Karte',
-    'tile_privacy' => 'Bei aktiver Straßenkarte erhält OpenStreetMap deine IP, die Domain und den sichtbaren Kartenausschnitt.',
+    'tile_privacy' => 'OpenStreetMap erhält deine IP, die Domain und den sichtbaren Kartenausschnitt.',
     'tile_error' => 'Einige Kartenkacheln konnten nicht geladen werden.',
     'map_unavailable' => 'Die Karte konnte nicht angezeigt werden.',
 

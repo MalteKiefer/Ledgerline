@@ -1,11 +1,11 @@
-import { addCoordinateGrid, streetLayer } from '../shared/offline-map';
+import { addStreetMap } from '../shared/offline-map';
 // Explore map module (ZK). Tracks, photo↔track couplings and the coupling
 // tolerances live in the sealed `explore` module store (window.LLModuleStore.
 // explore); the server only ever sees ciphertext. Gallery photos are read from
 // the already-decrypted gallery index (window.LLGalleryStore.data.photos) —
 // their sealed EXIF lat/lng place a pin, and photos without GPS are placed by
 // matching their capture time against an imported track (matchPhotoToTracks +
-// interpolatePosition). The basemap is drawn locally from bundled outlines.
+// interpolatePosition). Street tiles load directly from OpenStreetMap.
 //
 // Everything heavy is lazy: Leaflet (loadLeaflet()), uPlot (loadUplot()) and the
 // KMZ unzip (fflate, dynamic import) are only pulled when the view needs them,
@@ -197,23 +197,7 @@ export default (config = {}, labels = {}) => ({
 
     /* ---------------------------------------------------------------- Map */
 
-    streetMap: false,
     tileError: false,
-    _streetLayer: null,
-    toggleStreetMap() {
-        this.tileError = false;
-        if (this._streetLayer) {
-            this._streetLayer.remove();
-            this._streetLayer = null;
-            this.streetMap = false;
-            return;
-        }
-        if (!this._map || this.state !== 'ready') return;
-        this._streetLayer = streetLayer(this._L);
-        this._streetLayer.on('tileerror', () => { if (this.streetMap) this.tileError = true; });
-        this.streetMap = true;
-        this._streetLayer.addTo(this._map);
-    },
 
     async _initMap() {
         const el = this.$refs.map;
@@ -224,7 +208,6 @@ export default (config = {}, labels = {}) => ({
         if (! el.isConnected) return;
         try {
             this._map = L.map(el).setView(this._cam.center || [20, 0], this._cam.zoom ?? 2);
-            addCoordinateGrid(L, this._map);
             // Keep the camera across the view toggle.
             this._map.on('moveend', () => {
                 if (! this._map) return;
@@ -234,6 +217,7 @@ export default (config = {}, labels = {}) => ({
             this._mapReady = true;
             this._renderView();
             this.fitToData();
+            addStreetMap(L, this._map, () => { this.tileError = true; });
             setTimeout(() => { if (this._map) this._map.invalidateSize(); }, 120);
         } catch (e) {
             this.error = labels.mapUnavailable || 'map unavailable';
@@ -241,7 +225,7 @@ export default (config = {}, labels = {}) => ({
     },
 
     _destroyMap() {
-        if (this._streetLayer) this.toggleStreetMap();
+        this.tileError = false;
         this._clearTrackLayers();
         this._clearMarkers();
         this._hideHover();

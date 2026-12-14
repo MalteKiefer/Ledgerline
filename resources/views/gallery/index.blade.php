@@ -844,6 +844,8 @@
           <span x-ref="minimap" class="pointer-events-none relative isolate block h-40 w-full"></span>
           <span class="block py-2 text-sm font-medium">{{ __('gallery.open_map') }}</span>
         </button>
+        <a x-show="viewer.photo?.lat != null && viewer.photo?.lng != null" class="block mt-1 text-right text-xs text-gray-500 underline"
+           href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
       </aside>
     </div>
 
@@ -916,11 +918,6 @@
           <p x-show="geoSearched && ! geoBusy && ! geoResults.length" x-cloak class="mt-1 text-xs text-gray-400">{{ __('gallery.no_place_results') }}</p>
         </div>
         <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
-          <button type="button" data-location-street @click="toggleLocationStreet()" :aria-pressed="!!locationStreet"
-                  class="rounded-lg bg-accent px-3 py-2 font-semibold text-white">
-            <span x-show="!locationStreet">{{ __('explore.street_map') }}</span>
-            <span x-show="locationStreet">{{ __('explore.local_map') }}</span>
-          </button>
           <span>{{ __('explore.tile_privacy') }}</span>
           <span x-show="locationTileError" role="status">{{ __('explore.tile_error') }}</span>
         </div>

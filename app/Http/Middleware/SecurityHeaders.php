@@ -96,7 +96,7 @@ final class SecurityHeaders
             "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
             "style-src 'self' 'unsafe-inline'",
             // App content is same-origin (encrypted /raw blobs -> blob: URLs,
-            // avatars, QR as data:). Explore and Gallery can show optional street tiles.
+            // avatars, QR as data:). Explore and Gallery load street tiles.
             "img-src 'self' data: blob:".(($explore || $gallery) ? ' https://tile.openstreetmap.org' : ''),
             "font-src 'self' data:",
             // blob: for client-decrypted video/audio; no remote media origin.

@@ -7,7 +7,7 @@ it('keeps Enter, coordinates and map URLs local even with street tiles enabled',
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     const view = explore();
-    Object.assign(view, { streetMap: true, state: 'ready', tracks: [{ name: 'Private trail', points: [{ lat: 1, lng: 2 }] }] });
+    Object.assign(view, { state: 'ready', tracks: [{ name: 'Private trail', points: [{ lat: 1, lng: 2 }] }] });
     view.searchQuery = 'trail';
     await view.runSearch();
     expect(view.searchResults[0].display).toBe('Private trail');

@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     'title' => 'Explore',
     'heatmap' => 'Heatmap',
-    'subtitle' => 'Your tracks and geotagged photos on a private map.',
+    'subtitle' => 'Your tracks and geotagged photos on the map.',
     'search_ph' => 'Track, coordinates or place',
     'search_go' => 'Search locally',
     'search_online' => 'Search places online',
@@ -23,9 +23,7 @@ return [
     'empty_tracks' => 'No tracks yet. Import a GPX, KML, KMZ, TCX or FIT file to get started.',
     'empty_media' => 'No geotagged photos found. Import tracks to place time-stamped photos automatically.',
     'load_failed' => 'Could not load the map.',
-    'street_map' => 'Load street map',
-    'local_map' => 'Use local map',
-    'tile_privacy' => 'While the street map is active, OpenStreetMap receives your IP address, site domain and visible map area.',
+    'tile_privacy' => 'OpenStreetMap receives your IP address, site domain and visible map area.',
     'tile_error' => 'Some map tiles could not be loaded.',
     'map_unavailable' => 'Could not display the map.',
 

@@ -127,11 +127,6 @@
               <p x-show="searchMsg" x-cloak class="mt-1 px-1 text-xs text-gray-500 dark:text-gray-400" x-text="searchMsg"></p>
             </div>
             <div class="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
-              <button type="button" data-street-map @click="toggleStreetMap()" :aria-pressed="streetMap"
-                      class="rounded-lg bg-accent px-3 py-2 font-semibold text-white">
-                <span x-show="!streetMap">{{ __('explore.street_map') }}</span>
-                <span x-show="streetMap" x-cloak>{{ __('explore.local_map') }}</span>
-              </button>
               <span class="text-gray-600 dark:text-gray-300">{{ __('explore.tile_privacy') }}</span>
               <span x-show="tileError" x-cloak role="status" class="text-amber-700">{{ __('explore.tile_error') }}</span>
             </div>

@@ -95,13 +95,12 @@ code somewhere safe, separate from the server and its backups.
   URLs are disabled. Import school holidays from a local calendar file.
   Reminders are local by default. Opting into notifications while the app is
   closed shares distinct UTC delivery minutes for the next 60 days.
-- **Explore** combines photos with recorded or imported GPS tracks. Explore
-  and Gallery draw a bundled Natural Earth world map in the browser. Enter coordinates
-  directly. The overview shows countries up to zoom 9 and a coordinate grid
-  at higher zoom. Explore and the Gallery location picker can load street tiles after explicit activation.
-  OpenStreetMap then receives the IP address, origin and visible tile area.
-  Tracks and markers are drawn locally. Locking or reloading disables street
-  tiles. Enter searches tracks and coordinates locally. Only the separate
+- **Explore** combines photos with recorded or imported GPS tracks.
+  Explore, Gallery photo previews and the location picker automatically
+  load OpenStreetMap tiles. The provider receives the IP address, origin
+  and visible tile area, which can reveal a photo location. Photos, tracks
+  and markers stay local. Bundled outlines and a coordinate grid provide
+  a fallback when tiles cannot load. Enter searches tracks and coordinates locally. Only the separate
   online place search sends the typed query, IP address and site origin to
   [Photon](https://github.com/komoot/photon) by komoot. The public service is
   for occasional use. Routing remains local.

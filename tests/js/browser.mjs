@@ -171,6 +171,15 @@ try {
         const p = gallery.index.photos.find(item => item.originalRef === originalRef);
         return p.motionRef === motionRef && !p.failed && p.thumbRef && p.mediumRef && p.width === 160 && p.height === 128;
     }), 'Restore HEIC previews while retaining both encrypted Live Photo originals');
+    const tiles = /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/;
+    await page.route(tiles, route => {
+        const req = route.request();
+        if (!['/gallery', '/explore'].includes(new URL(page.url()).pathname) ||
+            req.method() !== 'GET' || req.resourceType() !== 'image' || req.headers().referer !== baseURL + '/') {
+            errors.push('Unexpected tile request');
+        }
+        return route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') });
+    });
     if (process.env.LEDGERLINE_TEST_PHOTO) {
         await checkProcessing(page, visit, process.env.LEDGERLINE_TEST_PHOTO, secrets);
         check();
@@ -183,18 +192,7 @@ try {
         await page.waitForLoadState('networkidle');
         check();
         if (path === '/explore') {
-            // Intercept only after the private default has passed the network guard.
-            const tiles = /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/;
-            await page.route(tiles, route => route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') }));
-            const button = page.locator('[data-street-map]');
-            const firstTile = page.waitForRequest(tiles);
-            await button.click();
-            assert.equal((await firstTile).headers().referer, baseURL + '/');
-            await page.locator('.leaflet-tile-pane img.leaflet-tile-loaded').first().waitFor();
-            await button.click();
-            assert.equal(await page.locator('.leaflet-tile-pane img').count(), 0);
-            await page.unroute(tiles);
-            check();
+            await page.locator('[x-ref="map"] img.leaflet-tile-loaded').first().waitFor();
         }
     }
     await visit('/notes');

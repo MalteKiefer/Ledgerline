@@ -85,9 +85,13 @@ export function localCoordinates(query) {
     return [{ lat: result.lat, lng: result.lng, display: result.lat + ', ' + result.lng }];
 }
 
-export function streetLayer(L) {
-    return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+// Keep a local layer under the street tiles for offline or failed requests.
+export function addStreetMap(L, map, onError) {
+    addCoordinateGrid(L, map);
+    const layer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19, updateWhenIdle: true, referrerPolicy: 'strict-origin', crossOrigin: 'anonymous',
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>',
     });
+    if (onError) layer.on('tileerror', onError);
+    layer.addTo(map);
 }

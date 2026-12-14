@@ -4,7 +4,7 @@ import { FACE_MODEL, loadFaceModels, detectLocalFaces, attachFaces } from '../sh
 import { clusterFaces } from '../shared/face-groups';
 import { createClipSearch } from '../shared/clip-search';
 import { needsMultipart, uploadEncryptedParts } from '../shared/multipart-upload';
-import { addCoordinateGrid, localCoordinates, streetLayer } from '../shared/offline-map';
+import { addStreetMap, localCoordinates } from '../shared/offline-map';
 import { shareKeys, sealLabel } from '../shared/share-password';
 // Gallery module (ZK photos/albums/people/search/map). Extracted from app.js.
 import { postForm } from '../shared/api';
@@ -1032,8 +1032,8 @@ return {
             if (! el || ! this.loc.open) return;
             if (this._locMap) { this._locMap.remove(); this._locMap = null; }
             this._locMarker = null;
-            this._locMap = L.map(el).setView([startLat, startLng], hasMarker ? 7 : 4);
-            addCoordinateGrid(L, this._locMap);
+            this._locMap = L.map(el).setView([startLat, startLng], hasMarker ? 15 : 4);
+            addStreetMap(L, this._locMap, () => { this.locationTileError = true; });
             if (hasMarker) this._locMarker = L.marker([startLat, startLng]).addTo(this._locMap);
             this._locMap.on('click', (e) => {
                 this.loc.lat = e.latlng.lat; this.loc.lng = e.latlng.lng;
@@ -1078,24 +1078,8 @@ return {
         this._save();
         this.closeLocPicker();
     },
-    locationStreet: null,
     locationTileError: false,
-    async toggleLocationStreet() {
-        this.locationTileError = false;
-        if (this.locationStreet) {
-            this.locationStreet.remove();
-            this.locationStreet = null;
-            return;
-        }
-        const L = await loadLeaflet();
-        if (!this.loc.open || !this._locMap || this.locationStreet) return;
-        const layer = streetLayer(L);
-        this.locationStreet = layer;
-        layer.on('tileerror', () => { if (this.locationStreet) this.locationTileError = true; });
-        layer.addTo(this._locMap);
-    },
     closeLocPicker() {
-        this.locationStreet = null;
         this.locationTileError = false;
         if (this._locMap) { this._locMap.remove(); this._locMap = null; }
         this._locMarker = null;
@@ -1363,8 +1347,8 @@ return {
             const el = this.$refs.minimap;
             if (!el || !current()) return;
             if (this._miniMap) { this._miniMap.remove(); this._miniMap = null; }
-            this._miniMap = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false, touchZoom: false }).setView([lat, lng], 4);
-            addCoordinateGrid(L, this._miniMap);
+            this._miniMap = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false, touchZoom: false }).setView([lat, lng], 15);
+            addStreetMap(L, this._miniMap);
             L.marker([lat, lng], { keyboard: false, interactive: false }).addTo(this._miniMap);
             setTimeout(() => { if (this._miniMap) this._miniMap.invalidateSize(); }, 120);
         });
