@@ -1016,6 +1016,47 @@ Run `bash scripts/test-postgres-restore.sh` with Docker, PostgreSQL 18 clients,
 Node and PHP with pdo_pgsql. This restores ten encrypted artifacts into isolated
 storage and checks each blob ledger from fresh clients using both recovery methods.
 
+### Scale and recovery checks
+
+Run the following checks after the local build. The transfer test needs at
+least 3 GiB of temporary disk space. These checks use synthetic data.
+
+```sh
+LEDGERLINE_SCALE=1 npm run test:browser
+LEDGERLINE_SCALE=1 node_modules/.bin/vitest run large-transfer
+LEDGERLINE_SCALE=1 bash scripts/test-postgres-restore.sh
+node node_modules/playwright-core/cli.js install firefox webkit
+LEDGERLINE_BROWSER=firefox npm run test:browser
+LEDGERLINE_BROWSER=webkit npm run test:browser
+```
+
+The Chrome check pages and searches 50,000 document records and scrolls
+through 100,000 photo records with a bounded DOM. It measures rendering
+of metadata already in memory. The transfer check streams over 2 GiB
+through real encryption and decryption using a disk backed test transport.
+The restore drill adds 1,001 objects including 256 MiB of random payloads.
+These checks do not measure cloud throughput or physical terabyte storage.
+
+An unlocked gallery uses up to two reusable web workers for image hashing,
+EXIF parsing and preview encoding. Unsupported image surfaces use a local
+fallback. Locking or leaving the gallery stops the preview workers. Already
+uploaded originals with incomplete previews can resume after reopening
+the gallery. A closed browser cannot run this pipeline on Laravel Cloud.
+Only encrypted immutable blobs are eligible for private HTTP caching.
+
+Multipart uploads retry transient failures while the browser retains the
+source file. After closing the tab, select the source again. The protocol
+caps transfers at 10,000 parts of at most 8 MiB each, including encryption
+and padding. Quotas may be lower. Streaming downloads to a selected file
+require browser support for showSaveFilePicker. Automatic document indexing
+is limited to 64 MiB per file.
+
+With IndexedDB available, supported stores keep encrypted snapshots and
+journal autosaves during connection loss. Unlocking the store again can
+replay pending changes. Wait for synchronization before clearing browser
+storage. Offline sign in, full page navigation, transactional writes and
+original file access still require a connection.
+
 ## Backups
 
 An `all` job writes a database dump and nine blob sources. The sources are

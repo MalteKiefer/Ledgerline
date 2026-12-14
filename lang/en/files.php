@@ -94,6 +94,7 @@ return [
     'extract_one' => 'File indexed for search.',
     'extract_empty_one' => 'No readable text found in this file.',
     'extract_failed_one' => 'Could not index this file.',
+    'select_page' => 'Select this page',
     'select_all' => 'Select all',
     'selected_word' => 'selected',
     'upload' => 'Upload',

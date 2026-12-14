@@ -94,6 +94,7 @@ return [
     'extract_one' => 'Datei für die Suche indiziert.',
     'extract_empty_one' => 'Kein lesbarer Text in dieser Datei gefunden.',
     'extract_failed_one' => 'Datei konnte nicht indiziert werden.',
+    'select_page' => 'Diese Seite auswählen',
     'select_all' => 'Alle auswählen',
     'selected_word' => 'ausgewählt',
     'upload' => 'Hochladen',

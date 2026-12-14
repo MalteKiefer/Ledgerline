@@ -8,8 +8,11 @@ use App\Support\BlobAudit;
 use App\Support\BlobStore;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\LazyCollection;
 use Illuminate\Support\Str;
+use League\Flysystem\FileAttributes;
 
 /**
  * Crash-safety sweep for a zero-knowledge blob store. The client reclaims blobs
@@ -45,29 +48,57 @@ abstract class SweepOrphanBlobs extends Command
         // fresh upload); only disk bytes with no record at all are candidates.
         /** @var class-string<Model> $model */
         $model = $this->blobModel();
-        $known = $model::query()->pluck('blob')->filter()->flip();
+        $prefix = $this->prefix();
+        $paths = LazyCollection::make(static function () use ($disk, $prefix, $cutoff) {
+            if (! $disk instanceof FilesystemAdapter) {
+                yield from $disk->files($prefix);
+
+                return;
+            }
+            foreach ($disk->getDriver()->listContents($prefix, false) as $entry) {
+                if ($entry instanceof FileAttributes && ($entry->lastModified() ?? 0) <= $cutoff->getTimestamp()) {
+                    yield $entry->path();
+                }
+            }
+        });
 
         $swept = 0;
-        foreach ($disk->files($this->prefix()) as $path) {
-            $blob = basename($path);
-            if (! Str::isUuid($blob) || isset($known[$blob])) {
+        // Bound both the object listing and the ownership query. Recheck the
+        // live age of every candidate before deleting it, even on stale lists.
+        foreach ($paths->chunk(500) as $batch) {
+            $candidates = [];
+            foreach ($batch as $path) {
+                $blob = basename($path);
+                if (Str::isUuid($blob) && $path === $prefix.'/'.$blob) {
+                    $candidates[$blob] = $path;
+                }
+            }
+            if ($candidates === []) {
                 continue;
             }
-            try {
-                if ($disk->lastModified($path) > $cutoff->getTimestamp()) {
+            $known = $model::query()->whereIn('blob', array_keys($candidates))->pluck('blob')->flip();
+            foreach ($candidates as $blob => $path) {
+                if (isset($known[$blob])) {
                     continue;
                 }
-            } catch (\Throwable) {
-                continue;
+                try {
+                    if ($disk->lastModified($path) > $cutoff->getTimestamp()) {
+                        continue;
+                    }
+                } catch (\Throwable) {
+                    continue;
+                }
+                if (! $disk->delete($path)) {
+                    continue;
+                }
+                $disk->delete('thumbs/'.$blob.'.jpg');
+                $swept++;
+                BlobAudit::record('sweep_delete', $this->configNs(), [
+                    'blob' => $blob,
+                    'source' => 'command',
+                    'reason' => 'orphan_sweep',
+                ]);
             }
-            $disk->delete($path);
-            $disk->delete('thumbs/'.$blob.'.jpg');
-            $swept++;
-            BlobAudit::record('sweep_delete', $this->configNs(), [
-                'blob' => $blob,
-                'source' => 'command',
-                'reason' => 'orphan_sweep',
-            ]);
         }
 
         $this->info("Swept {$swept} unreferenced blob file(s).");

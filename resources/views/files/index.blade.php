@@ -168,14 +168,16 @@
         </template>
 
         {{-- Browser --}}
-        <div class="mt-4 ll-card !p-0 overflow-hidden">
-            <template x-if="rows.length === 0">
+        <div class="mt-4 ll-card !p-0 overflow-hidden scroll-mt-20" data-files-browser x-data="filePages()"
+             x-effect="results = rows">
+            <span hidden x-effect="void [cwd, activeShared, view, _q, activeTag, sortKey, sortDir]; number = 1"></span>
+            <template x-if="results.length === 0">
                 <x-list-empty filtered="_q.trim() || activeTag || (view !== 'files' && view !== 'trash')" :message="__('files.empty_explorer')" class="px-4 py-8" />
             </template>
             {{-- Grid view: image thumbnails, icon fallback --}}
-            <template x-if="layout === 'grid' && rows.length > 0">
+            <template x-if="layout === 'grid' && results.length > 0">
                 <div class="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                    <template x-for="row in rows" :key="row.kind + row.id">
+                    <template x-for="row in visibleRows" :key="row.kind + row.id">
                         <div class="group relative flex flex-col overflow-hidden rounded-xl border border-black/[0.06] dark:border-white/10 hover:border-accent/30"
                             :draggable="row.kind !== 'folder' || view === 'files' ? 'true' : 'false'"
                             @dragstart="dragItem = { kind: row.kind, id: row.id }" @dragend="dragItem = null"
@@ -208,11 +210,13 @@
                 </div>
             </template>
 
-            <div x-show="layout === 'list'" class="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-            <table x-show="rows.length > 0" class="min-w-full divide-y divide-gray-200 dark:divide-gray-800 text-sm">
+            <template x-if="layout === 'list'">
+            <div class="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+            <table x-show="results.length > 0" class="min-w-full divide-y divide-gray-200 dark:divide-gray-800 text-sm">
                 <thead class="bg-gray-50/80 dark:bg-gray-800/60 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-400">
                     <tr>
-                        <th class="px-4 py-3"><input type="checkbox" @change="toggleAll($event)" aria-label="{{ __('files.select_all') }}" class="rounded border-gray-300 text-gray-800 focus:ring-accent"></th>
+                        <th class="px-4 py-3"><input type="checkbox" @change="togglePage($event, visibleRows)"
+                            :checked="visibleRows.length > 0 && visibleRows.every(row => selected.includes(rowKey(row)))" aria-label="{{ __('files.select_page') }}" class="rounded border-gray-300 text-gray-800 focus:ring-accent"></th>
                         <th class="px-4 py-3">
                             <button type="button" @click="sortBy('name')" class="uppercase hover:text-gray-700 dark:hover:text-gray-300">
                                 {{ __('files.col_name') }} <span x-text="sortArrow('name')"></span>
@@ -248,7 +252,7 @@
                             <td class="px-4 py-3"></td>
                         </tr>
                     </template>
-                    <template x-for="row in rows" :key="row.kind + row.id">
+                    <template x-for="row in visibleRows" :key="row.kind + row.id">
                         <tr class="cursor-pointer hover:bg-accent/5"
                             :draggable="renaming === row.id ? 'false' : 'true'"
                             @dragstart.stop="onDragStart($event, row)" @dragend="onDragEnd()"
@@ -305,6 +309,10 @@
                     </template>
                 </tbody>
             </table>
+            </div>
+            </template>
+            <div x-show="results.length > perPageOptions[0]" data-file-pages>
+                @include('invoices._pagination', ['page' => 'page', 'perPage' => 'pageSize', 'pageCount' => 'pageCount', 'setPerPage' => 'setPageSize', 'goto' => 'gotoPage'])
             </div>
         </div>
         </div>{{-- /main --}}

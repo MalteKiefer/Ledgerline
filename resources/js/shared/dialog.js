@@ -15,7 +15,7 @@ export default function dialog(Alpine) {
             if (!open) return restore();
             if (previous) return;
             previous = document.activeElement;
-            Alpine.nextTick(() => {
+            Alpine.nextTick(() => requestAnimationFrame(() => {
                 if (!previous || !el.getClientRects().length) return;
                 if (!el.hasAttribute('aria-label') && !document.getElementById(el.getAttribute('aria-labelledby'))) {
                     const title = Array.from(el.querySelectorAll('h1,h2,h3,h4,h5,h6')).find(node => node.getClientRects().length);
@@ -25,7 +25,7 @@ export default function dialog(Alpine) {
                     }
                 }
                 if (!el.contains(document.activeElement)) (el.querySelector('[autofocus]') || el).focus({ preventScroll: true });
-            });
+            }));
         }));
 
         const cycle = (event) => {

@@ -74,6 +74,19 @@
                 <x-alert variant="error" class="mb-6" role="alert">{{ session('error') }}</x-alert>
             @endif
 
+            @auth
+                <div x-data="{ disconnected: !navigator.onLine, sync: {} }" x-cloak
+                     @offline.window="disconnected = true" @online.window="disconnected = false"
+                     @ll-sync-state.window="sync[$event.detail.scope] = $event.detail.status">
+                    <x-alert variant="error" role="alert" class="mb-4" x-show="Object.values(sync).includes('failed')">
+                        {{ __('common.offline_failed') }}
+                    </x-alert>
+                    <x-alert variant="warning" role="status" class="mb-4" data-sync-pending
+                             x-show="!Object.values(sync).includes('failed') && (disconnected || Object.values(sync).includes('pending'))">
+                        <span x-text="Object.values(sync).includes('pending') ? @js(__('common.offline_pending')) : @js(__('common.offline'))"></span>
+                    </x-alert>
+                </div>
+            @endauth
             {{ $slot }}
         </main>
 

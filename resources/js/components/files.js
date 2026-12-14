@@ -1,3 +1,4 @@
+import { adaptiveConcurrency, createLanePool } from '../shared/concurrency';
 import { recipientDialog, resolveRecipient } from '../shared/share-recipient';
 import { needsMultipart, uploadEncryptedParts } from '../shared/multipart-upload';
 import { shareKeys, sealLabel } from '../shared/share-password';
@@ -22,6 +23,10 @@ const FOLDER_ICON_PATH = 'M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0
 // Files-only module state (fulltext search cache + reconcile dedupe).
 let fileText = Object.create(null);
 let _filesReconAt = 0;
+const uploadLane = createLanePool(adaptiveConcurrency());
+const largeUploadLane = createLanePool(adaptiveConcurrency(2));
+const indexLane = createLanePool(1);
+const AUTO_INDEX_LIMIT = 64 * 1024 * 1024;
 
 export default (config = {}, labels = {}) => ({
     state: 'boot', // boot | locked | unconfigured | ready | error
@@ -127,7 +132,10 @@ export default (config = {}, labels = {}) => ({
                 this.closeViewer();
                 clearTimeout(this._searchTimer);
                 fileText = Object.create(null);
-                this._extractQ = [];
+                this.uploads = [];
+                this.uploadBatches = 0;
+                this.extractProgress = null;
+                this._extracting = false;
                 this._contentWarmed = false;
                 this.manifest = { v: 1, folders: [], files: [] };
                 this.query = this._q = this.tagDraft = this.tagsValue = this.renameValue = '';
@@ -155,6 +163,7 @@ export default (config = {}, labels = {}) => ({
     async drop(event) {
         this.dragging = false;
         if (this.state !== 'ready') return;
+        const session = fileText, folder = this.cwd, shared = this.activeShared;
         const items = event.dataTransfer.items;
         let files = [];
 
@@ -167,6 +176,8 @@ export default (config = {}, labels = {}) => ({
         } else {
             files = [...event.dataTransfer.files].map((f) => ({ file: f, path: f.name }));
         }
+        if (session !== fileText || this.state !== 'ready') return;
+        if (folder !== this.cwd || shared !== this.activeShared) { window.llToast?.(labels.uploadFailed); return; }
         await this.uploadItems(files);
     },
 
@@ -177,7 +188,7 @@ export default (config = {}, labels = {}) => ({
                 out.push({ file: f, path: prefix + f.name });
             } else {
                 // Surface an unreadable dropped file instead of silently dropping it.
-                this.uploads.push({ name: prefix + entry.name, state: 'error', progress: 0, error: labels.saveFailed || 'read failed' });
+                out.push({ path: prefix + entry.name, file: null });
             }
             return;
         }
@@ -188,7 +199,8 @@ export default (config = {}, labels = {}) => ({
         const reader = entry.createReader();
         const children = [];
         for (;;) {
-            const batch = await new Promise((res) => reader.readEntries(res, () => res([])));
+            const batch = await new Promise((res) => reader.readEntries(res, () => res(null)));
+            if (!batch) { out.push({ path: prefix + entry.name, file: null }); break; }
             if (! batch.length) break;
             children.push(...batch);
         }
@@ -234,6 +246,10 @@ export default (config = {}, labels = {}) => ({
         // Tell the server which blobs the manifest still references so it can
         // reclaim the quota held by any it no longer does (grace-gated).
         this.reconcileBlobs();
+        // Only resume work explicitly scheduled in the sealed manifest.
+        for (const f of this.manifest.files) {
+            if (f.textPending && f.textPending === f.blob && !f.trashed && this._textCapable(f)) this._queueExtract(f);
+        }
     },
 
     // Current storage usage (the server can only report opaque blob bytes vs quota).
@@ -591,6 +607,7 @@ export default (config = {}, labels = {}) => ({
         row.size = v.size;
         if (v.mime) row.mime = v.mime;
         row.encFileKey = v.encFileKey;
+        if (!sharedVaultId) this._invalidateText(row);
         this._spliceWhere(row.versions, (x) => x.id === v.id);
         this._trimVersions(row);
         this._logActivity(row, 'restored');
@@ -770,12 +787,35 @@ export default (config = {}, labels = {}) => ({
         return this._activeFiles().filter((f) => f.favorite && ! f.trashed).length;
     },
 
+    // Lives only inside the ready template. Keep the sorted result local to
+    // this view so locking destroys it and paging never sorts the tree again.
+    filePages() {
+        return {
+            results: [],
+            number: 1,
+            pageSize: 50,
+            perPageOptions: [25, 50, 100],
+            get pageCount() { return Math.max(1, Math.ceil(this.results.length / this.pageSize)); },
+            get page() { return Math.min(this.number, this.pageCount); },
+            get visibleRows() {
+                const start = (this.page - 1) * this.pageSize;
+                return this.results.slice(start, start + this.pageSize);
+            },
+            setPageSize(size) { this.pageSize = size; this.gotoPage(1); },
+            gotoPage(page) {
+                this.number = Math.max(1, Math.min(this.pageCount, page));
+                this.$el.closest('[data-files-browser]')?.scrollIntoView({ block: 'start' });
+            },
+        };
+    },
+
     get rows() {
         const q = (this._q || '').trim(); // debounced + lowercased search term
-        void this._contentReady; // re-filter as file content decrypts into the index
+        if (q) void this._contentReady; // re-filter as file content decrypts into the index
         const tag = this.activeTag;
         const factor = this.sortDir === 'desc' ? -1 : 1;
-        const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+        const compare = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true }).compare;
+        const byName = (a, b) => compare(a.name, b.name);
         const base = this.sortKey === 'size' ? ((a, b) => (a.size || 0) - (b.size || 0))
             : this.sortKey === 'date' ? ((a, b) => new Date(a.created || 0) - new Date(b.created || 0))
                 : byName;
@@ -822,10 +862,10 @@ export default (config = {}, labels = {}) => ({
             return scoped;
         };
 
-        const folders = inScope(activeFolders.map((f) => ({ ...f, kind: 'folder' })));
+        const folders = inScope(activeFolders).map((f) => ({ ...f, kind: 'folder' }));
         // Hide trashed files (e.g. deleted over WebDAV): data() returns them with
         // a `trashed` timestamp so sync keeps their state, but they must not show.
-        const files = inScope(activeFiles.filter((f) => ! f.trashed).map((f) => ({ ...f, kind: 'file' })));
+        const files = inScope(activeFiles.filter((f) => ! f.trashed)).map((f) => ({ ...f, kind: 'file' }));
 
         const sorted = [...folders.sort(cmp), ...files.sort(cmp)];
         // At personal root (no search/tag), surface the user's shared folders as
@@ -1099,15 +1139,30 @@ export default (config = {}, labels = {}) => ({
 
     rowKey: (row) => `${row.kind}:${row.id}`,
 
-    toggleAll(event) {
-        this.selected = event.target.checked ? this.rows.map(this.rowKey) : [];
+    togglePage(event, rows) {
+        const keys = new Set(this.selected);
+        for (const row of rows) {
+            if (event.target.checked) keys.add(this.rowKey(row));
+            else keys.delete(this.rowKey(row));
+        }
+        this.selected = [...keys];
     },
 
     get selectionRefs() {
+        if (!this.selected.length) return [];
+        const wanted = new Set(this.selected);
+        const found = new Map();
+        for (const [kind, items] of [['folder', this._activeFolders()], ['file', this._activeFiles()]]) {
+            for (const item of items) {
+                const key = kind + ':' + item.id;
+                if (wanted.has(key)) found.set(key, item);
+                if (found.size === wanted.size) break;
+            }
+            if (found.size === wanted.size) break;
+        }
         return this.selected.map((key) => {
             const [kind, id] = key.split(':');
-            const list = kind === 'folder' ? this._activeFolders() : this._activeFiles();
-            const item = list.find((x) => x.id === id);
+            const item = found.get(key);
             return item ? { kind, id, name: item.name } : null;
         }).filter(Boolean);
     },
@@ -1534,10 +1589,11 @@ export default (config = {}, labels = {}) => ({
 
     async uploadItems(items) {
         // Drop OS/editor junk (e.g. .DS_Store, ._*, Thumbs.db) silently.
-        items = (items || []).filter((it) => ! this.isJunkUpload(it.file?.name || it.path));
+        items = (items || []).filter((it) => ! this.isJunkUpload(it.path || it.file?.name));
         if (! items.length) return;
         // Role guard: viewers cannot upload.
-        if (! this._canEditActive()) return;
+        if (! this._canEditActive() || this.state !== 'ready' || window.LLFilesStore.degraded) return;
+        const session = fileText, destination = this.cwd;
         // A fresh batch when nothing is in flight clears the finished tray.
         if (this.uploadBatches === 0) this.uploads = [];
         this.uploadBatches++;
@@ -1556,12 +1612,12 @@ export default (config = {}, labels = {}) => ({
             : this.manifest.files;
 
         const dirCache = new Map(); // relative dir path -> folder id
-        dirCache.set('', this.cwd);
+        dirCache.set('', destination);
         const folderFor = (path) => {
             const parts = path.split('/');
             parts.pop(); // drop the filename
             let acc = '';
-            let parent = this.cwd;
+            let parent = destination;
             for (const seg of parts) {
                 acc = acc ? `${acc}/${seg}` : seg;
                 if (dirCache.has(acc)) {
@@ -1588,107 +1644,124 @@ export default (config = {}, labels = {}) => ({
         // in-flight XHRs keep transferring even when the tab is backgrounded/frozen
         // (the browser freezes JS, not requests already in flight), whereas a
         // sequential loop would stall between files until the tab is focused again.
-        const start = this.uploads.length;
-        for (const item of items) this.uploads.push({ name: item.file.name, state: 'pending', progress: 0, error: '' });
+        const batch = this.uploads, start = batch.length;
+        const active = () => fileText === session && this.state === 'ready' && !window.LLFilesStore.degraded
+            && (!sharedVaultId || (sharedVk && this._folderKeys[sharedVaultId] === sharedVk))
+            && (!destination || activeFolders.some(f => f.id === destination));
+        for (const item of items) batch.push(item.file
+            ? { name: item.file.name, state: 'pending', progress: 0, error: '' }
+            : { name: item.path, state: 'error', progress: 0, error: labels.uploadUnreadable || labels.uploadFailed });
 
-        let next = 0;
-        const worker = async () => {
-            while (next < items.length) {
-                const idx = next++;
-                const item = items[idx];
-                const entry = this.uploads[start + idx]; // reactive element
-                try {
-                    // Zero-knowledge: encrypt in the browser, upload only ciphertext.
-                    // Large files stream — encrypted + uploaded part-by-part so neither
-                    // the whole file nor the whole ciphertext is ever held in memory
-                    // (constant-memory upload of any size). Small files take the simple
-                    // whole-in-memory path.
-                    let id, encFileKey;
-                    if (config.multipart && needsMultipart(item.file.size)) {
-                        ({ id, encFileKey } = await uploadEncryptedParts(item.file, entry, uploadUrl, config.token, sharedVk));
-                    } else {
-                        // Shared path: encrypt under VK_folder via encryptContentWith.
-                        // Personal path: encrypt under the personal VK via encryptFile.
-                        let enc;
-                        if (sharedVk) {
-                            const bytes = new Uint8Array(await item.file.arrayBuffer());
-                            enc = window.Vault.encryptContentWith(bytes, { name: item.file.name, mime: item.file.type || 'application/octet-stream' }, sharedVk);
-                        } else {
-                            enc = await window.Vault.encryptFile(item.file);
-                        }
-                        // Neutral filename — the real name is sealed inside encMeta and
-                        // never sent to the server. Padmé-pad the ciphertext so the
-                        // stored blob size (recorded in file_blobs.size, and thus in the
-                        // DB dump) is length-hidden and can't fingerprint the plaintext —
-                        // the same treatment the gallery blob path already applies. The
-                        // trailing pad sits after the self-delimiting secretstream frames,
-                        // so decryption ignores it (no download-side stripping needed).
-                        const cipher = new File([await padBlob(enc.blob)], 'blob.enc', { type: 'application/octet-stream' });
-                        id = await this._uploadOne(cipher, entry, uploadUrl);
-                        encFileKey = enc.encFileKey;
-                    }
-                    entry.state = 'done';
-                    entry.progress = 100;
-                    const row = {
-                        id: crypto.randomUUID(),
-                        blob: id,
-                        encFileKey,
-                        name: item.file.name,
-                        mime: item.file.type || 'application/octet-stream',
-                        size: item.file.size,
-                        folder: folderFor(item.path),
-                        created: new Date().toISOString(),
-                        versions: [],
-                    };
-                    if (sharedVaultId) {
-                        // Shared upload: store in the shared tree and persist via _saveFolder.
-                        // Tag the row with sharedVaultId so download/open can find the key.
-                        row.sharedVaultId = sharedVaultId;
-                        activeFiles.push(row);
-                        this._logActivity(row, 'created');
-                        await this._saveFolder(sharedVaultId, { op: 'upsertFile', item: row });
-                    } else {
-                        // Personal upload: store in the personal manifest.
-                        this.manifest.files.push(row);
-                        this._logActivity(row, 'created');
-                        // Auto-index text/PDF in the background. Images need OCR (slow)
-                        // and most uploads aren't documents, so those index only via
-                        // the explicit "Index contents" backfill.
-                        if (this._textCapable(row) && ! /^image\//.test(row.mime || '')) this._queueExtract(row);
-                        // Persist incrementally (debounced) so an interrupted bulk
-                        // upload doesn't strand every uploaded blob without a row —
-                        // the manifest is saved every ~2s instead of only at the end.
-                        this._schedulePersist();
-                    }
-                } catch (e) {
-                    entry.state = 'error';
-                    entry.error = e && e.quota ? (labels.quotaExceeded || labels.uploadFailed)
-                        : (e && e.unreadable ? (labels.uploadUnreadable || labels.uploadFailed) : labels.uploadFailed);
-                }
+        const finished = () => {
+            if (fileText !== session) return;
+            this.uploadBatches--;
+            this.refreshUsage();
+            if (this.uploadBatches === 0 && batch.every(u => u.state === 'done')) {
+                setTimeout(() => { if (this.uploads === batch && !this.uploading && batch.every(u => u.state === 'done')) this.dismissUploads(); }, 4000);
             }
         };
-        // Fewer parallel lanes when the batch has large files: each in-flight
-        // large upload holds a rolling part buffer, so serialising them keeps
-        // peak memory bounded.
-        const hasLarge = items.some((i) => needsMultipart(i.file.size));
-        const lanes = Math.min(hasLarge ? 2 : 4, items.length);
-        await Promise.all(Array.from({ length: lanes }, worker));
-
-        this.uploadBatches--;
-        if (sharedVaultId) {
-            // Shared: no personal persist needed; refreshUsage via the shared endpoint.
-            this.refreshUsage();
-        } else {
-            this.persist();
-            this.refreshUsage();
-        }
-        const batch = this.uploads;
-        if (this.uploadBatches === 0) {
-            setTimeout(() => { if (this.uploads === batch && !this.uploading && batch.every((u) => u.state === 'done')) this.dismissUploads(); }, 4000);
-        }
+        const transfer = async (item, entry) => {
+            let uploaded = false;
+            try {
+                if (!active()) throw new Error('Upload interrupted');
+                // Zero-knowledge: encrypt in the browser, upload only ciphertext.
+                // Large files stream — encrypted + uploaded part-by-part so neither
+                // the whole file nor the whole ciphertext is ever held in memory
+                // (constant-memory upload of any size). Small files take the simple
+                // whole-in-memory path.
+                let id, encFileKey;
+                if (config.multipart && needsMultipart(item.file.size)) {
+                    ({ id, encFileKey } = await uploadEncryptedParts(item.file, entry, uploadUrl, config.token, sharedVk, active));
+                } else {
+                    // Shared path: encrypt under VK_folder via encryptContentWith.
+                    // Personal path: encrypt under the personal VK via encryptFile.
+                    let enc;
+                    if (sharedVk) {
+                        const bytes = new Uint8Array(await item.file.arrayBuffer());
+                        enc = window.Vault.encryptContentWith(bytes, { name: item.file.name, mime: item.file.type || 'application/octet-stream' }, sharedVk);
+                    } else {
+                        enc = await window.Vault.encryptFile(item.file);
+                    }
+                    // Neutral filename — the real name is sealed inside encMeta and
+                    // never sent to the server. Padmé-pad the ciphertext so the
+                    // stored blob size (recorded in file_blobs.size, and thus in the
+                    // DB dump) is length-hidden and can't fingerprint the plaintext —
+                    // the same treatment the gallery blob path already applies. The
+                    // trailing pad sits after the self-delimiting secretstream frames,
+                    // so decryption ignores it (no download-side stripping needed).
+                    const cipher = new File([await padBlob(enc.blob)], 'blob.enc', { type: 'application/octet-stream' });
+                    if (!active()) throw new Error('locked');
+                    id = await this._uploadOne(cipher, entry, uploadUrl);
+                    encFileKey = enc.encFileKey;
+                }
+                if (!active() || !id || !encFileKey) throw new Error('Upload interrupted');
+                uploaded = true;
+                const row = {
+                    id: crypto.randomUUID(),
+                    blob: id,
+                    encFileKey,
+                    name: item.file.name,
+                    mime: item.file.type || 'application/octet-stream',
+                    size: item.file.size,
+                    folder: folderFor(item.path),
+                    created: new Date().toISOString(),
+                    versions: [],
+                };
+                if (sharedVaultId) {
+                    // Shared upload: store in the shared tree and persist via _saveFolder.
+                    // Tag the row with sharedVaultId so download/open can find the key.
+                    row.sharedVaultId = sharedVaultId;
+                    activeFiles.push(row);
+                    this._logActivity(row, 'created');
+                    await this._saveFolder(sharedVaultId, { op: 'upsertFile', item: row });
+                } else {
+                    // Personal upload: store in the personal manifest.
+                    this.manifest.files.push(row);
+                    this._logActivity(row, 'created');
+                    // Auto-index text/PDF in the background. Images need OCR (slow)
+                    // and most uploads aren't documents, so those index only via
+                    // the explicit "Index contents" backfill.
+                    if (row.size <= AUTO_INDEX_LIMIT && this._textCapable(row) && !/^image\//.test(row.mime)
+                        && !/\.(jpe?g|png|gif|webp|bmp|tiff?|avif)$/i.test(row.name)) {
+                        this._queueExtract(this.manifest.files.at(-1), item.file);
+                    }
+                    // Persist incrementally (debounced) so an interrupted bulk
+                    // upload doesn't strand every uploaded blob without a row —
+                    // the manifest is saved every ~2s instead of only at the end.
+                    this._schedulePersist();
+                }
+                entry.state = 'done';
+                entry.progress = 100;
+            } catch (e) {
+                entry.state = 'error';
+                entry.error = e?.quota ? (labels.quotaExceeded || labels.uploadFailed)
+                    : (e?.unreadable ? (labels.uploadUnreadable || labels.uploadFailed) : labels.uploadFailed);
+                // Only retain a local file handle while this failure is visible.
+                // A failed manifest update must not append the same row twice.
+                if (!uploaded && active()) entry.retry = async () => {
+                    if (entry.state !== 'error' || !active() || batch !== this.uploads) return;
+                    Object.assign(entry, { state: 'pending', progress: 0, error: '', retry: null });
+                    this.uploadBatches++;
+                    try { await schedule(item, entry); } finally { finished(); }
+                };
+            }
+        };
+        const schedule = (item, entry) => {
+            const send = () => uploadLane(() => transfer(item, entry));
+            return needsMultipart(item.file.size) ? largeUploadLane(send) : send();
+        };
+        let next = 0;
+        const worker = async () => {
+            while (next < items.length && session === fileText) {
+                const idx = next++;
+                if (items[idx].file) await schedule(items[idx], batch[start + idx]);
+            }
+        };
+        try {
+            await Promise.all(Array.from({ length: Math.min(adaptiveConcurrency(), items.length) }, worker));
+        } finally { finished(); }
     },
 
-    // XHR upload of a single file, reporting byte progress into the tray entry.
     // ---- Content search: client-side text extraction (zero-knowledge) ----
     // Which files can yield searchable text (plain-text family + PDF).
     _textCapable(f) {
@@ -1709,10 +1782,22 @@ export default (config = {}, labels = {}) => ({
         if (! id || ! enc.encFileKey) throw new Error('Missing sealed index reference');
         return { ref: id, key: enc.encFileKey };
     },
-    async _extractInto(f) {
+    _invalidateText(f) {
+        delete fileText[f.id];
+        delete f.textKey;
+        delete f.textRef;
+        delete f.textSkip;
+        delete f.textPending;
+        this._contentReady++;
+        if (f.size <= AUTO_INDEX_LIMIT && this._textCapable(f) && !/^image\//.test(f.mime)) this._queueExtract(f);
+    },
+    async _extractInto(f, source) {
         const index = fileText, blob = f.blob;
         const isCurrent = () => index === fileText && this.state === 'ready' && ! f.trashed && f.blob === blob;
-        const buf = await fetchDecrypt(config.rawBase, blob, f.encFileKey);
+        if (!isCurrent()) throw new Error('File changed');
+        // A newly uploaded File is immutable. Reuse it instead of downloading
+        // and decrypting the same document again. No handle survives reload.
+        const buf = source ? await source.arrayBuffer() : await fetchDecrypt(config.rawBase, blob, f.encFileKey);
         if (! isCurrent()) throw new Error('File changed');
         const text = await this._extractText(new Uint8Array(buf), f.mime, f.name);
         if (! isCurrent() || typeof text !== 'string') throw new Error('Indexing interrupted');
@@ -1726,7 +1811,7 @@ export default (config = {}, labels = {}) => ({
         f.textRef = stored.ref;
         f.textKey = stored.key;
         f.textSkip = false;
-        index[f.id] = text.toLowerCase();
+        index[f.id] = text.slice(0, 2_000_000).toLowerCase();
         return true;
     },
     unextractedCount() {
@@ -1735,55 +1820,59 @@ export default (config = {}, labels = {}) => ({
     // Index / OCR ONE file on demand (e.g. "scan this PDF"). Forces a redo even if
     // it was skipped before (so a scan that had no text layer gets OCR'd now).
     async indexFile(f) {
-        if (this._extracting || ! this._textCapable(f)) return;
-        this._extracting = true;
-        this.extractProgress = { done: 0, total: 1 };
-        try {
-            const ok = await this._extractInto(f);
-            window.LLFilesStore.touch();
-            window.llToast?.(ok ? (labels.extractOne || 'File indexed for search.') : (labels.extractEmptyOne || 'No readable text found in this file.'));
-        } catch (e) {
-            window.llToast?.(labels.extractFailedOne || 'Could not index this file.');
-        } finally {
-            this._extracting = false; this.extractProgress = null; this._contentReady++;
-        }
+        if (this.state !== 'ready' || this._extracting || f.sharedVaultId || window.LLFilesStore.degraded) return;
+        // The row shown in a list is a copy. Seal the result on its original.
+        const file = f.id ? this.manifest.files.find(row => row.id === f.id) : f;
+        if (!file || !this._textCapable(file)) return;
+        await this._queueExtract(file, null, true);
     },
-    // Backfill: index every capable file not done yet.
     async extractAllText() {
-        if (this._extracting || this.state !== 'ready') return;
-        const todo = (this.manifest.files || []).filter((f) => ! f.trashed && ! f.textRef && ! f.textSkip && this._textCapable(f));
-        if (! todo.length) { window.llToast?.(labels.extractNone || 'Nothing to index.'); return; }
-        if (! await this.$store.confirm.ask((labels.extractConfirm || 'Index :n files for content search?').replace(':n', todo.length))) return;
-        this._extracting = true; this.extractProgress = { done: 0, total: todo.length };
-        try {
-            let since = 0, failed = 0;
-            for (const f of todo) {
-                try { await this._extractInto(f); } catch { failed++; }
-                if (this.state !== 'ready') return;
-                this.extractProgress = { done: this.extractProgress.done + 1, total: todo.length };
-                if (++since >= 5) { since = 0; window.LLFilesStore.touch(); }
-            }
-            window.LLFilesStore.touch();
-            window.llToast?.(failed
-                ? (labels.extractFailedOne || 'Could not index this file.') + ' (' + failed + '/' + todo.length + ')'
-                : (labels.extractDone || 'Content indexing complete.'));
-        } finally { this._extracting = false; this.extractProgress = null; }
+        if (this._extracting || this.state !== 'ready' || window.LLFilesStore.degraded) return;
+        const session = fileText;
+        const todo = this.manifest.files.filter(f => !f.trashed && !f.textRef && !f.textSkip && this._textCapable(f));
+        if (!todo.length) { window.llToast?.(labels.extractNone || 'Nothing to index.'); return; }
+        if (!await this.$store.confirm.ask((labels.extractConfirm || 'Index :n files for content search?').replace(':n', todo.length))) return;
+        if (session !== fileText || this.state !== 'ready' || this._extracting) return;
+        const results = todo.map(f => this._queueExtract(f));
+        window.LLFilesStore.touch();
+        const failed = (await Promise.all(results)).filter(ok => !ok).length;
+        if (session === fileText) window.llToast?.(failed
+            ? (labels.extractFailedOne || 'Could not index this file.') + ' (' + failed + '/' + todo.length + ')'
+            : (labels.extractDone || 'Content indexing complete.'));
     },
-    // Background: index a freshly uploaded file (fire-and-forget queue), and warm
-    // the in-memory index from already-extracted blobs so a search matches
-    // content right after opening Files.
-    _queueExtract(f) { (this._extractQ = this._extractQ || []).push(f); this._drainExtractQ(); },
-    async _drainExtractQ() {
-        if (this._extractQDraining) return;
-        this._extractQDraining = true;
-        try {
-            while ((this._extractQ || []).length) {
-                const f = this._extractQ.shift();
-                if (! f || f.trashed || f.textRef || f.textSkip || ! this._textCapable(f)) continue;
-                try { await this._extractInto(f); window.LLFilesStore.touch(); }
-                catch { /* Leave failures eligible for manual retry. */ }
+    // One lane across manual and automatic OCR. Persist only the pending blob
+    // reference inside the sealed row, never a local path, plaintext or key.
+    _queueExtract(f, source = null, notify = false) {
+        const session = fileText, blob = f.blob;
+        f.textPending = blob;
+        if (notify && f.id) window.LLFilesStore.touch();
+        this._extracting = true;
+        this.extractProgress ??= { done: 0, total: 0 };
+        this.extractProgress.total++;
+        const current = () => session === fileText && this.state === 'ready' && !window.LLFilesStore.degraded;
+        return indexLane(async () => {
+            try {
+                if (!current() || f.blob !== blob || f.trashed || f.textPending !== blob) return false;
+                const ok = await this._extractInto(f, source);
+                if (notify && current()) window.llToast?.(ok ? (labels.extractOne || 'File indexed for search.')
+                    : (labels.extractEmptyOne || 'No readable text found in this file.'));
+                return true;
+            } catch {
+                if (notify && current()) window.llToast?.(labels.extractFailedOne || 'Could not index this file.');
+                return false;
+            } finally {
+                if (current()) {
+                    if (f.textPending === blob) delete f.textPending;
+                    const progress = this.extractProgress;
+                    if (++progress.done === progress.total) {
+                        this._extracting = false;
+                        this.extractProgress = null;
+                    }
+                    this._contentReady++;
+                    if (f.id && (!this.extractProgress || progress.done % 5 === 0)) window.LLFilesStore.touch();
+                }
             }
-        } finally { this._extractQDraining = false; }
+        });
     },
     // Gently decrypt extracted-text blobs into the in-memory index — ONLY when the
     // user actually searches, once per session, throttled so it never floods
@@ -1804,19 +1893,24 @@ export default (config = {}, labels = {}) => ({
         if (this._warming || this._contentWarmed) return;
         this._warming = true;
         const index = fileText;
+        let failed = false;
         try {
             let n = 0;
             for (const f of (this.manifest.files || [])) {
                 if (f.trashed) continue;
                 if (index !== fileText) return;
                 if (f.textRef && index[f.id] == null) {
-                    try { const buf = await fetchDecrypt(config.rawBase, f.textRef, f.textKey); index[f.id] = new TextDecoder().decode(buf).toLowerCase(); }
-                    catch (e) { /* skip */ }
+                    const ref = f.textRef;
+                    try {
+                        const buf = await fetchDecrypt(config.rawBase, ref, f.textKey);
+                        if (index !== fileText) return;
+                        if (ref === f.textRef) index[f.id] = new TextDecoder().decode(buf).toLowerCase();
+                    } catch { failed = true; }
+                    if (++n % 10 === 0) { this._contentReady++; await new Promise(r => setTimeout(r, 150)); }
                 }
-                if (f.textRef && ++n % 10 === 0) { this._contentReady++; await new Promise((r) => setTimeout(r, 150)); }
             }
             if (index !== fileText) return;
-            this._contentWarmed = true;
+            this._contentWarmed = !failed;
             this._contentReady++;
         } finally { this._warming = false; }
     },
@@ -1839,7 +1933,11 @@ export default (config = {}, labels = {}) => ({
             xhr.onload = () => {
                 if (xhr.status === 413) { const err = new Error('quota'); err.quota = true; reject(err); return; }
                 if (xhr.status < 200 || xhr.status >= 300) { reject(new Error('upload failed')); return; }
-                try { resolve(JSON.parse(xhr.responseText).id); } catch (e) { reject(e); }
+                try {
+                    const id = JSON.parse(xhr.responseText).id;
+                    if (!id) throw new Error('Missing blob id');
+                    resolve(id);
+                } catch (e) { reject(e); }
             };
             xhr.onerror = () => { const e = new Error('network'); e.unreadable = true; reject(e); };
             xhr.ontimeout = () => reject(new Error('timeout'));
@@ -1937,50 +2035,50 @@ export default (config = {}, labels = {}) => ({
             if (! res.ok) throw new Error('fetch failed');
             const reader = res.body.getReader();
 
-            let buf = new Uint8Array(0);
-            let started = false;
-            let msgLen = -1; // -1 = expecting the 4-byte length prefix
-            let done = false;
-            let received = 0;
-            let framed = dec.headerLen;
-            const readU32 = (b) => b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24);
-
-            for (;;) {
-                const { value, done: streamDone } = await reader.read();
-                signal?.throwIfAborted();
-                received += value?.length ?? 0;
-                if (done) {
-                    if (received > padmeSize(framed)) throw new Error('Invalid stream padding');
-                    if (streamDone) break;
-                    continue;
-                }
-                if (value && value.length) {
-                    const merged = new Uint8Array(buf.length + value.length);
-                    merged.set(buf); merged.set(value, buf.length); buf = merged;
-                }
-                // Parse as many complete frames as the buffer currently holds.
+            // Copy each network fragment once into a reusable frame buffer.
+            // Rebuilding a growing array per fragment was quadratic on slow links.
+            let buffer = new Uint8Array(dec.headerLen);
+            let used = 0, needed = dec.headerLen;
+            let started = false, done = false;
+            let received = 0, framed = dec.headerLen;
+            const session = fileText;
+            try {
                 for (;;) {
-                    if (! started) {
-                        if (buf.length < dec.headerLen) { break; }
-                        dec.start(buf.subarray(0, dec.headerLen));
-                        buf = buf.subarray(dec.headerLen); started = true;
-                        continue;
-                    }
-                    if (msgLen < 0) {
-                        if (buf.length < 4) { break; }
-                        msgLen = readU32(buf); buf = buf.subarray(4);
-                        if (msgLen < 17 || msgLen > 4 * 1024 ** 2 + 17) throw new Error('Invalid frame length');
-                        framed += 4 + msgLen;
-                        continue;
-                    }
-                    if (buf.length < msgLen) { break; }
-                    const { message, final } = dec.pull(buf.subarray(0, msgLen));
-                    buf = buf.subarray(msgLen); msgLen = -1;
+                    const { value, done: streamDone } = await reader.read();
                     signal?.throwIfAborted();
-                    if (message.length) { await writable.write(message); this.dl.done += message.length; }
-                    if (final) { done = true; break; }
+                    if (session !== fileText) throw new Error('Vault locked');
+                    if (streamDone) break;
+                    received += value.length;
+                    for (let offset = 0; !done && offset < value.length;) {
+                        const n = Math.min(value.length - offset, needed - used);
+                        buffer.set(value.subarray(offset, offset + n), used);
+                        used += n;
+                        offset += n;
+                        if (used < needed) continue;
+                        const bytes = buffer.subarray(0, needed);
+                        used = 0;
+                        if (!started) {
+                            dec.start(bytes);
+                            started = true;
+                            needed = 4;
+                        } else if (needed === 4) {
+                            needed = new DataView(bytes.buffer).getUint32(0, true);
+                            if (needed < 17 || needed > 4 * 1024 ** 2 + 17) throw new Error('Invalid frame length');
+                            if (needed > buffer.length) buffer = new Uint8Array(needed);
+                            framed += 4 + needed;
+                        } else {
+                            const { message, final } = dec.pull(bytes);
+                            signal?.throwIfAborted();
+                            if (message.length) { await writable.write(message); this.dl.done += message.length; }
+                            needed = 4;
+                            done = final;
+                        }
+                    }
+                    if (done && received > padmeSize(framed)) throw new Error('Invalid stream padding');
                 }
-                if (streamDone) { break; }
+            } catch (error) {
+                try { await reader.cancel(); } catch { /* Preserve the original failure. */ }
+                throw error;
             }
             if (!done || (received !== framed && received !== padmeSize(framed))) throw new Error('Incomplete file');
         } finally {
@@ -2191,6 +2289,7 @@ export default (config = {}, labels = {}) => ({
                     entry.blob = id;
                     entry.size = bytes.length;
                     entry.encFileKey = enc.encFileKey; // the new blob's wrapped key
+                    this._invalidateText(entry);
                 }
                 this.persist();
             }

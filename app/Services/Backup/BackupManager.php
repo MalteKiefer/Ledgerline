@@ -283,12 +283,14 @@ final class BackupManager
             }
         }
         $ledger = $source->ledgerModel();
-        foreach ($ledger::query()->select('blob', 'size')->cursor() as $row) {
-            $blob = $row->getAttribute('blob');
+        // Page by the unique blob key. PDO may buffer an entire cursor, and
+        // integrity checks only need two scalar fields, not hydrated models.
+        foreach ($ledger::query()->select('blob', 'size')->toBase()->lazyById(1000, 'blob') as $row) {
+            $blob = $row->blob;
             if (! is_string($blob) || ! isset($files[$prefix.'/'.$blob])) {
                 throw new BackupFailure('Incomplete '.$prefix.' source: a registered blob is missing.');
             }
-            $size = $row->getAttribute('size');
+            $size = $row->size;
             if (is_numeric($size) && $files[$prefix.'/'.$blob] !== (int) $size) {
                 throw new BackupFailure('Incomplete '.$prefix.' source: a registered blob has the wrong size.');
             }

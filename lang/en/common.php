@@ -30,4 +30,7 @@ return [
     'confirm_title' => 'Are you sure?',
     'confirm_message' => 'This action cannot be undone.',
     'now' => 'now',
+    'offline' => 'Offline. Only previously loaded content is available.',
+    'offline_pending' => 'Changes are encrypted on this device and waiting to sync.',
+    'offline_failed' => 'Could not save locally. Keep this tab open and reconnect.',
 ];

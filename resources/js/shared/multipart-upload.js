@@ -5,7 +5,35 @@ const PART_LIMIT = 8 * 1024 * 1024;
 export const needsMultipart = size => padmeSize(window.Vault.ciphertextSize(size)) > PART_LIMIT;
 
 function failure(status) {
-    return status === 413 ? Object.assign(new Error('quota'), { quota: true }) : new Error('http:' + status);
+    return status === 413 ? Object.assign(new Error('quota'), { quota: true }) : Object.assign(new Error('http:' + status), { status });
+}
+
+// S3 accepts replacement of a numbered part, and completion is idempotent
+// for the same ordered etags. Never replay a non-idempotent init or plain POST.
+async function retryTransfer(send, assertUnlocked) {
+    for (let attempt = 0; ; attempt++) {
+        assertUnlocked();
+        try { return await send(); }
+        catch (error) {
+            if (attempt >= 3 || !(error.message === 'network' || error.message === 'timeout'
+                || [408, 429, 500, 502, 503, 504].includes(error.status))) throw error;
+            if (globalThis.navigator?.onLine === false && window.addEventListener) {
+                await new Promise(resolve => {
+                    const resume = () => {
+                        clearTimeout(timer);
+                        window.removeEventListener('online', resume);
+                        window.removeEventListener('ledgerline-vault-lock', resume);
+                        resolve();
+                    };
+                    const timer = setTimeout(resume, 60000);
+                    window.addEventListener('online', resume);
+                    window.addEventListener('ledgerline-vault-lock', resume);
+                });
+            } else {
+                await new Promise(resolve => setTimeout(resolve, 300 * 2 ** attempt + Math.random() * 100));
+            }
+        }
+    }
 }
 
 function uploadPart(url, csrf, token, part, bytes, progress) {
@@ -40,10 +68,10 @@ function uploadPart(url, csrf, token, part, bytes, progress) {
 
 // One bounded part buffer plus a single 4 MiB authenticated frame. Only
 // ciphertext, random padding and protocol metadata leave the browser.
-export async function uploadEncryptedParts(file, entry, uploadUrl, csrf, sharedKey = null) {
+export async function uploadEncryptedParts(file, entry, uploadUrl, csrf, sharedKey = null, active = () => true) {
     if (entry) entry.state = 'uploading';
     const vault = window.Vault;
-    const assertUnlocked = () => { if (!vault.unlocked()) throw new Error('locked'); };
+    const assertUnlocked = () => { if (!active() || !vault.unlocked()) throw new Error('locked'); };
     assertUnlocked();
     const cipherSize = vault.ciphertextSize(file.size);
     const size = padmeSize(cipherSize);
@@ -52,6 +80,9 @@ export async function uploadEncryptedParts(file, entry, uploadUrl, csrf, sharedK
             method: 'POST',
             headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': csrf },
             body: JSON.stringify(body),
+            signal: AbortSignal.timeout(90000),
+        }).catch(error => {
+            throw new Error(error.name === 'TimeoutError' ? 'timeout' : 'network');
         });
         if (!response.ok) throw failure(response.status);
         return response.json();
@@ -70,9 +101,9 @@ export async function uploadEncryptedParts(file, entry, uploadUrl, csrf, sharedK
         const flush = async () => {
             assertUnlocked();
             const part = parts.length + 1;
-            const etag = await uploadPart(uploadUrl + '/part', csrf, token, part, buffer.subarray(0, used), loaded => {
-                if (entry) entry.progress = Math.min(99, Math.round((sent + loaded) * 100 / size));
-            });
+            const etag = await retryTransfer(() => uploadPart(uploadUrl + '/part', csrf, token, part, buffer.subarray(0, used), loaded => {
+                if (entry) entry.progress = Math.max(entry.progress || 0, Math.min(99, Math.round((sent + loaded) * 100 / size)));
+            }), assertUnlocked);
             parts.push({ part, etag });
             sent += used;
             used = 0;
@@ -106,7 +137,7 @@ export async function uploadEncryptedParts(file, entry, uploadUrl, csrf, sharedK
         if (used) await flush();
         assertUnlocked();
         const encFileKey = enc.sealKey();
-        const result = await post('complete', { token, parts });
+        const result = await retryTransfer(() => post('complete', { token, parts }), assertUnlocked);
         if (result.id !== id) throw new Error('bad_response');
         if (entry) entry.progress = 100;
         return { id, encFileKey };

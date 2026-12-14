@@ -30,4 +30,7 @@ return [
     'confirm_title' => 'Sind Sie sicher?',
     'confirm_message' => 'Diese Aktion kann nicht rückgängig gemacht werden.',
     'now' => 'jetzt',
+    'offline' => 'Offline. Nur bereits geladene Inhalte sind verfügbar.',
+    'offline_pending' => 'Änderungen sind lokal verschlüsselt gespeichert. Synchronisierung steht aus.',
+    'offline_failed' => 'Lokales Speichern fehlgeschlagen. Lass den Tab geöffnet und stelle die Verbindung wieder her.',
 ];

@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
-import { chromium } from 'playwright-core';
+import { checkScale } from './browser-scale.mjs';
+import { chromium, firefox, webkit } from 'playwright-core';
 
 assert(existsSync('public/build/manifest.json') && !existsSync('public/hot'), 'Build assets and stop Vite before testing');
 const temp = mkdtempSync(join(tmpdir(), 'ledgerline-browser-'));
@@ -65,10 +66,24 @@ try {
     server = spawn('php', ['-d', 'variables_order=EGPCS', '-d', 'upload_max_filesize=80M', '-d', 'post_max_size=82M',
         '-S', address, resolve('vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php')],
         {cwd: 'public', env, stdio: 'ignore'});
-    browser = await chromium.launch({channel: 'chrome', headless: true});
+    const engine = process.env.LEDGERLINE_BROWSER || 'chrome';
+    assert(['chrome', 'firefox', 'webkit'].includes(engine));
+    browser = engine === 'chrome' ? await chromium.launch({ channel: 'chrome', headless: true })
+        : await (engine === 'firefox' ? firefox : webkit).launch({ headless: true });
     const context = await browser.newContext({baseURL, serviceWorkers: 'block'});
     const page = await context.newPage();
-    page.setDefaultTimeout(30000);
+    page.setDefaultTimeout(60000);
+    if (engine === 'chrome') await page.addInitScript(() => {
+        window.previewJobs = 0;
+        window.Worker = class extends Worker {
+            constructor(url, options) {
+                super(url, options);
+                if (String(url).includes('gallery-render.worker')) this.addEventListener('message', ({ data }) => {
+                    if (data?.thumb?.length && data.medium?.length && data.phash && data.exif) window.previewJobs++;
+                });
+            }
+        };
+    });
     const errors = [];
     const secrets = [note, phrase];
     const tokens = links.map(url => new URLSearchParams(new URL(url).hash.slice(1)).get('token'));
@@ -122,13 +137,50 @@ try {
     assert.equal(recovery.replace(/\s/g, '').length, 64);
     secrets.push(recovery);
     await modal.locator('button').last().click();
+    if (process.env.LEDGERLINE_SCALE === '1') await checkScale(page, visit, check);
     await visit('/notes');
     await page.waitForFunction(() => window.LLNotesStore.loaded);
     await page.locator('[\\@click="newNote()"]:visible').first().click();
     await page.locator('textarea[x-model="current.content"]:visible').fill(note);
-    assert(await page.evaluate(() => window.LLNotesStore.flush()));
+    const savedNote = await page.evaluate(() => window.LLNotesStore.flush());
+    check();
+    assert(savedNote);
+    if (engine === 'chrome') {
+        // Keep the tab unlocked during a network interruption. The journal must
+        // contain only sealed data and must be replayed after reconnect.
+        await context.setOffline(true);
+        await page.waitForFunction(() => !navigator.onLine);
+        const offlineText = 'offline-' + note;
+        await page.locator('textarea[x-model="current.content"]:visible').fill(offlineText);
+        await page.waitForFunction(() => window.LLNotesStore.offline);
+        assert(await page.evaluate(async marker => {
+            await window.LLNotesStore._chain;
+            const db = await new Promise((ok, fail) => {
+                const open = indexedDB.open('ll-sealed-sync');
+                open.onsuccess = () => ok(open.result);
+                open.onerror = () => fail(open.error);
+            });
+            try {
+                const records = await new Promise((ok, fail) => {
+                    const get = db.transaction('stores').objectStore('stores').getAll();
+                    get.onsuccess = () => ok(get.result);
+                    get.onerror = () => fail(get.error);
+                });
+                return records.some(r => Object.keys(r.pending).length) && !JSON.stringify(records).includes(marker);
+            } finally { db.close(); }
+        }, note));
+        const replay = page.waitForResponse(r => r.url().endsWith('/notes/store') && r.request().method() === 'PUT');
+        await context.setOffline(false);
+        assert((await replay).ok());
+        await visit('/notes');
+        await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), offlineText);
+        await page.locator('[\\@click="open(n)"]:visible').first().click();
+        await page.locator('textarea[x-model="current.content"]:visible').fill(note);
+        assert(await page.evaluate(() => window.LLNotesStore.flush()));
+        check();
+    }
     await visit('/files');
-    await page.waitForFunction(() => window.LLFilesStore.loaded);
+    await page.locator('[data-files-browser]').waitFor();
     const file = Buffer.alloc(9 * 1024 * 1024, note);
     const stored = page.waitForResponse(r => r.url().endsWith('/files/store') && r.request().method() === 'PUT');
     await page.locator('input[type=file][multiple]').first().setInputFiles({ name:note + '.txt', mimeType:'text/plain', buffer:file });
@@ -148,7 +200,7 @@ try {
     await menu.waitFor({ state: 'hidden' });
     check();
     await visit('/gallery');
-    await page.waitForFunction(() => window.LLGalleryStore.loaded);
+    await page.waitForFunction(() => window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]')).state === 'ready');
     const png = await page.evaluate(() => {
         const canvas = document.createElement('canvas');
         canvas.getContext('2d').fillRect(0,0,120,120);
@@ -159,6 +211,14 @@ try {
         name:note + '.png', mimeType:'image/png', buffer:Buffer.concat([Buffer.from(png,'base64'),file]),
     });
     assert((await photoSaved).ok());
+    // The first PUT saves the original. Do not navigate away mid preview upload.
+    await page.waitForFunction(() => {
+        const gallery = window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]'));
+        return !gallery.uploading && !gallery._pipelineRunning && !gallery.progress.active
+            && gallery.index.photos.some(p => p.thumbRef);
+    });
+    if (engine === 'chrome') assert(await page.evaluate(() => window.previewJobs > 0), 'No worker preview');
+    assert(await page.evaluate(() => window.LLGalleryStore.flush()));
     await visit('/gallery');
     await page.waitForFunction(text => window.LLGalleryStore.data?.photos.some(item => item.name === text + '.png' && item.originalRef), note);
     // Simulate an existing Live Photo uploaded by a browser without HEIC support.
@@ -175,7 +235,7 @@ try {
     await page.waitForFunction(() => window.LLGalleryStore.data.photos.some(p => p.motionRef && p.failed && p._tries >= 2));
     await page.evaluate(() => window.LLGalleryStore.flush());
     await visit('/gallery');
-    await page.waitForFunction(() => window.LLGalleryStore.loaded);
+    await page.waitForFunction(() => window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]')).state === 'ready');
     assert(await page.evaluate(async () => {
         const gallery = window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]'));
         const { originalRef, motionRef } = gallery.index.photos.find(p => p.motionRef);
@@ -253,7 +313,8 @@ try {
             await page.keyboard.press('Escape');
             await sheet.waitFor({ state: 'hidden' });
             const add = page.locator('[\\@click="newTask()"]:visible').first();
-            await add.click();
+            await add.focus();
+            await add.press('Enter');
             const editor = page.locator('[role="dialog"][x-dialog="editorOpen"]');
             await editor.waitFor();
             await page.waitForFunction(() => document.querySelector('[x-dialog="editorOpen"]')?.contains(document.activeElement));
@@ -294,7 +355,12 @@ try {
     const second = await context.newPage();
     await second.goto(baseURL + '/notes');
     await second.waitForFunction(() => window.Alpine?.store('vault')?.ready);
-    await second.evaluate(() => { window.Vault.lock(); });
+    // The lock clears keys before the forced reload discards component state.
+    await Promise.all([
+        page.waitForEvent('load'),
+        second.evaluate(() => { window.Vault.lock(); }),
+    ]);
+    await page.bringToFront();
     await page.waitForFunction(() => window.Alpine?.store('vault')?.ready && !window.Vault.unlocked());
     assert(!await page.evaluate(() => !!window.LLNotesStore.data));
     check();

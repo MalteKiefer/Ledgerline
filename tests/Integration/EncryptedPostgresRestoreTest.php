@@ -96,6 +96,19 @@ final class EncryptedPostgresRestoreTest extends TestCase
             }
             $expected[$name] = $record['digest'];
         }
+        // Optional high-volume drill. Random data simulates incompressible ciphertext.
+        $large = [];
+        if (getenv('LEDGERLINE_SCALE') === '1') {
+            $ledger = BlobRegistry::model('files');
+            foreach (range(0, 1000) as $i) {
+                $blob = (string) Str::uuid();
+                $key = BlobRegistry::prefix('files').'/'.$blob;
+                $bytes = random_bytes($i < 32 ? 8 * 1024 * 1024 : 256);
+                $this->assertTrue($files->put($key, $bytes));
+                $ledger::create(['user_id' => $user->id, 'blob' => $blob, 'size' => strlen($bytes), 'created_at' => now()]);
+                $large[$key] = hash('sha256', $bytes);
+            }
+        }
         $recovery = $seed['recovery'];
         unset($seed, $record, $bytes);
 
@@ -146,8 +159,12 @@ final class EncryptedPostgresRestoreTest extends TestCase
             'identity' => $this->getJson('/vaults/keys')->assertOk()->json(),
             'wrapped' => SharedVaultMember::where('user_id', $user->id)->where('vault_id', $folder->id)->sole()->wrapped_vault_key,
         ];
+        $this->assertSame(count($large) + 1, BlobRegistry::model('files')::query()->count());
+        foreach ($large as $key => $hash) {
+            $this->assertSame($hash, hash_file('sha256', $restored->path($key)));
+        }
         foreach ($refs as $name => $ref) {
-            $ledger = BlobRegistry::model($name)::query()->sole();
+            $ledger = BlobRegistry::model($name)::query()->where('blob', $ref)->sole();
             $this->assertSame($ref, $ledger->blob);
             $this->assertSame($user->id, $name === 'shared-folders' ? $ledger->owner_id : $ledger->user_id);
             $bytes = $restored->get(BlobRegistry::prefix($name).'/'.$ledger->blob);

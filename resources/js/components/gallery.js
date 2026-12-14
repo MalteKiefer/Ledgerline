@@ -1,5 +1,7 @@
+import { photoWindow } from '../shared/gallery-window';
+import { adaptiveConcurrency } from '../shared/concurrency';
 import { nearestCity } from '../shared/nearest-city';
-import { decodeHeif, isHeif, readHeifExif } from '../shared/heif';
+import { decodeHeif, isHeif } from '../shared/heif';
 import { FACE_MODEL, loadFaceModels, detectLocalFaces, attachFaces } from '../shared/local-faces';
 import { clusterFaces } from '../shared/face-groups';
 import { createClipSearch } from '../shared/clip-search';
@@ -17,10 +19,7 @@ import { formatDate, saveBlobAs } from '../shared/dom';
 import { contactNameParts, contactDisplayName, contactsSortPref } from '../shared/contact-utils';
 import { dec6 } from '../shared/canonical-json';
 import { fileSigFromBlob } from '../shared/file-sig';
-import {
-    differenceHash, scaleDownSize, readJpegExif,
-    THUMB_WIDTH, MEDIUM_WIDTH, THUMB_QUALITY, MEDIUM_QUALITY,
-} from '../shared/gallery-derive';
+import { galleryRenderPool } from '../shared/gallery-render-pool';
 
 // Last time a gallery blob-reconcile actually ran — dedupes bursts across
 // component re-mounts (module scope, like files.js `_filesReconAt`).
@@ -33,6 +32,21 @@ export default (config = {}, labels = {}) => {
 // during the O(n²) duplicate/face passes freezes the tab even for a few dozen
 // photos. These live in the factory closure, one set per component instance.
 const clipSearch = createClipSearch();
+const dayFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+const previews = galleryRenderPool();
+let selection, selectedIds, generation = 0, rebase = 0;
+let queuedPipeline;
+const pendingThumbs = new Map();
+const recentThumbs = new Set(), recentFaces = new Set(), recentMotion = new Set();
+function remember(cache, recent, key, limit) {
+    recent.delete(key);
+    recent.add(key);
+    if (recent.size <= limit) return;
+    const oldest = recent.values().next().value;
+    recent.delete(oldest);
+    if (cache[oldest]) URL.revokeObjectURL(cache[oldest]);
+    delete cache[oldest];
+}
 let searchGeneration = 0;
 let faceGeneration = 0, cancelGrouping;
 const metaCache = {};   // photoId -> decrypted { exif, embedding, phash, faces, ... }
@@ -40,11 +54,7 @@ return {
     state: 'boot', // boot | locked | ready | error
     index: { v: 1, photos: [], albums: [], people: [] },
     view: 'library',
-    // Incremental render window: only the newest N library photos are put in the
-    // DOM; a scroll sentinel raises this so the grid never builds thousands of
-    // tiles at once (the killer at 10k+ photos). Grows as you scroll.
-    renderLimit: 300,
-    _renderStep: 300,
+    photoWindow,
     error: '',
     busy: 0,
     uploads: [], // { name, state, progress }
@@ -53,7 +63,6 @@ return {
     uploadBatches: 0,
     progress: { active: false, done: 0, total: 0 }, // backlog processing
     thumbs: {}, // photoId -> objectURL (decrypted, in-memory cache)
-    _thumbPending: {}, // photoId -> in-flight thumbFor promise (dedupe)
     viewer: { open: false, kind: 'none', src: '', photo: null },
     usage: { used: 0, quota: 0 },
 
@@ -61,6 +70,8 @@ return {
 
     async init() {
         this.initDropzone();
+        this._online = () => this.runPipeline(false);
+        window.addEventListener('online', this._online);
         await this.load();
         this.$watch('$store.vault.unlocked', (on) => {
             if (on && this.state !== 'ready') this.load();
@@ -68,6 +79,7 @@ return {
                 this.state = 'locked';
                 this.closeViewer();
                 this._revokeThumbs();
+                this.clearSelection();
                 this._memo = {};
                 this.index = { v: 1, photos: [], albums: [], people: [] };
                 this.clearSearch();
@@ -79,10 +91,15 @@ return {
         });
         // Leaving the library clears the selection + any active search.
         this.$watch('view', (v) => {
-            this.selected = [];
+            this.clearSelection();
             if (v !== 'library') this.clearSearch();
             if (v === 'people' || v === 'person') this._loadPeopleContacts();
         });
+    },
+
+    destroy() {
+        window.removeEventListener('online', this._online);
+        this._revokeThumbs();
     },
 
     async load() {
@@ -97,12 +114,13 @@ return {
         // memoized grid re-resolves to the merged clones + server-added photos, and drop
         // the dup-group memo which also held detached refs. Mirrors invoices._reresolveOpenRefs.
         window.LLGalleryStore._afterRebase = () => {
+            rebase++;
+            if (this._backlogRunning) this.runPipeline(false);
             this._mut++;
             if (this.viewer?.photo?.id) { const l = this.index.photos.find((x) => x.id === this.viewer.photo.id); if (l) this.viewer.photo = l; }
             if (this.loc?.target?.id) { const l = this.index.photos.find((x) => x.id === this.loc.target.id); if (l) this.loc.target = l; }
             this.dupGroups = null;
         };
-        this.renderLimit = this._renderStep; // start with a small render window
         this.state = 'ready';
         // Deep link from a linked contact (#person=<id>) → open that person.
         const params = new URLSearchParams(location.hash.slice(1));
@@ -247,25 +265,21 @@ return {
         return this._cache('trashed', () => this.index.photos.filter((p) => p.trashed)
             .sort((a, b) => new Date(b.trashed || 0) - new Date(a.trashed || 0)));
     },
-    // True while there are still older photos not yet put in the DOM.
-    get hasMore() { return this.searchResults === null && this.renderLimit < this.timelinePhotos.length; },
-    // Scroll sentinel handler: reveal the next page of tiles.
-    loadMore() { if (this.hasMore) this.renderLimit += this._renderStep; },
-    // Library photos grouped by capture day (newest first) for the timeline —
-    // only the current render window, so the DOM never holds the whole library.
     get groupedPhotos() {
-        const groups = new Map();
-        for (const p of this.timelinePhotos.slice(0, this.renderLimit)) {
-            const d = new Date(p.taken_at || p.created || 0);
-            const day = isNaN(d.getTime()) ? 'unknown' : d.toISOString().slice(0, 10);
-            if (! groups.has(day)) groups.set(day, []);
-            groups.get(day).push(p);
-        }
-        return [...groups.entries()].map(([day, photos]) => ({ day, label: this.dayLabel(day), photos }));
+        return this._cache('days', () => {
+            const groups = new Map();
+            for (const p of this.timelinePhotos) {
+                const d = new Date(p.taken_at || p.created || 0);
+                const day = isNaN(d.getTime()) ? 'unknown' : d.toISOString().slice(0, 10);
+                if (!groups.has(day)) groups.set(day, []);
+                groups.get(day).push(p);
+            }
+            return Array.from(groups, ([day, photos]) => ({ day, label: this.dayLabel(day), photos }));
+        });
     },
     dayLabel(day) {
         if (day === 'unknown') return '—';
-        try { return new Date(day + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }); } catch (e) { return day; }
+        try { return dayFormat.format(new Date(day + 'T00:00:00')); } catch (e) { return day; }
     },
 
     /* ---- Upload ---- */
@@ -356,17 +370,17 @@ return {
                             photo._tries = 2;
                             photo.procError = labels.procErrFailed || 'Local preview unavailable';
                         }
-                        this.index.photos.unshift(photo);
+                        this.index.photos.push(photo);
                         entry.state = 'done'; entry.progress = 100;
                         this._save();
                     } catch (e) { entry.state = 'error'; entry.error = this._uploadErrorText(e); }
                 }
             };
-            await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker));
+            await Promise.all(Array.from({ length: Math.min(adaptiveConcurrency(), queue.length) }, worker));
             this.uploadBatches--;
             this.refreshUsage();
             // Full pipeline after an upload: process → retry → faces → duplicates.
-            this.runPipeline();
+            if (!this.uploadBatches) this.runPipeline();
             const batch = this.uploads;
             if (this.uploadBatches === 0) {
                 setTimeout(() => { if (this.uploads === batch && !this.uploading && batch.every((u) => u.state === 'done')) this.dismissUploads(); }, 4000);
@@ -431,7 +445,7 @@ return {
                 try {
                     const bytes = await this._decryptBlob(p.originalRef, p.originalKey);
                     if (!current()) continue;
-                    const exif = await readHeifExif(new Blob([bytes]));
+                    const exif = await previews.run({ file: new Blob([bytes]), heif: true });
                     await this._ensureMeta([p]);
                     if (!current()) continue;
                     const previous = metaCache[p.id];
@@ -472,51 +486,60 @@ return {
     _backlogRunning: false,
     async runBacklog() {
         if (this.progress.active || this._backlogRunning || this.state !== 'ready') return;
-        const pending = () => this.index.photos.filter((p) => ! p.trashed && ! p.thumbRef && ! p.failed);
-        if (! pending().length) return;
+        const epoch = generation;
+        const store = window.LLGalleryStore;
+        const active = () => epoch === generation && this.state === 'ready' && !store.degraded;
+        const pending = (p) => !p.trashed && !p.thumbRef && !p.failed;
+        const revision = rebase;
+        const queue = this.index.photos.filter(pending);
+        if (!queue.length || !active()) return;
         this._backlogRunning = true;
-        this.progress = { active: true, done: 0, total: pending().length };
+        this.progress = { active: true, done: 0, total: queue.length };
         let sinceFlush = 0;
         try {
-            for (;;) {
-                const p = pending()[0];
-                if (! p) break;
+            for (const p of queue) {
+                if (!active() || revision !== rebase || globalThis.navigator?.onLine === false) break;
+                if (!pending(p)) { this.progress.done++; continue; }
                 try {
                     await this._processOne(p);
                 } catch (e) {
+                    if (!active() || globalThis.navigator?.onLine === false) break;
                     p._tries = (p._tries || 0) + 1;
                     p.failed = true; // isolate the bad record; never blocks the rest
                     p.procError = this._procErrorText(e);
                 }
+                if (!active()) break;
                 this.progress.done++;
-                this._save();
-                // Persist in batches rather than re-sealing + PUTting the whole
-                // manifest after every single photo (which hammered the store-save
-                // rate limit on a large import). A crash only re-processes the few
-                // since the last flush — pending() already makes that idempotent.
-                if (++sinceFlush >= 8) { sinceFlush = 0; await window.LLGalleryStore.flush(); }
-                // Batched: a short breather every 10 photos so a big import doesn't
-                // overload the browser.
-                if (this.progress.done % 10 === 0) await new Promise((r) => setTimeout(r, 700));
+                // Checkpoint the encrypted index in batches. A reload resumes
+                // only records still lacking a thumbnail.
+                if (++sinceFlush >= 8) {
+                    sinceFlush = 0;
+                    this._save();
+                    await store.flush();
+                    await new Promise(resolve => setTimeout(resolve, 0));
+                }
             }
         } finally {
-            // Flush the tail so the last (< 8) photos are persisted immediately.
-            try { await window.LLGalleryStore.flush(); } catch (e) { /* debounce backstop */ }
+            if (sinceFlush && active()) {
+                this._save();
+                try { await store.flush(); } catch { /* store debounce retries */ }
+            }
             this._backlogRunning = false;
             this.progress.active = false;
-            this.refreshUsage();
-            // Merge Apple Live Photos uploaded as separate HEIC + MOV files.
-            await this.pairLivePhotos();
+            if (active()) {
+                this.refreshUsage();
+                await this.pairLivePhotos();
+            }
         }
     },
-    get failedCount() { return this.index.photos.filter((p) => p.failed).length; },
+    get failedCount() { return this._cache('failed', () => this.index.photos.filter(p => p.failed && !p.trashed).length); },
     // Reprocess failed photos. Auto retries only those under the try cap (so it
     // converges); a manual retry resets the cap and re-tries everything failed.
     // Returns the backlog promise so the pipeline can await it.
     retryFailed(auto = false) {
         let any = false;
         for (const p of this.index.photos) {
-            if (! p.failed) continue;
+            if (!p.failed || p.trashed) continue;
             if (auto && (p._tries || 0) >= 2) continue;
             if (! auto) p._tries = 0;
             p.failed = false; delete p.procError; any = true;
@@ -531,17 +554,30 @@ return {
     // face/duplicate passes and only catches up unprocessed thumbnails.
     _pipelineRunning: false,
     async runPipeline(withScans = true, includeFaces = this.autoFaces) {
-        if (this._pipelineRunning || this.state !== 'ready') return;
+        if (this.state !== 'ready' || window.LLGalleryStore.degraded) return;
+        // An upload finishing during a scan needs another pass. Coalesce
+        // concurrent requests without dropping an explicit face scan.
+        queuedPipeline = {
+            scans: withScans || queuedPipeline?.scans,
+            faces: (withScans && includeFaces) || queuedPipeline?.faces,
+        };
+        if (this._pipelineRunning) return;
         this._pipelineRunning = true;
         try {
-            await this.runBacklog();
-            if (this.index.photos.some((p) => p.failed && (p._tries || 0) < 2)) {
-                await new Promise((r) => setTimeout(r, 4000));
-                await this.retryFailed(true);
-            }
-            if (withScans && this.state === 'ready' && ! this.dupScanning && ! this.peopleScanning) {
-                if (includeFaces) await this.scanFaces();
-                if (this.state === 'ready') await this.scanDuplicates();
+            while (queuedPipeline && this.state === 'ready') {
+                const { scans, faces } = queuedPipeline;
+                queuedPipeline = null;
+                const epoch = generation;
+                const active = () => generation === epoch && this.state === 'ready' && globalThis.navigator?.onLine !== false;
+                await this.runBacklog();
+                if (active() && this.index.photos.some(p => !p.trashed && p.failed && (p._tries || 0) < 2)) {
+                    await new Promise(r => setTimeout(r, 4000));
+                    if (active()) await this.retryFailed(true);
+                }
+                if (scans && active() && !this.dupScanning && !this.peopleScanning) {
+                    if (faces) await this.scanFaces();
+                    if (active()) await this.scanDuplicates();
+                }
             }
         } finally {
             this._pipelineRunning = false;
@@ -600,7 +636,7 @@ return {
                     .map((pp) => ({ ...pp, faces: (pp.faces || []).filter((f) => ! removedIds.has(f.photoId)) }))
                     .filter((pp) => (pp.faces || []).length >= 2);
             }
-            for (const v of removed) { if (this.thumbs?.[v.id]) { URL.revokeObjectURL(this.thumbs[v.id]); delete this.thumbs[v.id]; } }
+            for (const v of removed) this._releaseThumbs(v);
 
             this._save();
             await window.LLGalleryStore.flush();
@@ -648,35 +684,26 @@ return {
 
     async _deriveOnDevice(p, file) {
         try {
-            const bmp = p.media_type === 'video' ? await this._videoFrame(file) : await this._decodeBitmap(file);
-            if (! bmp) { p.thumbPending = true; return; }
-            const sw = bmp.width, sh = bmp.height;
-            const grid = document.createElement('canvas');
-            grid.width = 9; grid.height = 8;
-            const ctx = grid.getContext('2d');
-            ctx.imageSmoothingQuality = 'high';
-            ctx.drawImage(bmp, 0, 0, 9, 8);
-            const phash = differenceHash(ctx.getImageData(0, 0, 9, 8).data);
-            const thumb = await this._canvasWebp(bmp, THUMB_WIDTH, THUMB_QUALITY);
-            const medium = await this._canvasWebp(bmp, MEDIUM_WIDTH, MEDIUM_QUALITY);
-            if (typeof bmp.close === 'function') bmp.close();
-            if (! thumb || ! medium) { p.thumbPending = true; return; }
+            const epoch = generation;
+            let sw, sh, duration;
+            const { thumb, medium, phash, exif } = await previews.run({
+                file, heif: isHeif(file), jpeg: /^image\/jpe?g$/i.test(p.mime) || /\.jpe?g$/i.test(p.name),
+            }, async () => {
+                const bmp = p.media_type === 'video' ? await this._videoFrame(file) : await this._decodeBitmap(file);
+                if (bmp) {
+                    sw = bmp.width; sh = bmp.height; duration = bmp.duration ?? null;
+                }
+                return bmp;
+            });
+            if (epoch !== generation) return;
             const tr = await this._encStore(thumb, 'thumb.enc');
             const mr = await this._encStore(medium, 'medium.enc');
-            // On-device EXIF (JPEG and HEIF) for the hot display fields. Fail-safe: any
-            // absent/unparseable value stays null and we simply defer to `created`.
-            let exif = { taken_at: null, lat: null, lon: null, camera: null };
-            if (isHeif(file)) {
-                try { exif = await readHeifExif(file); } catch { /* malformed or absent EXIF */ }
-            } else if (/^image\/jpe?g$/i.test(p.mime) || /\.jpe?g$/i.test(p.name)) {
-                try { exif = readJpegExif(await file.slice(0, 1024 * 1024).arrayBuffer()); } catch (e) { /* keep nulls */ }
-            }
             // Keep existing annotations when repairing a missing preview.
             const previous = p.metaRef ? JSON.parse(new TextDecoder().decode(await this._decryptBlob(p.metaRef, p.metaKey))) : null;
             const meta = {
                 exif: { taken_at: exif.taken_at, lat: exif.lat, lon: exif.lon, camera: exif.camera },
                 place: {}, embedding: null, phash: null, embModel: null,
-                faces: [], width: sw, height: sh, duration: bmp.duration ?? null, content_id: null, ...previous,
+                faces: [], width: sw, height: sh, duration, content_id: null, ...previous,
             };
             meta.phash ??= phash;
             const metaBlob = await this._encStore(new TextEncoder().encode(JSON.stringify(meta)), 'meta.enc');
@@ -699,7 +726,6 @@ return {
             p.hasFaces = meta.faces.length;
             p.faceCropRefs = meta.faces.map(f => f.cropRef).filter(Boolean);
             p.mlPending = false;
-            this.thumbFor(p);     // prime the live grid thumbnail
         } catch (e) {
             // The local backlog retries failed previews.
             p.thumbPending = true;
@@ -725,32 +751,6 @@ return {
             } finally { URL.revokeObjectURL(url); }
         } catch { return isHeif(file) ? decodeHeif(file) : null; }
     },
-    // Draw a decoded bitmap scaled down to `maxWidth` and encode as WebP. Uses
-    // OffscreenCanvas where available (no DOM), else a detached <canvas>. Returns
-    // the encoded bytes, or null if WebP encoding isn't supported / fails.
-    async _canvasWebp(bmp, maxWidth, quality) {
-        const sw = bmp.width || bmp.naturalWidth;
-        const sh = bmp.height || bmp.naturalHeight;
-        const { w, h } = scaleDownSize(sw, sh, maxWidth);
-        if (! w || ! h) return null;
-        let blob = null;
-        if (typeof OffscreenCanvas === 'function') {
-            const cv = new OffscreenCanvas(w, h);
-            cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
-            blob = await cv.convertToBlob({ type: 'image/webp', quality });
-        } else {
-            const cv = document.createElement('canvas');
-            cv.width = w; cv.height = h;
-            cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
-            blob = await new Promise((r) => cv.toBlob(r, 'image/webp', quality));
-        }
-        // A browser that silently ignored the WebP request (some old engines) hands
-        // back a PNG; that's still a valid, all-clients-decodable rendition, so keep
-        // it — the manifest stores only a ref and the bytes are self-describing.
-        if (! blob) return null;
-        return new Uint8Array(await blob.arrayBuffer());
-    },
-
     async smartRescan() {
         const prev = this.scanLimit;
         this.scanLimit = 0;
@@ -786,22 +786,49 @@ return {
     _fileSig(file) { return fileSigFromBlob(file); },
 
     /* ---- Thumbnails (decrypted, cached) ---- */
-    async thumbFor(p) {
-        if (! p.thumbRef) return '';
-        if (this.thumbs[p.id]) return this.thumbs[p.id];
-        // Dedupe: x-intersect can fire this several times for the same tile before
-        // it resolves — share the one in-flight job instead of decrypting twice.
-        if (this._thumbPending[p.id]) return this._thumbPending[p.id];
+    async thumbFor(p, tile) {
+        if (!p.thumbRef || this.state !== 'ready' || (tile && !tile.isConnected)) return '';
+        if (this.thumbs[p.id]) {
+            remember(this.thumbs, recentThumbs, p.id, 192);
+            return this.thumbs[p.id];
+        }
+        const ref = p.thumbRef;
+        const pending = pendingThumbs.get(p.id);
+        if (pending) {
+            pending.tiles.add(tile);
+            return pending.job;
+        }
+        const tiles = new Set([tile]);
+        const epoch = generation;
+        const active = () => epoch === generation && this.state === 'ready' && ref === p.thumbRef
+            && [...tiles].some(el => !el || el.isConnected);
         const job = thumbLane(async () => {
-            const bytes = await fetchDecryptWorker(config.rawBase, p.thumbRef, p.thumbKey);
+            if (!active()) return '';
+            const bytes = await fetchDecryptWorker(config.rawBase, ref, p.thumbKey);
+            if (!active()) return '';
             const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
             this.thumbs[p.id] = url;
+            remember(this.thumbs, recentThumbs, p.id, 192);
             return url;
-        }).catch(() => '').finally(() => { delete this._thumbPending[p.id]; });
-        this._thumbPending[p.id] = job;
+        }).catch(() => '').finally(() => { if (epoch === generation) pendingThumbs.delete(p.id); });
+        pendingThumbs.set(p.id, { job, tiles });
         return job;
     },
+    _releaseThumbs(p) {
+        pendingThumbs.get(p.id)?.tiles.clear();
+        for (const [cache, recent] of [[this.thumbs, recentThumbs], [this.motionUrls, recentMotion]]) {
+            recent.delete(p.id);
+            if (cache[p.id]) URL.revokeObjectURL(cache[p.id]);
+            delete cache[p.id];
+        }
+    },
     _revokeThumbs() {
+        previews.stop();
+        generation++;
+        queuedPipeline = null;
+        pendingThumbs.clear();
+        recentThumbs.clear(); recentFaces.clear(); recentMotion.clear();
+        selection = selectedIds = null;
         for (const k in this.thumbs) URL.revokeObjectURL(this.thumbs[k]);
         for (const k in this.faceThumbs) URL.revokeObjectURL(this.faceThumbs[k]);
         for (const k in this.motionUrls) URL.revokeObjectURL(this.motionUrls[k]);
@@ -822,7 +849,10 @@ return {
         if (! video) return;
         try {
             if (! this.motionUrls[p.id]) {
+                const epoch = generation;
                 const bytes = await this._decryptBlob(p.motionRef, p.motionKey);
+                if (epoch !== generation || !tile.isConnected || this.motionUrls[p.id]) return;
+                remember(this.motionUrls, recentMotion, p.id, 6);
                 this.motionUrls[p.id] = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }));
             }
             if (! tile.matches(':hover')) return; // pointer left while decrypting
@@ -1109,8 +1139,14 @@ return {
     /* ---- Multi-select ---- */
     selected: [],
     _lastSel: null, // last tile clicked, for shift-range selection
-    isSelected(id) { return this.selected.includes(id); },
-    toggleSelect(id) { const i = this.selected.indexOf(id); if (i >= 0) this.selected.splice(i, 1); else this.selected.push(id); },
+    isSelected(id) {
+        if (selection !== this.selected) {
+            selection = this.selected;
+            selectedIds = new Set(selection);
+        }
+        return selectedIds.has(id);
+    },
+    toggleSelect(id) { this.selected = this.isSelected(id) ? this.selected.filter(x => x !== id) : [...this.selected, id]; },
     // Click a tile's checkbox: shift extends a range from the last one, otherwise toggles.
     clickSelect(id, ev) {
         if (ev && ev.shiftKey && this._lastSel && this._lastSel !== id) this.selectRange(this._lastSel, id);
@@ -1118,27 +1154,35 @@ return {
         this._lastSel = id;
     },
     selectRange(fromId, toId) {
-        const ids = this.displayGroups.flatMap((g) => g.photos.map((p) => p.id));
+        const ids = this.selectionPhotos().map(p => p.id);
         const a = ids.indexOf(fromId), b = ids.indexOf(toId);
         if (a < 0 || b < 0) { this.toggleSelect(toId); return; }
         const [lo, hi] = a < b ? [a, b] : [b, a];
-        for (let i = lo; i <= hi; i++) if (! this.selected.includes(ids[i])) this.selected.push(ids[i]);
+        this.selected = [...new Set([...this.selected, ...ids.slice(lo, hi + 1)])];
     },
     // Per-day-group select-all checkbox.
-    groupSelected(group) { return group.photos.length > 0 && group.photos.every((p) => this.selected.includes(p.id)); },
+    groupSelected(group) { return group.photos.length > 0 && group.photos.every((p) => this.isSelected(p.id)); },
     toggleGroup(group) {
-        const ids = group.photos.map((p) => p.id);
-        if (this.groupSelected(group)) this.selected = this.selected.filter((id) => ! ids.includes(id));
-        else for (const id of ids) if (! this.selected.includes(id)) this.selected.push(id);
+        const ids = new Set(group.photos.map(p => p.id));
+        this.selected = this.groupSelected(group) ? this.selected.filter(id => !ids.has(id)) : [...new Set([...this.selected, ...ids])];
     },
     clearSelection() { this.selected = []; this._lastSel = null; },
     get selectedCount() { return this.selected.length; },
-    selectAllVisible() {
-        const map = { trash: this.trashedPhotos, favorites: this.favoritePhotos, archive: this.archivedPhotos };
-        const ids = (map[this.view] || this.timelinePhotos).map((p) => p.id);
-        this.selected = this.selected.length === ids.length ? [] : ids;
+    selectionPhotos() {
+        if (this.view === 'trash') return this.trashedPhotos;
+        if (this.view === 'favorites') return this.favoritePhotos;
+        if (this.view === 'archive') return this.archivedPhotos;
+        if (this.view === 'album' && this.currentAlbum) return this.albumPhotos(this.currentAlbum);
+        return this.searchResults ?? this.timelinePhotos;
     },
-    _eachSelected(fn) { for (const id of [...this.selected]) { const p = this.index.photos.find((x) => x.id === id); if (p) fn(p); } },
+    selectAllVisible() {
+        const ids = this.selectionPhotos().map(p => p.id);
+        this.selected = ids.every(id => this.isSelected(id)) ? [] : ids;
+    },
+    _eachSelected(fn) {
+        const selected = new Set(this.selected);
+        for (const p of this.index.photos.filter(p => selected.has(p.id))) fn(p);
+    },
     // Draft date/time for the selection, edited in its own modal (like the
     // location picker) so a half-typed value never commits.
     // ---- Download ----
@@ -1217,7 +1261,7 @@ return {
     // Toggle: if every selected photo is already a favorite, clear them all;
     // otherwise favorite the whole selection.
     bulkFavorite() {
-        const allFav = this.selected.length > 0 && this.selected.every((id) => { const p = this.index.photos.find((x) => x.id === id); return p && p.favorite; });
+        const allFav = this.selected.length > 0 && this.index.photos.every(p => !this.isSelected(p.id) || p.favorite);
         this._eachSelected((p) => { p.favorite = ! allFav; }); this.selected = []; this._save();
     },
     bulkArchive() { const t = new Date().toISOString(); this._eachSelected((p) => { if (! p.archived) p.archived = t; }); this.selected = []; this._save(); },
@@ -1877,7 +1921,11 @@ return {
         if (! f || ! f.cropRef) return '';
         if (this.faceThumbs[f.cropRef]) return this.faceThumbs[f.cropRef];
         try {
-            const bytes = await this._decryptBlob(f.cropRef, f.cropKey);
+            const epoch = generation;
+            const bytes = await thumbLane(() => epoch === generation && this._decryptBlob(f.cropRef, f.cropKey));
+            if (epoch !== generation) return '';
+            if (this.faceThumbs[f.cropRef]) return this.faceThumbs[f.cropRef];
+            remember(this.faceThumbs, recentFaces, f.cropRef, 192);
             const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
             this.faceThumbs[f.cropRef] = url;
             return url;
@@ -2375,7 +2423,7 @@ return {
         // A cluster that has lost all (or its last remaining) faces is gone for good.
         this.index.people = (this.index.people || []).filter(pp => pp.faces?.length && (pp.pinned || pp.name || pp.contactId || pp.faces.length >= 2));
         delete metaCache[p.id];
-        if (this.thumbs[p.id]) { URL.revokeObjectURL(this.thumbs[p.id]); delete this.thumbs[p.id]; }
+        this._releaseThumbs(p);
         // Do NOT eager-delete the per-photo blobs here. If a concurrent device restored
         // this photo, the durable flush that follows 409-rebases and the reconcile
         // below recomputes the live-set from the merged truth — so the bytes survive

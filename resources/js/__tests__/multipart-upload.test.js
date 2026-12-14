@@ -28,7 +28,7 @@ function transport(fail = false) {
         send(data) {
             const chunk = data.get('chunk');
             chunks.push({ url: this.url, chunk });
-            this.status = fail ? 503 : 200;
+            this.status = typeof fail === 'function' ? fail(data) : (fail ? 503 : 200);
             this.responseText = JSON.stringify({ etag: 'part-' + data.get('part'), part: Number(data.get('part')) });
             this.upload.onprogress({ lengthComputable: true, loaded: chunk.size });
             this.onload();
@@ -84,4 +84,28 @@ it('aborts on a failed part without completing or sending a plaintext fallback',
     await expect(uploadEncryptedParts(new File(['secret'], 'clip.mov'), {}, '/gallery/upload', 'csrf')).rejects.toThrow('503');
     expect(post.mock.calls.map(([url]) => url)).toEqual(['/gallery/upload/init', '/gallery/upload/abort']);
     expect(JSON.parse(post.mock.calls[1][1].body)).toEqual({ token: 'session' });
+});
+
+it('replays only the interrupted encrypted part and idempotent completion', async () => {
+    const attempts = [];
+    const { chunks, post } = transport(data => {
+        attempts.push(data.get('part'));
+        return attempts.length === 2 ? 503 : 200;
+    });
+    post.mockResolvedValueOnce(Response.json({ token: 'session', id: 'opaque', partSize }))
+        .mockRejectedValueOnce(new TypeError('offline'));
+    const file = new File([new Uint8Array(partSize + 1)], 'private.mp4');
+    const result = await uploadEncryptedParts(file, {}, '/files/upload', 'csrf');
+    expect(result.id).toBe('opaque');
+    expect(attempts).toEqual(['1', '2', '2']);
+    const copies = await Promise.all(chunks.slice(1).map(async part => Buffer.from(await part.chunk.arrayBuffer())));
+    expect(copies[0].equals(copies[1])).toBe(true);
+    expect(post.mock.calls.map(([url]) => url)).toEqual(['/files/upload/init', '/files/upload/complete', '/files/upload/complete']);
+    expect(post.mock.calls[1][1].body).toBe(post.mock.calls[2][1].body);
+});
+
+it('does not retry a permanent rejection', async () => {
+    const { chunks } = transport(() => 413);
+    await expect(uploadEncryptedParts(new File(['secret'], 'clip.mov'), {}, '/files/upload', 'csrf')).rejects.toMatchObject({ quota: true });
+    expect(chunks).toHaveLength(1);
 });

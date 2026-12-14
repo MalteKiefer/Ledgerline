@@ -195,47 +195,45 @@
             </button>
           </template>
 
-          <template x-for="group in displayGroups" :key="group.day">
-            <section class="mb-6">
-              <label x-show="group.label" class="mb-2.5 flex cursor-pointer items-center gap-2">
-                <input type="checkbox" :checked="groupSelected(group)" @change="toggleGroup(group)" title="{{ __('gallery.select_all') }}" class="h-4 w-4 rounded border-gray-300 dark:border-gray-600 text-gray-900 focus:ring-0 focus:ring-offset-0">
-                <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-300" x-text="group.label"></h2>
-              </label>
-              <div class="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6">
-                <template x-for="p in group.photos" :key="p.id">
-                  <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
-                       :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" x-intersect.once="thumbFor(p)"
-                       @mouseenter="hoverMotion(p, $event.currentTarget)" @mouseleave="unhoverMotion($event.currentTarget)">
-                    <button type="button" @click="openViewer(p)" class="block h-full w-full">
-                      <img x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
-                      <template x-if="p.motionRef && p.media_type !== 'video'"><video data-motion muted loop playsinline preload="none" style="display:none" class="pointer-events-none absolute inset-0 h-full w-full object-cover"></video></template>
-                      <div x-show="!thumbs[p.id]" class="flex h-full w-full items-center justify-center bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900">
-                        <x-icon name="arrow-path" x-show="!p.thumbRef && !p.failed" class="h-5 w-5 animate-spin text-gray-300 dark:text-gray-600" />
-                        <span x-show="p.failed" :title="p.procError" class="text-amber-500 dark:text-amber-400"><x-icon name="exclamation-triangle" class="h-6 w-6" /></span>
-                      </div>
-                      <template x-if="p.media_type === 'video'"><span class="pointer-events-none absolute inset-0 flex items-center justify-center"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm"><x-icon name="play" class="h-5 w-5" /></span></span></template>
-                      <template x-if="p.motionRef && p.media_type !== 'video'"><span class="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/45 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white backdrop-blur-sm">Live</span></template>
-                    </button>
-                    <label class="absolute left-2 top-2 z-10 cursor-pointer" :class="selectedCount ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'" @click.stop.prevent="clickSelect(p.id, $event)">
-                      <input type="checkbox" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
-                    </label>
-                    <button type="button" @click.stop="toggleFavorite(p)" :title="p.favorite ? '{{ __('gallery.unfavorite') }}' : '{{ __('gallery.favorite') }}'"
-                        class="absolute right-11 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm transition hover:bg-black/60"
-                        :class="p.favorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'">
-                      <x-icon x-show="p.favorite" name="star-solid" class="h-4 w-4 text-amber-400" />
-                      <x-icon x-show="! p.favorite" name="star" class="h-4 w-4" />
-                    </button>
-                    <button type="button" @click.stop="trash(p)" title="{{ __('gallery.delete') }}"
-                        class="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/40 text-white opacity-0 backdrop-blur-sm transition hover:bg-red-500 group-hover:opacity-100"><x-icon name="trash" class="h-4 w-4" /></button>
-                  </div>
-                </template>
-              </div>
-            </section>
-          </template>
-          {{-- Infinite-scroll sentinel: reveals the next page of tiles as it
-               nears the viewport, so the grid never builds the whole library. --}}
-          <div x-show="hasMore" x-intersect.margin.800px="loadMore()" class="flex items-center justify-center py-6">
-            <x-icon name="arrow-path" class="h-5 w-5 animate-spin text-gray-300 dark:text-gray-600" />
+          <div data-photo-window x-data="photoWindow()" x-effect="syncGrid(view === 'library' ? displayGroups : [])"
+               class="relative grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
+            <template x-for="group in windowDays" :key="group.day">
+              <section class="absolute inset-x-0" :style="{ top: group.offset + 'px' }">
+                <label x-show="group.header" class="h-[30px] pb-2.5 flex cursor-pointer items-center gap-2">
+                  <input type="checkbox" :checked="groupSelected(group)" @change="toggleGroup(group)" title="{{ __('gallery.select_all') }}" class="h-4 w-4 rounded border-gray-300 dark:border-gray-600 text-gray-900 focus:ring-0 focus:ring-offset-0">
+                  <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-300" x-text="group.label"></h2>
+                </label>
+                <div class="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6">
+                  <template x-for="p in group.visible" :key="p.id">
+                    <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
+                         :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))"
+                         @mouseenter="hoverMotion(p, $event.currentTarget)" @mouseleave="unhoverMotion($event.currentTarget)">
+                      <button type="button" @click="openViewer(p)" class="block h-full w-full">
+                        <img x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
+                        <template x-if="p.motionRef && p.media_type !== 'video'"><video data-motion muted loop playsinline preload="none" style="display:none" class="pointer-events-none absolute inset-0 h-full w-full object-cover"></video></template>
+                        <div x-show="!thumbs[p.id]" class="flex h-full w-full items-center justify-center bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900">
+                          <x-icon name="arrow-path" x-show="!p.thumbRef && !p.failed" class="h-5 w-5 animate-spin text-gray-300 dark:text-gray-600" />
+                          <span x-show="p.failed" :title="p.procError" class="text-amber-500 dark:text-amber-400"><x-icon name="exclamation-triangle" class="h-6 w-6" /></span>
+                        </div>
+                        <template x-if="p.media_type === 'video'"><span class="pointer-events-none absolute inset-0 flex items-center justify-center"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm"><x-icon name="play" class="h-5 w-5" /></span></span></template>
+                        <template x-if="p.motionRef && p.media_type !== 'video'"><span class="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/45 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white backdrop-blur-sm">Live</span></template>
+                      </button>
+                      <label class="absolute left-2 top-2 z-10 cursor-pointer" :class="selectedCount ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'" @click.stop.prevent="clickSelect(p.id, $event)">
+                        <input type="checkbox" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
+                      </label>
+                      <button type="button" @click.stop="toggleFavorite(p)" :title="p.favorite ? '{{ __('gallery.unfavorite') }}' : '{{ __('gallery.favorite') }}'"
+                          class="absolute right-11 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm transition hover:bg-black/60"
+                          :class="p.favorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'">
+                        <x-icon x-show="p.favorite" name="star-solid" class="h-4 w-4 text-amber-400" />
+                        <x-icon x-show="! p.favorite" name="star" class="h-4 w-4" />
+                      </button>
+                      <button type="button" @click.stop="trash(p)" title="{{ __('gallery.delete') }}"
+                          class="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/40 text-white opacity-0 backdrop-blur-sm transition hover:bg-red-500 group-hover:opacity-100"><x-icon name="trash" class="h-4 w-4" /></button>
+                    </div>
+                  </template>
+                </div>
+              </section>
+            </template>
           </div>
         </div>
 
@@ -302,10 +300,11 @@
             <x-button variant="danger" size="sm" icon="trash" class="shrink-0" x-show="trashCount()" @click="emptyTrash()">{{ __('gallery.empty_trash') }}</x-button>
           </div>
           <template x-if="! trashCount()"><x-empty-state class="mt-10">{{ __('gallery.trash_empty') }}</x-empty-state></template>
-          <div class="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6">
-            <template x-for="p in trashedPhotos" :key="p.id">
+          <div x-data="photoWindow(true)" x-effect="syncGrid(view === 'trash' ? [{ photos: trashedPhotos }] : [])"
+               class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
+            <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
               <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
-                   :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" x-intersect.once="thumbFor(p)">
+                   :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
                 <img x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover opacity-70">
                 <div x-show="!thumbs[p.id]" class="h-full w-full bg-gray-200 dark:bg-gray-700"></div>
                 <label class="absolute left-2 top-2 z-10 cursor-pointer" @click.stop.prevent="clickSelect(p.id, $event)">
@@ -330,9 +329,10 @@
           <template x-for="grp in memories" :key="grp.year">
             <section class="mb-6">
               <h3 class="mb-2.5 text-sm font-semibold text-gray-700 dark:text-gray-300" x-text="grp.yearsAgo === 1 ? '{{ __('gallery.memories_year_ago') }}' : grp.yearsAgo + ' {{ __('gallery.memories_years_ago') }}'"></h3>
-              <div class="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6">
-                <template x-for="p in grp.photos" :key="p.id">
-                  <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800" x-intersect.once="thumbFor(p)">
+              <div x-data="photoWindow(true)" x-effect="syncGrid(view === 'memories' ? [{ photos: grp.photos }] : [])"
+                   class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
+                <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
+                  <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
                     <button type="button" @click="openViewer(p)" class="block h-full w-full">
                       <img x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                       <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
@@ -350,10 +350,11 @@
         <div x-show="view === 'favorites'">
           <h2 class="mb-4 text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.favorites') }} <span class="ml-1 text-sm font-normal tabular-nums text-gray-400" x-text="favoriteCount()"></span></h2>
           <template x-if="! favoriteCount()"><x-empty-state class="mt-10">{{ __('gallery.favorites_empty') }}</x-empty-state></template>
-          <div class="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6">
-            <template x-for="p in favoritePhotos" :key="p.id">
+          <div x-data="photoWindow(true)" x-effect="syncGrid(view === 'favorites' ? [{ photos: favoritePhotos }] : [])"
+               class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
+            <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
               <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
-                   :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" x-intersect.once="thumbFor(p)">
+                   :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
                 <button type="button" @click="openViewer(p)" class="block h-full w-full">
                   <img x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                   <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
@@ -374,10 +375,11 @@
           <h2 class="mb-4 text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.archive') }} <span class="ml-1 text-sm font-normal tabular-nums text-gray-400" x-text="archiveCount()"></span></h2>
           <p class="mb-4 -mt-2 text-xs text-gray-400 dark:text-gray-500">{{ __('gallery.archive_hint') }}</p>
           <template x-if="! archiveCount()"><x-empty-state class="mt-10">{{ __('gallery.archive_empty') }}</x-empty-state></template>
-          <div class="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6">
-            <template x-for="p in archivedPhotos" :key="p.id">
+          <div x-data="photoWindow(true)" x-effect="syncGrid(view === 'archive' ? [{ photos: archivedPhotos }] : [])"
+               class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
+            <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
               <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
-                   :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" x-intersect.once="thumbFor(p)">
+                   :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
                 <button type="button" @click="openViewer(p)" class="block h-full w-full">
                   <img x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                   <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
@@ -411,7 +413,7 @@
             <template x-for="al in albums" :key="al.id">
               <button type="button" @click="openAlbum(al)" class="group text-left focus:outline-none">
                 <div class="relative aspect-square overflow-hidden rounded-2xl bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-800 transition duration-300 group-hover:shadow-md group-hover:ring-gray-300 dark:group-hover:ring-gray-700"
-                     x-init="$nextTick(() => albumCover(al) && thumbFor(albumCover(al)))">
+                     x-intersect="albumCover(al) && thumbFor(albumCover(al), $el)">
                   <img x-show="albumCover(al) && thumbs[albumCover(al).id]" :src="albumCover(al) && thumbs[albumCover(al).id]" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                   <div x-show="! (albumCover(al) && thumbs[albumCover(al).id])" class="flex h-full w-full items-center justify-center bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"><x-icon name="folder" class="h-9 w-9 text-gray-300 dark:text-gray-600" /></div>
                   <span class="absolute bottom-2 right-2 inline-flex h-5 items-center rounded-full bg-black/55 px-2 text-[11px] font-medium tabular-nums text-white backdrop-blur-sm" x-text="albumCount(al)"></span>
@@ -439,9 +441,10 @@
                 </div>
               </div>
               <template x-if="! albumCount(currentAlbum)"><x-empty-state class="mt-10">{{ __('gallery.album_empty') }}</x-empty-state></template>
-              <div class="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6">
-                <template x-for="p in albumPhotos(currentAlbum)" :key="p.id">
-                  <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800" x-intersect.once="thumbFor(p)">
+              <div x-data="photoWindow(true)" x-effect="syncGrid(view === 'album' ? [{ photos: albumPhotos(currentAlbum) }] : [])"
+                   class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
+                <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
+                  <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
                     <button type="button" @click="openViewer(p)" class="block h-full w-full">
                       <img x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                       <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
@@ -468,7 +471,7 @@
               <template x-for="b in birthdayPeople" :key="b.pp.id">
                 <button type="button" @click="openPerson(b.pp)" class="group flex w-20 flex-col items-center focus:outline-none">
                   <div class="relative aspect-square w-16 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 transition group-hover:ring-2 group-hover:ring-gray-900 dark:group-hover:ring-gray-100"
-                       x-init="$nextTick(() => personCover(b.pp) && faceThumb(personCover(b.pp)))">
+                       x-intersect="personCover(b.pp) && faceThumb(personCover(b.pp))">
                     <img x-show="personCover(b.pp) && faceThumbs[personCover(b.pp).cropRef]" :src="personCover(b.pp) && faceThumbs[personCover(b.pp).cropRef]" class="h-full w-full object-cover">
                     <div x-show="! (personCover(b.pp) && faceThumbs[personCover(b.pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-6 w-6 text-gray-300 dark:text-gray-600" /></div>
                   </div>
@@ -528,7 +531,7 @@
             <template x-for="pp in people" :key="pp.id">
               <button type="button" @click="openPerson(pp)" class="group flex flex-col items-center focus:outline-none">
                 <div class="relative aspect-square w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 transition duration-300 group-hover:ring-2 group-hover:ring-gray-900 dark:group-hover:ring-gray-100 group-hover:shadow-md"
-                     x-init="$nextTick(() => personCover(pp) && faceThumb(personCover(pp)))">
+                     x-intersect="personCover(pp) && faceThumb(personCover(pp))">
                   <img x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover transition duration-300 group-hover:scale-105">
                   <div x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-8 w-8 text-gray-300 dark:text-gray-600" /></div>
                 </div>
@@ -571,9 +574,10 @@
                 <x-icon name="sparkles" class="h-3.5 w-3.5 text-gray-400" />
                 <span x-text="fmtDate(personBday(currentPerson)) + (personAge(currentPerson) != null ? ' · ' + @js(__('gallery.age_years', ['age' => '{n}'])).replace('{n}', personAge(currentPerson)) : '')"></span>
               </div>
-              <div class="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6">
-                <template x-for="p in personPhotos(currentPerson)" :key="p.id">
-                  <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800" x-intersect.once="thumbFor(p)">
+              <div x-data="photoWindow(true)" x-effect="syncGrid(view === 'person' ? [{ photos: personPhotos(currentPerson) }] : [])"
+                   class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
+                <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
+                  <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
                     <button type="button" @click="openViewer(p)" class="block h-full w-full">
                       <img x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                       <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
@@ -643,7 +647,7 @@
                   <template x-for="(p, pi) in group" :key="p.id">
                     <div class="group relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800 ring-2 transition"
                          :class="isDupMarked(p.id) ? 'ring-red-500' : (pi === 0 ? 'ring-emerald-400' : 'ring-transparent')"
-                         x-intersect.once="thumbFor(p)" @click="toggleDupMark(p.id)">
+                         x-intersect="thumbFor(p, $el)" @click="toggleDupMark(p.id)">
                       <img x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover" :class="isDupMarked(p.id) ? 'opacity-60' : ''">
                       <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
                       {{-- Selection checkmark --}}
@@ -920,7 +924,7 @@
           <template x-for="pp in assignCandidates()" :key="pp.id">
             <button type="button" @click="assignToPerson(pp)" class="group flex flex-col items-center focus:outline-none">
               <span class="relative h-16 w-16 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 group-hover:ring-gray-900 dark:group-hover:ring-gray-100 flex items-center justify-center"
-                    x-init="$nextTick(() => personCover(pp) && faceThumb(personCover(pp)))">
+                    x-intersect="personCover(pp) && faceThumb(personCover(pp))">
                 <img x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
                 <span x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])"><x-icon name="user" class="h-7 w-7 text-gray-300 dark:text-gray-600" /></span>
               </span>
@@ -944,7 +948,7 @@
           <template x-for="pp in mergeCandidates()" :key="pp.id">
             <button type="button" @click="mergeInto(pp)" class="group flex flex-col items-center focus:outline-none">
               <span class="relative h-20 w-20 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 group-hover:ring-gray-900 dark:group-hover:ring-gray-100"
-                    x-init="$nextTick(() => personCover(pp) && faceThumb(personCover(pp)))">
+                    x-intersect="personCover(pp) && faceThumb(personCover(pp))">
                 <img x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
                 <span x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-8 w-8 text-gray-300 dark:text-gray-600" /></span>
               </span>
@@ -969,7 +973,7 @@
           <template x-for="pp in mergeCandidates()" :key="pp.id">
             <button type="button" @click="moveFaceToPerson(pp)" class="group flex flex-col items-center focus:outline-none">
               <span class="relative h-20 w-20 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 group-hover:ring-gray-900 dark:group-hover:ring-gray-100"
-                    x-init="$nextTick(() => personCover(pp) && faceThumb(personCover(pp)))">
+                    x-intersect="personCover(pp) && faceThumb(personCover(pp))">
                 <img x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
                 <span x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-8 w-8 text-gray-300 dark:text-gray-600" /></span>
               </span>
@@ -1012,8 +1016,8 @@
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.link_choose_hint') }}</p>
         <div class="mt-3 grid max-h-80 grid-cols-3 gap-3 overflow-y-auto sm:grid-cols-4">
           <template x-for="p in _choosePhotos" :key="p.id">
-            <button type="button" @click="chooseAvatarPhoto(p)" class="group aspect-square overflow-hidden rounded-md bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 hover:ring-gray-900 dark:hover:ring-gray-100 focus:outline-none" x-init="$nextTick(() => thumbFor(p).then(u => u && $el.querySelector('img')?.setAttribute('src', u)))">
-              <img class="h-full w-full object-cover" alt="">
+            <button type="button" @click="chooseAvatarPhoto(p)" class="group aspect-square overflow-hidden rounded-md bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 hover:ring-gray-900 dark:hover:ring-gray-100 focus:outline-none" x-intersect="thumbFor(p, $el)">
+              <img :src="thumbs[p.id]" class="h-full w-full object-cover" alt="">
             </button>
           </template>
         </div>

@@ -23,7 +23,12 @@
             this.left = Math.max(8, Math.min(x, innerWidth - width - 8));
             this.top = trigger.bottom + height + 12 <= innerHeight ? trigger.bottom + 4 : Math.max(8, trigger.top - height - 4);
         },
-        toggleMenu() { this.menuOpen = !this.menuOpen; if (this.menuOpen) this.$nextTick(() => this.place()); }
+        toggleMenu() {
+            this.menuOpen = !this.menuOpen;
+            if (!this.menuOpen) return;
+            $refs.amTrigger.focus({ preventScroll: true });
+            this.$nextTick(() => requestAnimationFrame(() => { if (this.menuOpen) this.place(); }));
+        }
      }">
     <x-icon-button x-ref="amTrigger" :name="$icon" tone="gray" size="sm" @click="toggleMenu()" ::aria-expanded="menuOpen"
         @keydown.escape="if (menuOpen) { $event.stopPropagation(); menuOpen = false }"

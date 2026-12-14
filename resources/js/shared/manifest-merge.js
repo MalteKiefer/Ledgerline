@@ -203,3 +203,11 @@ export function mergeManifest(base, ours, server) {
     }
     return result;
 }
+
+// Preserve array references used by views without hitting the engine's
+// argument count limit on large libraries.
+export function replaceRecords(target, source) {
+    if (target === source) return;
+    target.length = 0;
+    for (let i = 0; i < source.length; i += 4096) target.push(...source.slice(i, i + 4096));
+}

@@ -1,3 +1,4 @@
+import { offlineStore } from './offline-store.js';
 import { readRoot } from './store-scope.js';
 // Per-module sealed store (Store v3 split). Each module (notes/todos/bookmarks/
 // contacts/invoices/passwords/health/sharing) gets its own opaque sealed row at
@@ -10,7 +11,7 @@ import { readRoot } from './store-scope.js';
 
 import { newId } from './sealed-store';
 import { jsonHeaders } from './api';
-import { mergeManifest } from './manifest-merge';
+import { mergeManifest, replaceRecords } from './manifest-merge';
 import { jsonClone } from './clone';
 
 /** How many 409 rebase attempts before we give up and surface an error. */
@@ -31,7 +32,7 @@ function applyInPlace(target, src) {
     for (const k of Object.keys(src)) {
         const s = src[k];
         const t = target[k];
-        if (Array.isArray(s) && Array.isArray(t)) t.splice(0, t.length, ...s);
+        if (Array.isArray(s) && Array.isArray(t)) replaceRecords(t, s);
         else if (isPlainObj(s) && isPlainObj(t)) applyInPlace(t, s);
         else target[k] = s;
     }
@@ -42,12 +43,14 @@ function applyInPlace(target, src) {
  * @param {() => object} blankFn  fresh empty shape for this module
  */
 export function makeStore(module, blankFn) {
+    const journal = offlineStore('module/' + module);
     return {
         module,
         data: null,
         version: 0,
         ready: false,
         loaded: false,
+        offline: false,
         _timer: null,
         _generation: 0,
         _chain: null,
@@ -83,17 +86,18 @@ export function makeStore(module, blankFn) {
 
         async load() {
             const generation = this._generation;
-            const { version, data } = await this._fetchManifest();
+            const { version, data, base } = await journal.load(this, () => this._fetchManifest());
             if (generation !== this._generation) throw new Error('Store reset during load');
             this.version = version;
             this.data = data;
-            this._base = jsonClone(this.data);
+            this._base = jsonClone(base ?? this.data);
             this.loaded = true;
             this.ready = true;
             return this.data;
         },
 
         reset() {
+            journal.reset(); this.offline = false;
             this._generation++; clearTimeout(this._timer); this._timer = null;
             this.data = null; this.version = 0; this.ready = false; this.loaded = false; this._base = null;
         },
@@ -108,7 +112,7 @@ export function makeStore(module, blankFn) {
             if (! this.loaded) return;
             try {
                 const server = await this._fetchManifest();
-                if (generation !== this._generation) return false;
+                if (generation !== this._generation || server.version < this.version) return false;
                 const merged = mergeManifest(this._base ?? server.data, this.data, server.data);
                 applyInPlace(this.data, merged);
                 if (this._afterRebase) this._afterRebase();
@@ -118,13 +122,12 @@ export function makeStore(module, blankFn) {
                 // bake our still-un-pushed delta into the base, so the next 409 rebase
                 // would see no delta for those records and silently drop them.
                 this._base = jsonClone(server.data);
+                await journal.commit(server, {}).catch(() => {});
+                return generation === this._generation;
             } catch (e) { /* offline / transient — keep the in-memory copy */ }
         },
 
-        touch() {
-            clearTimeout(this._timer);
-            this._timer = setTimeout(() => this.flush(), 800);
-        },
+        touch() { journal.touch(this); },
 
         // Seal + PUT with optimistic concurrency. On 409 we REBASE: fetch the winning
         // manifest and replay only our delta (base→data) onto it, then retry — up to
@@ -133,19 +136,24 @@ export function makeStore(module, blankFn) {
         // consume the conflict budget). Exhausting the budget surfaces an error;
         // never silently drops a change.
         flush() {
+            const autoSave = !!this._timer;
             clearTimeout(this._timer); this._timer = null;
             if (!this.loaded) return Promise.resolve(false);
+            if (autoSave && globalThis.navigator?.onLine === false) {
+                journal.touch(this);
+                return this._chain;
+            }
             if (this._queued) return this._chain;
             this._queued = true;
             const generation = this._generation;
             this._chain = (this._chain || Promise.resolve()).then(() => {
                 this._queued = false;
-                return generation === this._generation && this.loaded && this._doFlush(generation);
+                return generation === this._generation && this.loaded && this._doFlush(generation, autoSave);
             });
             return this._chain;
         },
 
-        async _doFlush(generation) {
+        async _doFlush(generation, autoSave) {
             let ok = false;
             try {
                 let conflicts = 0;
@@ -157,25 +165,31 @@ export function makeStore(module, blankFn) {
                     // in the body). Advancing _base past what we actually sent would hide
                     // those mid-flight records from the next 409 delta and drop them.
                     const sent = jsonClone(this.data);
+                    const ack = journal.checkpoint();
                     const body = JSON.stringify({ ciphertext: window.Vault.sealManifest({ scope: 'module/' + module, data: sent }), version: this.version });
                     const res = await fetch('/store/' + module, { method: 'PUT', headers: jsonHeaders(), body });
                     if (generation !== this._generation) return false;
                     if (res.ok) {
                         const result = await res.json();
                         if (generation !== this._generation) return false;
-                        this.version = result.version ?? this.version + 1;
+                        if (result.version !== this.version + 1) throw new Error('Invalid store acknowledgement');
+                        this.version = result.version;
                         this._base = sent;
-                        ok = true;
+                        this.offline = false;
+                        await journal.commit({ version: this.version, data: sent }, ack).catch(() => {});
+                        ok = generation === this._generation;
                     } else if (res.status === 409) {
                         conflicts++;
                         const server = await this._fetchManifest();
                         if (generation !== this._generation) return false;
+                        if (server.version <= this.version) throw new Error('Stale conflict response');
                         // Rebase our delta onto the winning manifest, then retry at
                         // the winning version. Apply in place so bound refs stay live.
                         const merged = mergeManifest(this._base ?? server.data, this.data, server.data);
                         applyInPlace(this.data, merged);
                         if (this._afterRebase) this._afterRebase();
                         this.version = server.version;
+                        this._base = jsonClone(server.data);
                     } else if (res.status === 429) {
                         conflicts++;
                         const ra = parseInt(res.headers.get('Retry-After') || '', 10);
@@ -187,6 +201,8 @@ export function makeStore(module, blankFn) {
                 if (! ok) throw new Error('module store conflict budget exhausted: ' + module);
                 return true;
             } catch (e) {
+                if (generation !== this._generation) return false;
+                if (autoSave && e instanceof TypeError) return journal.save(this);
                 // Never swallow silently — a failed flush means an unpersisted change.
                 console.error('[store] flush failed for module:', module);
                 if (this._onError) this._onError();

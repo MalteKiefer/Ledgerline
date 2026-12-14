@@ -13,6 +13,7 @@ export default defineConfig({
         }),
         tailwindcss(),
     ],
+    worker: { format: 'es' },
     build: {
         // Do not inject Vite's inline modulepreload-polyfill <script>: it would
         // violate our Content-Security-Policy (script-src has no 'unsafe-inline'

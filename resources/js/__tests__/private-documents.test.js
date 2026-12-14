@@ -103,3 +103,26 @@ it('does not replace receipt analysis or report success for a blank file', async
     expect(r.ocr).toBe('previous');
     expect(window.llToast).toHaveBeenCalledWith('Could not read the file.');
 });
+
+it('streams encrypted files across fragmented headers, lengths and multiple frames', async () => {
+    const source = new Uint8Array(4 * 1024 * 1024 + 30);
+    source[5] = 45;
+    source[source.length - 1] = 99;
+    const encrypted = await Vault.encryptFile(new File([source], 'large.bin'));
+    const bytes = new Uint8Array(await encrypted.blob.arrayBuffer());
+    fetch.mockResolvedValueOnce(new Response(new ReadableStream({
+        start(controller) {
+            for (let i = 0; i < bytes.length;) {
+                const end = i < 32 ? i + 1 : i + 10007;
+                controller.enqueue(bytes.subarray(i, end));
+                i = end;
+            }
+            controller.close();
+        },
+    })));
+    await docs._writeDecrypted({ ...row, encFileKey: encrypted.encFileKey }, writable);
+    const plain = new Uint8Array(await new Blob(writable.write.mock.calls.map(([bytes]) => bytes)).arrayBuffer());
+    expect(plain.length).toBe(source.length);
+    expect(plain[5]).toBe(45);
+    expect(plain.at(-1)).toBe(99);
+});

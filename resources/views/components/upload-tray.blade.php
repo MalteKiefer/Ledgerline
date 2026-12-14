@@ -64,6 +64,9 @@
                         </div>
                         <progress x-show="u.state === 'uploading'" :aria-label="u.name" max="100" :value="u.progress"
                             class="mt-1 ll-progress"></progress>
+                        <template x-if="u.state === 'error' && typeof u.retry === 'function'">
+                            <button type="button" class="mt-1 float-right ml-2 font-semibold text-accent underline" @click="u.retry()">{{ __('gallery.retry_failed') }}</button>
+                        </template>
                         <p x-show="u.state === 'error' && u.error" class="mt-1 break-words text-red-600 dark:text-red-400" x-text="u.error"></p>
                     </div>
                 </template>

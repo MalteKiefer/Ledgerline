@@ -1,3 +1,5 @@
+import { createLanePool } from './concurrency.js';
+import { offlineStore } from './offline-store.js';
 import { readRoot } from './store-scope.js';
 // Content-addressed sharded sealed-store engine (Store v3 §4.1/§4.2/§5.1).
 //
@@ -26,7 +28,7 @@ import { fetchDecryptWorker } from './blob-io';
 import { padBlob } from './padme';
 import { bucketize, shardHash, recommendedShardBits } from './shard';
 import { canonicalJSON } from './canonical-json';
-import { mergeArrayById } from './manifest-merge';
+import { mergeArrayById, replaceRecords } from './manifest-merge';
 import { jsonClone } from './clone';
 
 // JSON-safe clone: structuredClone throws a DataCloneError on Alpine-reactive
@@ -34,11 +36,13 @@ import { jsonClone } from './clone';
 const clone = (v) => jsonClone(v);
 
 export function makeShardedStore({ prefix, recordKey, collections }) {
+    const journal = offlineStore('shard' + prefix);
     return {
         data: null,
         version: 0,
         ready: false,
         loaded: false,
+        offline: false,
         _timer: null,
         _generation: 0,
         _chain: null,
@@ -75,11 +79,11 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         },
 
         // Load a content-addressed collection blob → array (or []).
-        async _loadCollection(ref, key) {
+        async _loadCollection(ref, key, hash) {
             if (! ref) return [];
             const b = await fetchDecryptWorker(prefix + '/raw', ref, key);
             const arr = JSON.parse(new TextDecoder().decode(b));
-            if (!Array.isArray(arr)) throw new Error('Invalid sealed collection');
+            if (!Array.isArray(arr) || (hash && await shardHash(arr) !== hash)) throw new Error('Invalid sealed collection');
             return arr;
         },
 
@@ -133,12 +137,20 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             // we mark `degraded` and keep the missing shard's descriptor (no self-
             // erasing rewrite). Any OTHER failure THROWS (may recover; a partial set
             // would lose data for good).
+            // Only reuse committed slices. Never substitute live records containing
+            // pending edits for the server copy used as a three-way merge base.
+            const buckets = bucketize(this._base?.[recordKey] ?? [], state.shardBits);
+            const previous = new Map(this._shards.map(s => [s.ref, s]));
             const fetchShard = async (s) => {
+                const cached = buckets.get(s.bucket);
+                const prev = previous.get(s.ref);
+                if (cached && s.hash && prev?.hash === s.hash && canonicalJSON(prev.key) === canonicalJSON(s.key)
+                    && await shardHash(cached) === s.hash) return clone(cached);
                 for (let attempt = 0; ; attempt++) {
                     try {
                         const b = await fetchDecryptWorker(prefix + '/raw', s.ref, s.key);
                         const records = JSON.parse(new TextDecoder().decode(b));
-                        if (!Array.isArray(records)) throw new Error('Invalid sealed shard');
+                        if (!Array.isArray(records) || (s.hash && await shardHash(records) !== s.hash)) throw new Error('Invalid sealed shard');
                         return records;
                     } catch (e) {
                         if (e && e.status === 404) {
@@ -150,12 +162,18 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     }
                 }
             };
-            const parts = await Promise.all(root.shards.map((s) => fetchShard(s)));
+            const fetchLane = createLanePool(6);
+            const parts = await Promise.all(root.shards.map((s) => fetchLane(() => fetchShard(s))));
             const records = [];
             for (const arr of parts) if (Array.isArray(arr)) records.push(...arr);
             state.data[recordKey] = records;
             for (const c of collections) {
-                state.data[c.key] = await this._loadCollection(root[c.rootRef], root[c.rootKey]);
+                const cached = this._base?.[c.key];
+                const hash = root[c.rootHash];
+                const prev = this._collDesc[c.key];
+                state.data[c.key] = cached && hash && prev && prev.ref === root[c.rootRef]
+                    && canonicalJSON(prev.key) === canonicalJSON(root[c.rootKey]) && await shardHash(cached) === hash
+                    ? clone(cached) : await this._loadCollection(root[c.rootRef], root[c.rootKey], hash);
                 state.collDesc[c.key] = root[c.rootRef] ? { ref: root[c.rootRef], key: root[c.rootKey], hash: root[c.rootHash] } : null;
             }
             state.shards = root.shards.map((s) => ({ ...s }));
@@ -177,20 +195,21 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
 
         async load() {
             const generation = this._generation;
-            const s = await this._fetchServerState();
+            const s = await journal.load(this, () => this._fetchServerState());
             if (generation !== this._generation) throw new Error('Store reset during load');
             this.version = s.version;
             this._shardBits = s.shardBits;
             this._shards = s.shards;
             this._collDesc = s.collDesc;
             this.data = s.data;
-            this._base = this._snapshotBase();
+            this._base = this._snapshotFrom(s.base ?? this.data);
             this.loaded = true;
             this.ready = true;
             return this.data;
         },
 
         reset() {
+            journal.reset(); this.offline = false;
             this._generation++; clearTimeout(this._timer); this._timer = null;
             this.data = null; this.version = 0; this.ready = false; this.loaded = false;
             this._shards = []; this._collDesc = {}; this._shardBits = 0; this._base = null;
@@ -208,13 +227,13 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             if (! this.loaded || this.degraded) return;
             let s;
             try { s = await this._fetchServerState(); } catch (e) { return; }
-            if (generation !== this._generation || this.degraded) return; // a shard went missing — freeze, don't merge a partial view
+            if (generation !== this._generation || this.degraded || s.version < this.version) return; // a shard went missing — freeze, don't merge a partial view
             const base = this._base ?? this._snapshotBase();
             const recs = mergeArrayById(base[recordKey] ?? [], this.data[recordKey] || [], s.data[recordKey] || []);
-            this.data[recordKey].splice(0, this.data[recordKey].length, ...recs);
+            replaceRecords(this.data[recordKey], recs);
             for (const c of collections) {
                 const m = mergeArrayById(base[c.key] ?? [], this.data[c.key] || [], s.data[c.key] || []);
-                (this.data[c.key] ||= []).splice(0, this.data[c.key].length, ...m);
+                replaceRecords(this.data[c.key] ||= [], m);
             }
             this.version = s.version;
             this._shardBits = s.shardBits; this._shards = s.shards; this._collDesc = s.collDesc;
@@ -222,13 +241,13 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             // baking our still-un-pushed delta into _base would hide it from the next
             // 409 rebase and drop it.
             this._base = this._snapshotFrom(s.data);
+            await journal.commit(s, {}).catch(() => {});
+            if (generation !== this._generation) return false;
             if (this._afterRebase) this._afterRebase();
+            return true;
         },
 
-        touch() {
-            clearTimeout(this._timer);
-            this._timer = setTimeout(() => this.flush(), 800);
-        },
+        touch() { journal.touch(this); },
 
         // Serialised, awaitable, COALESCING save. Callers can `await flush()` and be
         // sure the CURRENT data was persisted. While a save is in flight, extra
@@ -237,19 +256,19 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         // of racing PUTs that fight over the version counter and exhaust the 409
         // retry budget.
         flush() {
+            const autoSave = !!this._timer;
             clearTimeout(this._timer); this._timer = null;
+            if (autoSave && globalThis.navigator?.onLine === false) {
+                journal.touch(this);
+                return this._chain ?? Promise.resolve(false);
+            }
             if (! this.loaded) return Promise.resolve(false);
-            // FROZEN while degraded: a shard blob is missing, so the root must NOT be
-            // rewritten (that would drop the missing shard's slot and make the loss
-            // permanent) and no reconcile may run. The store is read-only until the
-            // missing blob is restored and a clean reload clears `degraded`.
-            if (this.degraded) return Promise.resolve(false);
             if (this._queued) return this._chain; // a save is already scheduled after the running one
             const generation = this._generation;
             this._queued = true;
             this._chain = (this._chain || Promise.resolve())
                 .catch(() => {})
-                .then(() => { this._queued = false; return generation === this._generation && this.loaded && !this.degraded && this._doFlush(0, generation); })
+                .then(() => { this._queued = false; return generation === this._generation && this.loaded && !this.degraded && this._doFlush(0, generation, autoSave); })
                 .catch(() => false);
             return this._chain;
         },
@@ -258,9 +277,9 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         // free shards that vanished, and return the small root manifest. Buckets stay
         // stable for the common cases (append new / edit in place); only a mid-array
         // purge or a bits change cascades, which is rare.
-        async _buildRoot() {
+        async _buildRoot(snapshot = this._snapshotBase()) {
             const generation = this._generation;
-            const records = this.data[recordKey] || [];
+            const records = snapshot[recordKey] || [];
             // Grow buckets to keep the mean shard small; a bits change re-buckets the
             // whole set (one-time, free under clean slate).
             const shardBits = recommendedShardBits(records.length);
@@ -300,7 +319,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
 
             // Each collection as its own content-addressed collection blob.
             for (const c of collections) {
-                const desc = await this._buildCollection(this.data[c.key] || [], this._collDesc[c.key]);
+                const desc = await this._buildCollection(snapshot[c.key] || [], this._collDesc[c.key]);
                 if (generation !== this._generation) throw new Error('Store reset');
                 this._collDesc[c.key] = desc;
                 if (desc) { root[c.rootRef] = desc.ref; root[c.rootKey] = desc.key; root[c.rootHash] = desc.hash; }
@@ -308,17 +327,17 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             return root;
         },
 
-        async _doFlush(retry = 0, generation = this._generation) {
+        async _doFlush(retry = 0, generation = this._generation, autoSave = false) {
             if (generation !== this._generation) return false;
             if (! this.loaded || ! this.data) return;
             try {
                 // Snapshot the slices that go into this root BEFORE any await. A record
                 // added to this.data while _buildRoot / the PUT is in flight is not in
                 // the root we send, so it must stay OUT of _base — otherwise the next
-                // 409 rebase sees no delta for it and drops it. _buildRoot reads
-                // this.data[recordKey] synchronously first, so this matches what it seals.
+                // 409 rebase sees no delta for it and drops it.
                 const sent = this._snapshotFrom(this.data);
-                const root = await this._buildRoot();
+                const ack = journal.checkpoint();
+                const root = await this._buildRoot(sent);
                 if (generation !== this._generation) return false;
                 // Send the shard/collection blob refs the new root points at. The
                 // server rejects (422) a root referencing a blob with no ledger row —
@@ -340,18 +359,20 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     // (merge-safety spec §2/§3b). Merge in place to keep bound refs live.
                     const server = await this._fetchServerState();
                     if (generation !== this._generation) return false;
+                    if (server.version <= this.version) throw new Error('Stale conflict response');
                     // If the winning root is missing a shard (404), its record set is
                     // INCOMPLETE — merging + re-sealing would drop those records. Abort
                     // and surface: writes stay frozen until the blob is restored.
                     if (this.degraded) throw new Error('store save conflict (degraded)');
                     const merged = mergeArrayById(this._base?.[recordKey] ?? [], this.data[recordKey] || [], server.data[recordKey] || []);
-                    this.data[recordKey].splice(0, this.data[recordKey].length, ...merged);
+                    replaceRecords(this.data[recordKey], merged);
                     for (const c of collections) {
                         if (! Array.isArray(this.data[c.key])) this.data[c.key] = [];
                         const mc = mergeArrayById(this._base?.[c.key] ?? [], this.data[c.key], server.data[c.key] || []);
-                        this.data[c.key].splice(0, this.data[c.key].length, ...mc);
+                        replaceRecords(this.data[c.key], mc);
                     }
                     this.version = server.version;
+                    this._base = this._snapshotFrom(server.data);
                     this._shards = server.shards;
                     this._shardBits = server.shardBits;
                     this._collDesc = server.collDesc;
@@ -359,7 +380,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     // let a component re-resolve any element it holds by reference (e.g. an
                     // open editor's this.current) so edits after the rebase aren't lost.
                     if (this._afterRebase) this._afterRebase();
-                    if (retry < 8) { await new Promise((r) => setTimeout(r, Math.min(120 * 2 ** retry, 2000))); return this._doFlush(retry + 1, generation); }
+                    if (retry < 8) { await new Promise((r) => setTimeout(r, Math.min(120 * 2 ** retry, 2000))); return this._doFlush(retry + 1, generation, autoSave); }
                     throw new Error('store save conflict');
                 } else if (res.status === 429 && retry < 8) {
                     // Rate limited (e.g. a bulk empty-trash saturated the window). Back
@@ -368,19 +389,27 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     // now-deleted blobs 404 on the next load.
                     const ra = parseInt(res.headers.get('Retry-After') || '', 10);
                     await new Promise((r) => setTimeout(r, Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.min(500 * 2 ** retry, 8000)));
-                    return this._doFlush(retry + 1, generation);
+                    return this._doFlush(retry + 1, generation, autoSave);
                 } else if (res.ok) {
                     const result = await res.json();
                     if (generation !== this._generation) return false;
-                    this.version = result.version ?? this.version + 1;
+                    if (result.version !== this.version + 1) throw new Error('Invalid store acknowledgement');
+                    this.version = result.version;
                     // Committed: the base is exactly what we SENT (captured pre-await),
                     // not the live this.data — see the `sent` snapshot above.
                     this._base = sent;
-                    return true;
+                    this.offline = false;
+                    await journal.commit({
+                        version: this.version, data: { v: 3, ...sent }, shards: this._shards,
+                        shardBits: this._shardBits, collDesc: this._collDesc,
+                    }, ack).catch(() => {});
+                    return generation === this._generation;
                 } else {
                     throw new Error('store save failed');
                 }
             } catch (e) {
+                if (generation !== this._generation) return false;
+                if (autoSave && e instanceof TypeError) return journal.save(this);
                 if (this._onError) this._onError();
                 throw e;
             }
