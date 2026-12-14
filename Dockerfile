@@ -14,13 +14,13 @@
 # and the companyMailer/MailSender teardowns.
 
 # Base images pinned by immutable digest (reproducible, tamper-evident builds).
-ARG PHP_BASE=dunglas/frankenphp:1-php8.5-alpine@sha256:def035e964f46253cb5e46a1f9a4633370f658b8e410305e0730ce7247d0ab6a
+ARG PHP_BASE=dunglas/frankenphp:1-php8.5-alpine@sha256:8870212ca8490c94509d5410f6bd7414298234b515b13d5bf68eb0f09a742414
 
 # --- Composer binary (runtime stage has no composer of its own) --------------
-FROM composer:2@sha256:d8f6343d3fae98107426bc49163ccad46ef85aabd4a27d80a74401fab4aba332 AS composer
+FROM composer:2@sha256:7300b1d7254fa3d1db0d6b30f006f7898fc768f28db6720607cb66e59566032f AS composer
 
 # --- Front-end: standalone SPA (Vite build) --------------------------------
-FROM node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d AS assets
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS assets
 ARG APP_VERSION=dev
 WORKDIR /build
 # The SPA compiles its i18n from the backend's PHP lang files (single source),
