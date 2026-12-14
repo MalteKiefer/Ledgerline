@@ -50,7 +50,7 @@ final class ProjectDocumentLinkRecord extends Model
         return GuardedMutationBuilder::forModel(
             $query,
             self::class,
-            static function (GuardedMutationBuilder $builder, string $operation, array $values): void {
+            static function ($builder, string $operation, array $values): void {
                 if (in_array($operation, ['insert', 'insertOrIgnore', 'insertOrIgnoreReturning', 'insertGetId'], true)) {
                     return;
                 }

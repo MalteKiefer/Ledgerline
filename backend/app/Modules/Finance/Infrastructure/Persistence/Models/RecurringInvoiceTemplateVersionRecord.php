@@ -50,7 +50,7 @@ final class RecurringInvoiceTemplateVersionRecord extends Model
     public function newEloquentBuilder($query): GuardedMutationBuilder
     {
         return GuardedMutationBuilder::forModel($query, self::class, static function (
-            GuardedMutationBuilder $builder,
+            $builder,
             string $operation,
         ): void {
             if (! in_array($operation, ['insert', 'insertOrIgnore', 'insertOrIgnoreReturning', 'insertGetId'], true)) {

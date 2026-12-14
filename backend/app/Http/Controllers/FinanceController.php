@@ -131,7 +131,7 @@ class FinanceController extends Controller
     {
         $legacy = Invoice::query()->get();
         $userId = auth()->id();
-        $financeV2 = is_int($userId) ? $this->financeV2Invoices->asInvoiceModels($userId) : collect();
+        $financeV2 = is_int($userId) ? $this->financeV2Invoices->asInvoiceModels($userId) : [];
 
         return $legacy->concat($financeV2)
             ->sortByDesc(fn (Invoice $i): string => (string) $i->issue_date?->format('Y-m-d'))

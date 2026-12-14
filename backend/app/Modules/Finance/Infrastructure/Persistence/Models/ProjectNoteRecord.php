@@ -46,7 +46,7 @@ final class ProjectNoteRecord extends Model
         return GuardedMutationBuilder::forModel(
             $query,
             self::class,
-            static function (GuardedMutationBuilder $builder, string $operation): void {
+            static function ($builder, string $operation): void {
                 if (in_array($operation, ['insert', 'insertOrIgnore', 'insertOrIgnoreReturning', 'insertGetId'], true)) {
                     return;
                 }

@@ -11,6 +11,7 @@ use App\Modules\Finance\Application\DTOs\Projects\ProjectDocumentSourcePage;
 use App\Modules\Finance\Application\DTOs\Projects\ProjectDocumentSourceRef;
 use App\Modules\Finance\Application\Ports\Projects\ProjectDocumentSource;
 use DateTimeImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -59,7 +60,15 @@ final class LegacyFinanceReceiptDocumentSource implements ProjectDocumentSource
         if ($filter->mimeGroups !== []) {
             $q->where(function ($x) use ($filter) {
                 foreach ($filter->mimeGroups as $g) {
-                    $g === 'pdf' ? $x->orWhere('mime', 'application/pdf') : ($g === 'image' ? $x->orWhere('mime', 'like', 'image/%') : $x->orWhere(fn ($z) => $z->whereNull('mime')->orWhere(fn ($known) => $known->where('mime', 'not like', 'image/%')->where('mime', '!=', 'application/pdf'))));
+                    if ($g === 'pdf') {
+                        $x->orWhere('mime', 'application/pdf');
+                    } elseif ($g === 'image') {
+                        $x->orWhere('mime', 'like', 'image/%');
+                    } else {
+                        $x->orWhere(fn (Builder $other) => $other->whereNull('mime')
+                            ->orWhere(fn (Builder $known) => $known->where('mime', 'not like', 'image/%')
+                                ->where('mime', '!=', 'application/pdf')));
+                    }
                 }
             });
         }

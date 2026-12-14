@@ -73,9 +73,10 @@ class AccountController extends Controller
         $user = $this->requireUser($request);
         $currentId = $request->hasSession() ? $request->session()->getId() : null;
 
-        $rows = config('session.driver') === 'database'
-            ? DB::table('sessions')->where('user_id', $user->id)->orderByDesc('last_activity')->get()
-            : collect();
+        if (config('session.driver') !== 'database') {
+            return response()->json(['sessions' => []]);
+        }
+        $rows = DB::table('sessions')->where('user_id', $user->id)->orderByDesc('last_activity')->get();
 
         $sessions = $rows->map(fn ($s): array => [
             'id' => is_scalar($s->id) ? (string) $s->id : '',

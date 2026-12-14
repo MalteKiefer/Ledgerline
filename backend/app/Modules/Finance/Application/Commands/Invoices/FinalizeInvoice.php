@@ -50,7 +50,6 @@ final readonly class FinalizeInvoice
         bool $cancellation,
     ): FinalizedInvoice {
         $write = null;
-        $storageAttempted = false;
         $stored = null;
 
         try {
@@ -64,7 +63,6 @@ final readonly class FinalizeInvoice
                 fn (int $ownerId, string $issueDate): array => $this->numbers->allocate($ownerId, $issueDate),
                 function (string $seriesUuid, array $snapshot) use (
                     &$write,
-                    &$storageAttempted,
                     &$stored,
                 ): StoredDocument {
                     $bytes = $this->renderer->render($snapshot);
@@ -73,7 +71,6 @@ final readonly class FinalizeInvoice
                         bin2hex(random_bytes(32)),
                         hash('sha256', $bytes),
                     );
-                    $storageAttempted = true;
                     $stored = $this->storage->putPdf($seriesUuid, $bytes, $write);
                     if (! hash_equals($write->sha256, $stored->sha256)) {
                         throw new LogicException('Stored invoice PDF hash does not match the rendered bytes.');
@@ -96,23 +93,30 @@ final readonly class FinalizeInvoice
                 },
             );
         } catch (Throwable $exception) {
-            if ($storageAttempted && $write instanceof DocumentStorageWrite) {
-                try {
-                    $this->storage->delete($write);
-                } catch (Throwable $cleanupException) {
-                    try {
-                        $this->logger->error('Invoice PDF cleanup failed after finalization error.', [
-                            'exception' => $cleanupException,
-                            'primary_exception' => $exception,
-                            'path' => $stored?->path,
-                        ]);
-                    } catch (Throwable) {
-                        // Cleanup and logging failures must not replace the finalization failure.
-                    }
-                }
-            }
+            $this->cleanupFailedWrite($write, $stored, $exception);
 
             throw $exception;
+        }
+    }
+
+    private function cleanupFailedWrite(?DocumentStorageWrite $write, ?StoredDocument $stored, Throwable $exception): void
+    {
+        if ($write === null) {
+            return;
+        }
+
+        try {
+            $this->storage->delete($write);
+        } catch (Throwable $cleanupException) {
+            try {
+                $this->logger->error('Invoice PDF cleanup failed after finalization error.', [
+                    'exception' => $cleanupException,
+                    'primary_exception' => $exception,
+                    'path' => $stored?->path,
+                ]);
+            } catch (Throwable) {
+                // Cleanup and logging failures must not replace the finalization failure.
+            }
         }
     }
 }
