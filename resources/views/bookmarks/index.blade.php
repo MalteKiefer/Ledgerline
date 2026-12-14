@@ -35,14 +35,14 @@
         </x-module-sidebar>
 
             {{-- Main --}}
-            <section class="min-w-0 flex-1">
+            <section x-effect="refreshList(filtered, listPage)" class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
                     <x-search-field x-model="query" :placeholder="__('bookmarks.search')" class="w-full" />
                     <x-button variant="danger" size="sm" icon="trash" class="shrink-0" x-show="view === 'trash' && trashCount" @click="emptyTrash()">{{ __('bookmarks.empty_trash') }}</x-button>
                 </div>
 
                 <ul class="mt-4 space-y-2">
-                    <template x-for="b in filtered" :key="b.id">
+                    <template x-for="b in listRows" :key="b.id">
                         <li class="flex items-start gap-3 rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-3 shadow-sm"
                             draggable="true" @dragstart="dragItem = { type: 'bookmark', id: b.id }" @dragend="dragItem = null" :class="dragItem && dragItem.type === 'bookmark' && dragItem.id === b.id ? 'opacity-50' : ''">
                             {{-- No server favicon fetch under zero-knowledge (it would
@@ -82,6 +82,7 @@
                         </li>
                     </template>
                 </ul>
+                <x-list-pagination />
                 <x-list-empty filtered="query.trim() || activeTag || (view !== 'all' && view !== 'trash')" :message="__('bookmarks.empty')" class="px-4 py-8" x-show="! filtered.length" />
             </section>
         </div>

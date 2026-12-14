@@ -30,6 +30,9 @@ import { buildGpx, gpxFilename } from '../shared/track-export';
 import { estimateCalories } from '../shared/explore-calories';
 import { routeGroup } from '../shared/track-similarity';
 
+const MEDIA_PIN_CELL = 44;
+const MAX_VISIBLE_PHOTO_PINS = 500;
+
 function mapAnimation() {
     return !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 }
@@ -218,6 +221,13 @@ export default (config = {}, labels = {}) => ({
                 if (! this._map) return;
                 const c = this._map.getCenter();
                 this._cam = { center: [c.lat, c.lng], zoom: this._map.getZoom() };
+                if (this.view === 'media' && this._mapReady) {
+                    this._clearMarkers();
+                    this._drawMediaPins();
+                } else if (this.view === 'detail' && this._mapReady) {
+                    this._clearMarkers();
+                    this._drawDetailPhotos();
+                }
             });
             this._mapReady = true;
             this._renderView();
@@ -387,50 +397,72 @@ export default (config = {}, labels = {}) => ({
     },
 
     _applyThumb(marker, photo) {
-        this._thumbFor(photo).then((url) => {
+        this._thumbFor(photo, () => Boolean(marker.getElement())).then((url) => {
             if (! url) return;
             const span = marker.getElement()?.querySelector('span');
             if (span) span.style.backgroundImage = `url("${url}")`;
         });
     },
 
-    // Draw every coupled photo that has a position directly onto the detail map.
+    _visiblePoint(lat, lng, bounds = this._map.getBounds().pad(0.1), center = this._map.getCenter().lng) {
+        // Leaflet may show a copy of the world across the antimeridian.
+        const position = [lat, lng + 360 * Math.round((center - lng) / 360)];
+        return bounds.contains(position) ? position : null;
+    },
+
     _drawDetailPhotos() {
         const L = this._L;
-        if (! L || this.view !== 'detail') return;
+        if (!L || this.view !== 'detail') return;
         this._photoMarkers = {};
-        for (const p of this.coupledPhotos) {
-            const pos = this._photoPosition(p);
-            if (! pos) continue;
-            const focused = this.focusedPhotoId === p.id;
+        const bounds = this._map.getBounds().pad(0.1);
+        const center = this._map.getCenter().lng;
+        for (const photo of this.coupledPhotos) {
+            const point = this._photoPosition(photo);
+            if (!point) continue;
+            const focused = this.focusedPhotoId === photo.id;
+            const pos = this._visiblePoint(...point, bounds, center);
+            if (!pos || (!focused && this._markers.length >= MAX_VISIBLE_PHOTO_PINS)) continue;
             try {
                 const marker = L.marker(pos, { icon: this._photoIcon(focused), zIndexOffset: focused ? 1000 : 500 }).addTo(this._map);
-                marker.on('click', () => this.focusPhoto(p));
-                this._photoMarkers[p.id] = { marker, photo: p };
+                marker.on('click', () => this.focusPhoto(photo));
+                this._photoMarkers[photo.id] = { marker, photo };
                 this._markers.push(marker);
-                this._applyThumb(marker, p);
-            } catch (e) { /* ignore */ }
+                this._applyThumb(marker, photo);
+            } catch { /* Skip positions rejected by Leaflet. */ }
         }
     },
 
     _drawMediaPins() {
-        const L = this._L;
-        if (! L) return;
-        for (const p of this.placedMedia) {
-            const icon = L.divIcon({
+        const L = this._L, map = this._map;
+        if (!L || !map) return;
+        const bounds = map.getBounds().pad(0.1);
+        const center = map.getCenter().lng;
+        const cells = new Map();
+        for (const photo of this.placedMedia) {
+            const pos = this._visiblePoint(photo._lat, photo._lng, bounds, center);
+            if (!pos) continue;
+            const point = map.latLngToContainerPoint(pos);
+            const key = `${Math.floor(point.x / MEDIA_PIN_CELL)},${Math.floor(point.y / MEDIA_PIN_CELL)}`;
+            const cell = cells.get(key);
+            if (cell) {
+                cell.count++;
+                cell.bounds.extend(pos);
+            } else if (cells.size < MAX_VISIBLE_PHOTO_PINS) {
+                cells.set(key, { count: 1, photo, pos, bounds: L.latLngBounds([pos]) });
+            }
+        }
+        for (const { count, photo, pos, bounds: cellBounds } of cells.values()) {
+            const clustered = count > 1;
+            const icon = clustered ? L.divIcon({
                 className: 'explore-pin',
-                html: '<span style="display:block;width:34px;height:34px;border-radius:9px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);background:#7066f5 center/cover no-repeat;"></span>',
-                iconSize: [34, 34],
-                iconAnchor: [17, 17],
-            });
-            const marker = L.marker([p._lat, p._lng], { icon }).addTo(this._map);
+                html: `<span class="flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-accent text-xs font-semibold text-white shadow">${count}</span>`,
+                iconSize: [36, 36],
+                iconAnchor: [18, 18],
+            }) : this._photoIcon(false);
+            const marker = L.marker(pos, { icon, title: clustered ? (labels.mediaGroup || ':n photos').replace(':n', count) : photo.name || '' }).addTo(map);
             this._markers.push(marker);
-            // Lazy thumbnail into the pin background (bounded worker lane).
-            this._thumbFor(p).then((url) => {
-                if (! url) return;
-                const span = marker.getElement()?.querySelector('span');
-                if (span) span.style.backgroundImage = `url("${url}")`;
-            });
+            if (clustered) marker.on('click', () => map.fitBounds(cellBounds, { maxZoom: 18, animate: mapAnimation() }));
+            else this._applyThumb(marker, photo);
         }
     },
 
@@ -1206,19 +1238,22 @@ export default (config = {}, labels = {}) => ({
 
     /* --------------------------------------------------------- Thumbnails */
 
-    async _thumbFor(p) {
+    async _thumbFor(p, visible) {
         if (! p.thumbRef) return '';
         if (this.thumbs[p.id]) return this.thumbs[p.id];
         if (this._thumbPending[p.id]) return this._thumbPending[p.id];
+        const pending = this._thumbPending;
         const job = thumbLane(async () => {
+            if (this.state !== 'ready' || this._thumbPending !== pending || visible?.() === false) return '';
             // Photo thumbnails are GALLERY blobs (thumbRef), not explore raw files —
             // fetch from the gallery raw base, not /explore/raw.
             const bytes = await fetchDecryptWorker(config.galleryRawBase, p.thumbRef, p.thumbKey);
+            if (this.state !== 'ready' || this._thumbPending !== pending || visible?.() === false) return '';
             const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
             this.thumbs[p.id] = url;
             return url;
-        }).catch(() => '').finally(() => { delete this._thumbPending[p.id]; });
-        this._thumbPending[p.id] = job;
+        }).catch(() => '').finally(() => { delete pending[p.id]; });
+        pending[p.id] = job;
         return job;
     },
     _revokeThumbs() {

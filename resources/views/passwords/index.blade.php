@@ -1,5 +1,5 @@
 <x-layouts.app :title="__('passwords.title')">
-  <div x-data="passwords({
+  <div data-ll-feature="passwords" data-load-error="{{ __('common.page_feature_failed') }}" x-data="passwords({
         clipboardClearSeconds: 20,
         tfaUrl: '{{ url('/passwords/tfa-directory') }}',
      }, {

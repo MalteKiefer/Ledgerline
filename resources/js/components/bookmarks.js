@@ -1,7 +1,7 @@
 // bookmarks component. Extracted from app.js.
 import { saveBlobAs, escapeHtml } from '../shared/dom';
 import { importBrowserBookmarks, isSafeUrl } from '../../../extension/src/bookmarks';
-import { zkModule } from '../shared/zk-module';
+import { pagedList, zkModule } from '../shared/zk-module';
 
 // Monochrome icon paths a bookmark folder can be given (rendered inline so the
 // name can be data-driven, unlike the server-side <x-icon>).
@@ -63,6 +63,7 @@ const FOLDER_ICONS = {
 };
 
 export default (labels = {}) => ({
+    ...pagedList(),
     ...zkModule({ store: 'bookmarks', map: { bookmarks: 'bookmarks', bookmarkFolders: 'folders' } }),
     folders: [],
     bookmarks: [],
@@ -128,7 +129,10 @@ export default (labels = {}) => ({
     editing: { id: null, folderId: null, title: '', url: '', description: '', tags: [], favorite: false, readLater: false },
     dragItem: null, // { type: 'bookmark' | 'folder', id }
 
-    async init() { await this._initZk(); },
+    async init() {
+        await this._initZk();
+        for (const key of ['query', 'activeTag', 'view']) this.$watch(key, () => { this.listPage = 1; });
+    },
 
     host(url) { try { return new URL(url).host; } catch (e) { return ''; } },
 

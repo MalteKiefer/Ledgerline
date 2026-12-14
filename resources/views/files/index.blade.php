@@ -3,7 +3,7 @@
       $typeLabels = collect(\App\Enums\FileType::cases())
           ->mapWithKeys(fn (\App\Enums\FileType $c): array => [$c->value => $c->label()]);
   @endphp
-  <div x-data="vaultFiles({
+  <div data-ll-feature="vaultFiles" data-load-error="{{ __('common.page_feature_failed') }}" x-data="vaultFiles({
         usageUrl: '{{ url('/files/usage') }}',
         reconcileUrl: '{{ url('/files/blobs/reconcile') }}',
         multipart: @js(config('filesystems.disks.'.config('files.disk').'.driver') === 's3'),

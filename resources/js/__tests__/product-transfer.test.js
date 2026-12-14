@@ -111,6 +111,58 @@ it('never saves a partial gallery download and names every verified original uni
     expect(saveBlobAs).not.toHaveBeenCalled();
 });
 
+it('confirms the original index commit before showing a finished gallery upload', async () => {
+    let finish;
+    const committed = new Promise(resolve => { finish = resolve; });
+    const store = {
+        degraded: false,
+        newId: () => 'photo',
+        touch: vi.fn(),
+        flush: vi.fn(() => committed),
+    };
+    vi.stubGlobal('window', { LLGalleryStore: store, Vault: { encryptFile: async () => ({ blob: new Blob(['e']), encFileKey: 'key' }) } });
+    const page = Object.assign(gallery(), {
+        state: 'ready',
+        _fileSig: async () => 'sig',
+        _uploadBlob: async () => 'original',
+        _padBlob: async value => value,
+        _deriveOnDevice: vi.fn(),
+        refreshUsage: vi.fn(),
+        runPipeline: vi.fn(),
+    });
+
+    const promise = page.upload([new File(['one'], 'lake.png', { type: 'image/png' })]);
+    await vi.waitFor(() => expect(store.flush).toHaveBeenCalledOnce());
+    expect(page.index.photos[0]).toMatchObject({ originalRef: 'original', thumbPending: true, scanPending: { faces: false } });
+    expect(page.uploads[0].state).toBe('uploading');
+    expect(page._deriveOnDevice).not.toHaveBeenCalled();
+    finish(true);
+    await promise;
+    expect(page._deriveOnDevice).toHaveBeenCalledOnce();
+    expect(page.uploads[0].state).toBe('done');
+});
+
+it('passes persisted scan scopes to the resumed pipeline without enabling face scanning', async () => {
+    const store = { degraded: false, touch: vi.fn(), flush: vi.fn().mockResolvedValue(true) };
+    vi.stubGlobal('window', { LLGalleryStore: store });
+    const request = { id: 'existing', faces: false, limit: 1 };
+    const older = { id: 'old', created: '2026-01-01', scanPending: request };
+    const newer = { id: 'new', created: '2026-02-01' };
+    const page = Object.assign(gallery(), {
+        state: 'ready',
+        index: { photos: [older, newer] },
+        runBacklog: vi.fn(),
+        scanFaces: vi.fn(),
+        scanDuplicates: vi.fn(),
+    });
+
+    await page.runPipeline();
+    expect(page.scanFaces).not.toHaveBeenCalled();
+    expect(page.scanDuplicates).toHaveBeenCalledExactlyOnceWith([newer]);
+    expect(older.scanPending).toBeUndefined();
+    expect(store.flush).toHaveBeenCalledOnce();
+});
+
 it('cancels a bounded blob response when actual streamed bytes exceed the limit', async () => {
     const cancel = vi.fn();
     const response = new Response(new ReadableStream({
@@ -158,6 +210,50 @@ it('separates failed and pending files when an import stops', async () => {
     expect(page.importResult).toBe('1 1 1 7');
     expect(page.failedFiles[0].name).toBe('2.eml');
     expect(page.pendingFiles[0].name).toBe('3.eml');
+});
+
+it('uses a single calendar expansion for the week grid and reports malformed events', async () => {
+    const llToast = vi.fn();
+    vi.stubGlobal('window', { llToast });
+    const page = Object.assign(calendar({ importSummary: ':added :updated :ignored' }), {
+        state: 'ready', view: 'week', anchorIso: '2026-07-08',
+        _save: vi.fn(), _queueRemSync: vi.fn(),
+        calendars: [{ id: 'target', name: 'Target' }],
+    });
+    const file = new Blob([['BEGIN:VCALENDAR',
+        'BEGIN:VEVENT','UID:working','DTSTART:20260708T063000','DTEND:20260708T213000','SUMMARY:Valid','END:VEVENT',
+        'BEGIN:VEVENT','UID:missing','END:VEVENT','END:VCALENDAR'].join('\r\n')]);
+    await page.importIcs([file]);
+    expect(llToast).toHaveBeenLastCalledWith('1 0 1');
+    const expand = vi.spyOn(page, '_expandRange');
+    const schedule = page.gridSchedule();
+    expect(expand).toHaveBeenCalledOnce();
+    expect(schedule.hours[0]).toBe(6);
+    expect(schedule.hours.at(-1)).toBe(21);
+    expect(schedule.byDay['2026-07-08'].timed).toHaveLength(1);
+    expect(page.eventStyle(schedule.byDay['2026-07-08'].timed[0], schedule.lo).top).toBe('24px');
+    expect(expand).toHaveBeenCalledOnce();
+});
+
+it('carries owner archive cursors for older mail ranges and discards a locked response', async () => {
+    const output = (id, next) => ({ ok: true, json: async () => ({ data: [{ id }], meta: { next_cursor: next } }) });
+    const fetch = vi.fn().mockResolvedValueOnce(output('newest', 'older')).mockResolvedValueOnce(output('oldest', null));
+    vi.stubGlobal('fetch', fetch);
+    const page = mail({ messagesUrl: '/mail/messages' });
+    page.$store = { vault: { unlocked: true } };
+    page.fAccount = '25';
+    expect((await page.fetchLedger(0)).rows.map(row => row.id)).toEqual(['newest','oldest']);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        '/mail/messages?cursor_paging=1&per_page=1000&account_id=25',
+        '/mail/messages?cursor_paging=1&per_page=1000&account_id=25&cursor=older',
+    ]);
+    page.ledgerStarts = [null, 'first-window'];
+    page.ledgerWindow = 1;
+    page.nextLedgerCursor = 'second-window';
+    page.load = vi.fn();
+    page.olderLedger();
+    page.newerLedger();
+    expect(page.load.mock.calls).toEqual([[2, 'second-window'], [0]]);
 });
 
 it('compares contact changes before updating the matching UID', async () => {

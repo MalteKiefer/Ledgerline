@@ -3,7 +3,7 @@
     $fxRates = \Illuminate\Support\Facades\Cache::get(\App\Console\Commands\FetchExchangeRates::CACHE_KEY)['rates'] ?? config('finance.fx_default');
 @endphp
 <x-layouts.app :title="__('messages.nav.finance')">
-  <div x-data="invoices({
+  <div data-ll-feature="invoices" data-load-error="{{ __('common.page_feature_failed') }}" x-data="invoices({
         token: '{{ csrf_token() }}',
         labelsByLang: @js(['de' => __('invoices', [], 'de'), 'en' => __('invoices', [], 'en')]),
         uploadUrl: '{{ url('/invoices/upload') }}',

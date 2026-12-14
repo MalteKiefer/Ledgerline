@@ -128,4 +128,7 @@ return [
     'transfer_hint' => 'One time import. For subscriptions, refresh the existing source under Calendars.',
     'update_events' => 'Update :n existing events from the file? Cancel skips the entire import.',
     'export_all' => 'Export all',
+    'import_summary' => ':added added, :updated updated, :ignored ignored',
+    'calendar_files' => 'Imported calendar files',
+    'calendar_files_hint' => 'These are local snapshots. Choose a newer ICS file to replace a snapshot.',
 ];

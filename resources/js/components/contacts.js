@@ -3,7 +3,7 @@ import { receiptPreview } from '../shared/receipt-preview.js';
 import { postForm } from '../shared/api';
 import { fetchDecrypt, queueBlobDelete } from '../shared/blob-io';
 import { padBlob } from '../shared/padme';
-import { zkModule, bootGalleryStore } from '../shared/zk-module';
+import { pagedList, zkModule, bootGalleryStore } from '../shared/zk-module';
 import { contactNameParts, contactDisplayName } from '../shared/contact-utils';
 
 /**
@@ -205,6 +205,7 @@ const VCard = {
 let _contactsReconAt = 0;
 
 export default (config = {}, labels = {}) => ({
+    ...pagedList(),
     ...zkModule({ store: 'contacts', instance: () => window.LLContactsStore, map: { contacts: 'contacts' }, onLock: (self) => { self.currentId = null; self.financeReceipts = []; self._revokeAvatars(); } }),
     contacts: [],
     currentId: null,
@@ -219,6 +220,7 @@ export default (config = {}, labels = {}) => ({
     async init() {
         this._loadPrefs();
         await this._initZk();
+        for (const key of ['query', 'activeTag', 'view', 'onlyFav', 'sortBy']) this.$watch(key, () => { this.listPage = 1; });
         this.reconcileBlobs();
         this._checkAnniversaries();
         // Deep link from a linked gallery person (#c=<id>) → open that contact.

@@ -66,7 +66,7 @@ function parseTrigger(value) {
 // Parse an .ics string into event records (partial — the importer assigns id +
 // calendarId). Returns [{ title, description, location, allDay, start, end, rrule,
 // exdates, reminders, uid }].
-export function parseIcs(text) {
+export function parseIcs(text, { includeIncomplete = false } = {}) {
     const lines = unfold(text).split(/\r?\n/);
     const events = [];
     let cur = null;
@@ -106,7 +106,7 @@ export function parseIcs(text) {
             default: break;
         }
     }
-    return events.filter((e) => e.title || e.start);
+    return includeIncomplete ? events : events.filter(e => e.title || e.start);
 }
 
 // ---- export ----

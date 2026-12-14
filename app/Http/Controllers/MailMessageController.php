@@ -7,6 +7,8 @@ namespace App\Http\Controllers;
 use App\Models\MailMessage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\Cursor;
+use Illuminate\Support\Str;
 
 /** Owner scoped listing of sealed messages and their delivery metadata. */
 class MailMessageController extends Controller
@@ -36,6 +38,43 @@ class MailMessageController extends Controller
             ->when($request->filled('account_id'), fn ($q) => $q->where('account_id', $request->integer('account_id')))
             ->when($request->filled('folder'), fn ($q) => $q->where('folder', $request->string('folder')->value()))
             ->orderByDesc('created_at')->orderByDesc('id');
+
+        // The browser can walk deep encrypted archives without loading every
+        // earlier ledger row or counting the archive on each request. Preserve
+        // numbered pagination for callers that use the existing API contract.
+        if ($request->boolean('cursor_paging')) {
+            $request->validate(['cursor' => ['nullable', 'string', 'max:512']]);
+            $encoded = $request->input('cursor');
+            $cursor = is_string($encoded) ? Cursor::fromEncoded($encoded) : null;
+            if ($request->filled('cursor')) {
+                abort_unless($cursor !== null, 422, 'Invalid mail cursor.');
+                try {
+                    $date = $cursor->parameter('ledger_order');
+                    $id = $cursor->parameter('id');
+                    abort_unless(is_string($date) && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/D', $date)
+                        && is_string($id) && Str::isUuid($id), 422, 'Invalid mail cursor.');
+                    $parsed = date_parse($date);
+                    abort_if($parsed['error_count'] || $parsed['warning_count'], 422, 'Invalid mail cursor.');
+                } catch (\UnexpectedValueException) {
+                    abort(422, 'Invalid mail cursor.');
+                }
+            }
+
+            // Old archive rows can lack timestamps. A stable non-null value
+            // keeps those rows traversable after all normally dated messages.
+            $paginator = $query->reorder()
+                ->select('mail_messages.*')
+                ->selectRaw("COALESCE(created_at, '1970-01-01 00:00:00') as ledger_order")
+                ->orderByDesc('ledger_order')->orderByDesc('id')
+                ->cursorPaginate($perPage, cursor: $cursor);
+
+            return response()->json([
+                'data' => $paginator->getCollection()->map(fn (MailMessage $m): array => $this->present($m))->all(),
+                'meta' => [
+                    'next_cursor' => $paginator->nextCursor()?->encode(),
+                ],
+            ]);
+        }
 
         $paginator = $query->paginate($perPage);
 

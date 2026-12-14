@@ -218,4 +218,5 @@ return [
     'bulk_download_failed' => 'Der Download konnte nicht abgeschlossen werden. Es wurde kein unvollständiges Archiv gespeichert.',
     'zip_limit' => 'Ein ZIP darf 128 MiB und 10 000 Einträge enthalten. Wähle weniger Fotos aus oder lade ein großes Original einzeln.',
     'download_failed' => 'Download fehlgeschlagen.',
+    'index_pending' => 'Die Galerie hat das Speichern noch nicht bestätigt. Prüfe den Stand nach erneuter Verbindung, bevor du es wiederholst.',
 ];
