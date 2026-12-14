@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Http\Middleware\SecurityHeaders;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -39,6 +40,26 @@ final class SecurityHeadersTest extends TestCase
         $scriptSrc = collect(explode('; ', $csp))->first(fn ($d) => str_starts_with($d, 'script-src'));
         $this->assertStringNotContainsString("'unsafe-inline'", (string) $scriptSrc);
         $this->assertStringNotContainsString('script-src https:', $csp);
+    }
+
+    public function test_street_tiles_are_limited_to_explore_images(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+        $policy = $this->get('/explore')->assertOk()->headers->get('Content-Security-Policy');
+        $this->assertIsString($policy);
+        $this->assertStringContainsString("img-src 'self' data: blob: https://tile.openstreetmap.org;", $policy);
+        $this->assertSame(1, substr_count($policy, 'tile.openstreetmap.org'));
+        $this->assertStringNotContainsString('tile.openstreetmap.org', (string) $this->get('/gallery')->headers->get('Content-Security-Policy'));
+    }
+
+    public function test_only_html_opts_out_of_edge_transformations(): void
+    {
+        $html = $this->get('/login')->assertOk();
+        $this->assertTrue($html->headers->hasCacheControlDirective('no-transform'));
+        $this->assertTrue($html->headers->hasCacheControlDirective('private'));
+
+        $json = (new SecurityHeaders)->handle(request(), fn () => response()->json([]));
+        $this->assertFalse($json->headers->hasCacheControlDirective('no-transform'));
     }
 
     public function test_stricter_blob_sandbox_is_not_replaced_by_the_app_policy(): void

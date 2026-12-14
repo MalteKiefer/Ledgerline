@@ -27,7 +27,7 @@ return [
     'upload_err_failed' => 'Upload fehlgeschlagen',
     'upload_err_generic' => 'Datei konnte nicht hochgeladen werden',
     'proc_err_failed' => 'Verarbeitung fehlgeschlagen',
-    'failed_label' => 'fehlgeschlagen',
+    'failed_label' => 'Vorschau fehlt',
     'retry_failed' => 'Erneut versuchen',
     'jobs' => 'Aktivität',
     'jobs_heading' => 'Aktivität',

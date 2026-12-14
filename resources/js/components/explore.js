@@ -5,7 +5,7 @@ import { addCoordinateGrid } from '../shared/offline-map';
 // the already-decrypted gallery index (window.LLGalleryStore.data.photos) —
 // their sealed EXIF lat/lng place a pin, and photos without GPS are placed by
 // matching their capture time against an imported track (matchPhotoToTracks +
-// interpolatePosition). The basemap is a locally rendered coordinate grid.
+// interpolatePosition). The basemap is drawn locally from bundled outlines.
 //
 // Everything heavy is lazy: Leaflet (loadLeaflet()), uPlot (loadUplot()) and the
 // KMZ unzip (fflate, dynamic import) are only pulled when the view needs them,
@@ -194,6 +194,27 @@ export default (config = {}, labels = {}) => ({
 
     /* ---------------------------------------------------------------- Map */
 
+    streetMap: false,
+    tileError: false,
+    _streetLayer: null,
+    toggleStreetMap() {
+        this.tileError = false;
+        if (this._streetLayer) {
+            this._streetLayer.remove();
+            this._streetLayer = null;
+            this.streetMap = false;
+            return;
+        }
+        if (!this._map || this.state !== 'ready') return;
+        this._streetLayer = this._L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19, updateWhenIdle: true, referrerPolicy: 'strict-origin', crossOrigin: 'anonymous',
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>',
+        });
+        this._streetLayer.on('tileerror', () => { if (this.streetMap) this.tileError = true; });
+        this.streetMap = true;
+        this._streetLayer.addTo(this._map);
+    },
+
     async _initMap() {
         const el = this.$refs.map;
         if (! el || this._map) return;
@@ -220,6 +241,7 @@ export default (config = {}, labels = {}) => ({
     },
 
     _destroyMap() {
+        if (this._streetLayer) this.toggleStreetMap();
         this._clearTrackLayers();
         this._clearMarkers();
         this._hideHover();

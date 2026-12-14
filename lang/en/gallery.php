@@ -27,7 +27,7 @@ return [
     'upload_err_failed' => 'Upload failed',
     'upload_err_generic' => 'Could not upload this file',
     'proc_err_failed' => 'Processing failed',
-    'failed_label' => 'failed',
+    'failed_label' => 'missing previews',
     'retry_failed' => 'Retry',
     'jobs' => 'Activity',
     'jobs_heading' => 'Activity',

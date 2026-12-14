@@ -27,7 +27,7 @@ return [
     'upload_err_failed' => 'Загрузка не удалась',
     'upload_err_generic' => 'Не удалось загрузить файл',
     'proc_err_failed' => 'Обработка не удалась',
-    'failed_label' => 'ошибка',
+    'failed_label' => 'без предпросмотра',
     'retry_failed' => 'Повторить',
     'jobs' => 'Активность',
     'jobs_heading' => 'Активность',

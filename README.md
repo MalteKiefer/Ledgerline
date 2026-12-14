@@ -54,6 +54,9 @@ code somewhere safe, separate from the server and its backups.
   recent notes from stores decrypted in the browser.
 - **Gallery** organizes photos and videos into albums and a timeline. The
   browser generates previews and perceptual hashes for media it can decode.
+  HEIC and HEIF stills use a local libheif worker when native decoding fails.
+  For previously failed previews, use Retry in Activity. The browser reads the
+  encrypted original again and preserves the paired motion clip.
   Use People to scan existing pictures or enable face scans after uploads
   in Jobs for the current page. The browser groups similar faces across
   pictures, encrypts crops and descriptors and preserves manual assignments.
@@ -88,8 +91,12 @@ code somewhere safe, separate from the server and its backups.
   Reminders are local by default. Opting into notifications while the app is
   closed shares distinct UTC delivery minutes for the next 60 days.
 - **Explore** combines photos with recorded or imported GPS tracks. Explore
-  and Gallery use a coordinate grid drawn in the browser. Enter coordinates
-  directly. There are no external map tiles, address lookups or routing calls.
+  and Gallery draw a bundled Natural Earth world map in the browser. Enter coordinates
+  directly. The overview shows countries up to zoom 9 and a coordinate grid
+  at higher zoom. Explore can load street tiles after explicit activation.
+  OpenStreetMap then receives the IP address, origin and visible tile area.
+  Tracks and markers are drawn locally. Locking or reloading disables street
+  tiles. There are no remote address lookups or routing calls.
 - **Finance** keeps invoices, receipts, payment methods and bank transactions
   encrypted. Company details and the invoice logo live in the encrypted
   `company` store. The browser handles PDF generation, invoice numbering,

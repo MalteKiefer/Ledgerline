@@ -149,6 +149,28 @@ try {
     assert((await photoSaved).ok());
     await visit('/gallery');
     await page.waitForFunction(text => window.LLGalleryStore.data?.photos.some(item => item.name === text + '.png' && item.originalRef), note);
+    // Simulate an existing Live Photo uploaded by a browser without HEIC support.
+    // The sample is a synthetic 160x128 red to blue gradient encoded by ImageMagick.
+    const heic = Buffer.from('AAAAGGZ0eXBoZWl4AAAAAG1pZjFoZWl4AAABQG1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAImlsb2MAAAAAREAAAQABAAAAAAFgAAEAAAAAAAAAYwAAACNpaW5mAAAAAAABAAAAFWluZmUCAAAAAAEAAGh2YzEAAAAADnBpdG0AAAAAAAEAAADAaXBycAAAAKJpcGNvAAAAdmh2Y0MBBAgAAACZuAAAAAAe8AD8/fz8AAAPA2AAAQAXQAEMAf//BAgAAAMAmbgAAAMAAB66AkBhAAEAKkIBAQQIAAADAJm4AAADAAAeoBQgIEUpbqSSmubgIaDAgAAADIAAAAMAhGIAAQAHRAHBcrBiQAAAABRpc3BlAAAAAAAAAKAAAACAAAAAEHBpeGkAAAAAAwwMDAAAABZpcG1hAAAAAAAAAAEAAQOBAgMAAABrbWRhdAAAAF8oAa8TRsLlSQ3QBgv0JgpFbvoaKqHqUAuRj9qZyfz+e3zmFddsntj3hIHCclI8/JAAQCj7BYmgqSu1LT6HsjbbeMjpgqApV4/UDUbgSseSbN6J05P87NNW0vVvKbKvCw==', 'base64');
+    const galleryInput = page.locator('input[type=file][multiple]').first();
+    await page.evaluate(() => {
+        window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]'))._decodeBitmap = async () => null;
+    });
+    await galleryInput.setInputFiles([
+        { name: note + '.HEIC', mimeType: 'application/octet-stream', buffer: heic },
+        { name: note + '.MOV', mimeType: 'video/quicktime', buffer: Buffer.from('motion clip') },
+    ]);
+    await page.waitForFunction(() => window.LLGalleryStore.data.photos.some(p => p.motionRef && p.failed && p._tries >= 2));
+    await page.evaluate(() => window.LLGalleryStore.flush());
+    await visit('/gallery');
+    await page.waitForFunction(() => window.LLGalleryStore.loaded);
+    assert(await page.evaluate(async () => {
+        const gallery = window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]'));
+        const { originalRef, motionRef } = gallery.index.photos.find(p => p.motionRef);
+        await gallery.retryFailed();
+        const p = gallery.index.photos.find(item => item.originalRef === originalRef);
+        return p.motionRef === motionRef && !p.failed && p.thumbRef && p.mediumRef && p.width === 160 && p.height === 128;
+    }), 'Restore HEIC previews while retaining both encrypted Live Photo originals');
     if (process.env.LEDGERLINE_TEST_PHOTO) {
         await checkProcessing(page, visit, process.env.LEDGERLINE_TEST_PHOTO, secrets);
         check();
@@ -160,6 +182,20 @@ try {
         assert(await page.evaluate(() => window.Vault.unlocked()), 'Unexpected lock on ' + path);
         await page.waitForLoadState('networkidle');
         check();
+        if (path === '/explore') {
+            // Intercept only after the private default has passed the network guard.
+            const tiles = /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/;
+            await page.route(tiles, route => route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') }));
+            const button = page.locator('[data-street-map]');
+            const firstTile = page.waitForRequest(tiles);
+            await button.click();
+            assert.equal((await firstTile).headers().referer, baseURL + '/');
+            await page.locator('.leaflet-tile-pane img.leaflet-tile-loaded').first().waitFor();
+            await button.click();
+            assert.equal(await page.locator('.leaflet-tile-pane img').count(), 0);
+            await page.unroute(tiles);
+            check();
+        }
     }
     await visit('/notes');
     await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);

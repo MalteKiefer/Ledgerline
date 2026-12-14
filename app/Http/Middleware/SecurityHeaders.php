@@ -35,6 +35,11 @@ final class SecurityHeaders
     {
         $response = $next($request);
 
+        // Keep Cloudflare from injecting an inline detection script into the vault shell.
+        if (str_starts_with((string) $response->headers->get('Content-Type'), 'text/html')) {
+            $response->headers->addCacheControlDirective('no-transform');
+        }
+
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-Frame-Options', 'DENY');
         $response->headers->set('Referrer-Policy', 'no-referrer');
@@ -61,7 +66,7 @@ final class SecurityHeaders
         if (! $hot && ! $response->headers->has('Content-Security-Policy')) {
             $response->headers->set(
                 'Content-Security-Policy',
-                implode('; ', $this->appPolicy())
+                implode('; ', $this->appPolicy($request->routeIs('explore')))
             );
         }
 
@@ -73,7 +78,7 @@ final class SecurityHeaders
      *
      * @return list<string>
      */
-    private function appPolicy(): array
+    private function appPolicy(bool $explore): array
     {
         return [
             "default-src 'self'",
@@ -91,8 +96,8 @@ final class SecurityHeaders
             "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
             "style-src 'self' 'unsafe-inline'",
             // App content is same-origin (encrypted /raw blobs -> blob: URLs,
-            // avatars, QR as data:). Map rendering is local.
-            "img-src 'self' data: blob:",
+            // avatars, QR as data:). Only Explore offers optional street tiles.
+            "img-src 'self' data: blob:".($explore ? ' https://tile.openstreetmap.org' : ''),
             "font-src 'self' data:",
             // blob: for client-decrypted video/audio; no remote media origin.
             "media-src 'self' blob:",

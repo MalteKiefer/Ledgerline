@@ -21,7 +21,11 @@ return [
     'empty_tracks' => 'Noch keine Touren. Importiere eine GPX-, KML-, KMZ-, TCX- oder FIT-Datei zum Loslegen.',
     'empty_media' => 'Keine verorteten Fotos gefunden. Importiere Touren, um Fotos automatisch anhand der Uhrzeit zu platzieren.',
     'load_failed' => 'Karte konnte nicht geladen werden.',
-    'map_unavailable' => 'Das Koordinatengitter konnte nicht angezeigt werden.',
+    'street_map' => 'Straßenkarte laden',
+    'local_map' => 'Zur lokalen Karte',
+    'tile_privacy' => 'Bei aktiver Straßenkarte erhält OpenStreetMap deine IP, die Domain und den sichtbaren Kartenausschnitt.',
+    'tile_error' => 'Einige Kartenkacheln konnten nicht geladen werden.',
+    'map_unavailable' => 'Die Karte konnte nicht angezeigt werden.',
 
     // Import
     'import' => 'Tour importieren',

@@ -94,9 +94,6 @@
         <div class="grid gap-4 lg:grid-cols-[1fr_22rem]">
           {{-- Map --}}
           <div class="ll-card !p-0 overflow-hidden">
-            {{-- Search: place / POI / coordinates / Google-Maps link. Coordinates
-                 and long Google links are parsed locally; a place query hits the
-                 geocoder and a short google link hits the resolver. --}}
             <div class="relative z-10 border-b border-black/[0.06] dark:border-white/10 p-2">
               <div class="relative">
                 <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"><x-icon name="magnifying-glass" class="h-4 w-4" /></span>
@@ -121,6 +118,15 @@
                 </template>
               </div>
               <p x-show="searchMsg" x-cloak class="mt-1 px-1 text-xs text-gray-500 dark:text-gray-400" x-text="searchMsg"></p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
+              <button type="button" data-street-map @click="toggleStreetMap()" :aria-pressed="streetMap"
+                      class="rounded-lg bg-accent px-3 py-2 font-semibold text-white">
+                <span x-show="!streetMap">{{ __('explore.street_map') }}</span>
+                <span x-show="streetMap" x-cloak>{{ __('explore.local_map') }}</span>
+              </button>
+              <span class="text-gray-600 dark:text-gray-300">{{ __('explore.tile_privacy') }}</span>
+              <span x-show="tileError" x-cloak role="status" class="text-amber-700">{{ __('explore.tile_error') }}</span>
             </div>
             {{-- `isolate` (+ z-0) confines Leaflet's internal z-indexes (panes/controls
                  up to ~1000) to a local stacking context so the map can't paint over

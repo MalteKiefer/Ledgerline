@@ -1,3 +1,4 @@
+import { decodeHeif, isHeif, readHeifExif } from '../shared/heif';
 import { FACE_MODEL, loadFaceModels, detectLocalFaces, attachFaces } from '../shared/local-faces';
 import { clusterFaces } from '../shared/face-groups';
 import { createClipSearch } from '../shared/clip-search';
@@ -607,10 +608,12 @@ return {
             if (! thumb || ! medium) { p.thumbPending = true; return; }
             const tr = await this._encStore(thumb, 'thumb.enc');
             const mr = await this._encStore(medium, 'medium.enc');
-            // On-device EXIF (JPEG only) for the hot display fields. Fail-safe: any
+            // On-device EXIF (JPEG and HEIF) for the hot display fields. Fail-safe: any
             // absent/unparseable value stays null and we simply defer to `created`.
             let exif = { taken_at: null, lat: null, lon: null, camera: null };
-            if (/^image\/jpe?g$/i.test(p.mime) || /\.jpe?g$/i.test(p.name)) {
+            if (isHeif(file)) {
+                try { exif = await readHeifExif(file); } catch { /* malformed or absent EXIF */ }
+            } else if (/^image\/jpe?g$/i.test(p.mime) || /\.jpe?g$/i.test(p.name)) {
                 try { exif = readJpegExif(await file.slice(0, 1024 * 1024).arrayBuffer()); } catch (e) { /* keep nulls */ }
             }
             // Keep existing annotations when repairing a missing preview.
@@ -665,7 +668,7 @@ return {
                 if (typeof img.decode === 'function') { try { await img.decode(); } catch (e) { /* onload already fired */ } }
                 return img;
             } finally { URL.revokeObjectURL(url); }
-        } catch (e) { return null; }
+        } catch { return isHeif(file) ? decodeHeif(file) : null; }
     },
     // Draw a decoded bitmap scaled down to `maxWidth` and encode as WebP. Uses
     // OffscreenCanvas where available (no DOM), else a detached <canvas>. Returns
@@ -1275,7 +1278,7 @@ return {
             const el = this.$refs.minimap;
             if (! el || ! this.viewer.open) return;
             if (this._miniMap) { this._miniMap.remove(); this._miniMap = null; }
-            this._miniMap = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false, touchZoom: false }).setView([lat, lng], 13);
+            this._miniMap = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false, touchZoom: false }).setView([lat, lng], 6);
             addCoordinateGrid(L, this._miniMap);
             L.marker([lat, lng]).addTo(this._miniMap);
             setTimeout(() => { if (this._miniMap) this._miniMap.invalidateSize(); }, 120);
