@@ -56,6 +56,25 @@ final class SecurityHeadersTest extends TestCase
         }
     }
 
+    public function test_unmatched_routes_and_api_errors_use_the_strict_default_policy(): void
+    {
+        $notFound = $this->get('/missing-document')->assertNotFound();
+        $api = $this->getJson('/api/v1/me')->assertUnauthorized();
+        $unlock = route('public.share.unlock', 'sample');
+        for ($i = 0; $i < 10; $i++) {
+            $this->postJson($unlock)->assertGone();
+        }
+        $throttled = $this->postJson($unlock)->assertTooManyRequests()->assertHeader('Retry-After');
+
+        foreach ([$notFound, $api, $throttled] as $response) {
+            $policy = (string) $response->assertHeader('X-Content-Type-Options', 'nosniff')
+                ->headers->get('Content-Security-Policy');
+            $this->assertStringContainsString("script-src 'self';", $policy);
+            $this->assertStringContainsString("script-src-attr 'none';", $policy);
+            $this->assertStringNotContainsString('unsafe-eval', $policy);
+        }
+    }
+
     public function test_only_map_views_allow_street_tiles_and_place_search(): void
     {
         $this->actingAs(User::factory()->admin()->create());

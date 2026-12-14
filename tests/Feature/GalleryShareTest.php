@@ -77,7 +77,11 @@ class GalleryShareTest extends TestCase
             ->assertOk()->assertJson(['found' => true, 'needsPassword' => false, 'unlocked' => true]);
         $this->getJson(route('public.share.manifest', $token))
             ->assertOk()->assertJson(['sealed' => self::sealed('SEALED', true)]);
-        $this->get(route('public.share.blob', ['token' => $token, 'ref' => $ref]))->assertOk();
+        $this->get(route('public.share.blob', ['token' => $token, 'ref' => $ref]))
+            ->assertOk()
+            ->assertHeader('Content-Security-Policy', "default-src 'none'; sandbox")
+            ->assertHeader('Content-Type', 'application/octet-stream')
+            ->assertStreamedContent('ciphertext');
 
         $this->assertSame(1, (int) $share->fresh()->views);
     }

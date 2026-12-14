@@ -5,6 +5,8 @@
 * Serve public album and file shares with the CSP build of Alpine. Restrict
   JavaScript string evaluation to successful renders of the authenticated
   layout and block inline script attributes.
+* Apply the strict default policy to API and routing errors, including rate
+  limit responses, while preserving the encrypted download sandbox.
 
 * Bound raw blob batches by bytes and time, and emit only complete frames.
 * Aggregate backup history in the database and briefly cache storage gauges.
