@@ -1,58 +1,28 @@
 version: 2
 updates:
   - package-ecosystem: composer
-    directory: "/backend"
+    directory: "/"
+    target-branch: "codex/zero-knowledge-v1.539.79"
     schedule:
       interval: weekly
-    groups:
-      compatible-updates:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 10
     labels: ["dependencies"]
   - package-ecosystem: npm
-    directory: "/frontend"
+    directory: "/"
+    target-branch: "codex/zero-knowledge-v1.539.79"
     schedule:
       interval: weekly
-    groups:
-      compatible-updates:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 10
     labels: ["dependencies"]
   - package-ecosystem: github-actions
     directory: "/"
+    target-branch: "codex/zero-knowledge-v1.539.79"
     schedule:
       interval: weekly
     labels: ["ci"]
   - package-ecosystem: docker
     directory: "/"
-    schedule:
-      interval: weekly
-    labels: ["docker"]
-  - package-ecosystem: composer
-    directory: "/"
-    target-branch: "codex/zk-maintenance"
-    schedule:
-      interval: weekly
-    groups:
-      compatible-updates:
-        update-types: [minor, patch]
-    labels: ["dependencies"]
-  - package-ecosystem: npm
-    directory: "/"
-    target-branch: "codex/zk-maintenance"
-    schedule:
-      interval: weekly
-    groups:
-      compatible-updates:
-        update-types: [minor, patch]
-    labels: ["dependencies"]
-  - package-ecosystem: github-actions
-    directory: "/"
-    target-branch: "codex/zk-maintenance"
-    schedule:
-      interval: weekly
-    labels: ["ci"]
-  - package-ecosystem: docker
-    directory: "/"
-    target-branch: "codex/zk-maintenance"
+    target-branch: "codex/zero-knowledge-v1.539.79"
     schedule:
       interval: weekly
     labels: ["docker"]

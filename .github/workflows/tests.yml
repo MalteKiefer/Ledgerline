@@ -1,115 +1,64 @@
 name: Tests
 
-# The automated test suites. Deliberately separate from "Security scan": that
-# workflow answers "are the dependencies and the static analysis clean", this
-# one answers "does the code still do what the tests say". Both block a merge.
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, "codex/zk-*", codex/zero-knowledge-v1.539.79]
   pull_request:
 
 permissions:
   contents: read
 
-# A newer push supersedes an in-flight run for the same ref; the older one has
-# nothing left to tell us.
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  backend:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: pgvector/pgvector:pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
-        env:
-          POSTGRES_DB: finance_tests
-          POSTGRES_PASSWORD: ${{ github.run_id }}
-        ports:
-          - 5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d finance_tests"
-          --health-interval 5s --health-timeout 5s --health-retries 12
-    defaults:
-      run:
-        working-directory: backend
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: "8.5"
+          extensions: bcmath, exif, gd, imagick, intl, pdo_pgsql, pdo_sqlite, sodium, zip
           coverage: none
-          extensions: bcmath, dom, exif, fileinfo, gd, imagick, intl, mbstring, pdo_pgsql, pdo_sqlite, sodium, sqlite3, zip
 
-      # The suite shells out to the same binaries the runtime image ships
-      # (see Dockerfile). Without them those tests fail on a bare runner
-      # instead of exercising the production path.
-      - name: Install the runtime binaries the suite exercises
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends exiftool 7zip poppler-utils
-          if ! command -v 7z >/dev/null; then sudo apt-get install -y --no-install-recommends p7zip-full; fi
-
-      - run: composer validate --strict
-
-      - name: Composer install
-        run: composer install --no-interaction --no-progress --prefer-dist
-
-      - name: PHPUnit with isolated PostgreSQL concurrency tests
-        env:
-          FINANCE_TEST_PGSQL_URL: postgresql://postgres:${{ github.run_id }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/finance_tests
-        run: vendor/bin/phpunit --fail-on-skipped --exclude-filter test_postgresql_unique_conflict_path_reloads_the_existing_reservation_when_enabled
-
-      # This test requires PostgreSQL as the default connection, not a second connection.
-      - name: PostgreSQL quote reservation conflict
-        env:
-          FINANCE_QUOTE_PG_CONFLICT_TEST: "1"
-          DB_CONNECTION: pgsql
-          DB_HOST: 127.0.0.1
-          DB_PORT: ${{ job.services.postgres.ports['5432'] }}
-          DB_DATABASE: finance_tests
-          DB_USERNAME: postgres
-          DB_PASSWORD: ${{ github.run_id }}
-        run: vendor/bin/phpunit --fail-on-empty-test-suite --fail-on-skipped --filter test_postgresql_unique_conflict_path_reloads_the_existing_reservation_when_enabled
-
-      - name: Pint (code style, blocking)
-        run: vendor/bin/pint --test
-
-  frontend:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: yarn
-          cache-dependency-path: frontend/yarn.lock
+          cache: npm
 
-      - name: Install
-        run: yarn install --frozen-lockfile --non-interactive --ignore-scripts
-
-      - name: Typecheck
-        run: yarn typecheck
-
-      - name: Lint
-        run: yarn lint
-
-      - name: Vitest
-        run: yarn test:js
-
-      - name: Build
-        run: yarn build
+      - run: composer validate --strict
+      - run: composer install --no-interaction --no-progress --prefer-dist
+      - run: npm ci --no-audit --no-fund
+      - run: vendor/bin/pint --test
+      - run: npm run lint
+      - run: npm run test:js
+      - run: LEDGERLINE_SCALE=1 node_modules/.bin/vitest run large-transfer
+      - run: node tests/js/vault-crypto.mjs
+      - run: npm run build
+      - run: npm run build:ext
+      - run: composer test
+      - run: npm run test:ocr
+      - run: npm run test:clip
+      - name: Check encrypted gallery and document processing in Chrome
+        run: |
+          export LEDGERLINE_TEST_PHOTO="$RUNNER_TEMP/astronaut.png"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/astronaut.png -o "$LEDGERLINE_TEST_PHOTO"
+          LEDGERLINE_SCALE=1 npm run test:browser
+      - run: node node_modules/playwright-core/cli.js install --with-deps firefox webkit
+      - run: LEDGERLINE_BROWSER=firefox npm run test:browser
+      - run: LEDGERLINE_BROWSER=webkit npm run test:browser
+      - name: Restore encrypted PostgreSQL archives and unlock all blob stores
+        run: |
+          if [ ! -x /usr/lib/postgresql/18/bin/pg_dump ]; then
+            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client-18
+          fi
+          export PATH="/usr/lib/postgresql/18/bin:$PATH"
+          LEDGERLINE_SCALE=1 bash scripts/test-postgres-restore.sh

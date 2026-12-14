@@ -32,15 +32,13 @@ paths = [
     # test that consumes them. Standard known-answer vectors, not live secrets.
     '''^resources/js/__tests__/fixtures/store-v3/.*$''',
     '''^resources/js/__tests__/store-v3-conformance\.test\.js$''',
-    # Vendored, minified third-party crypto libraries (openpgp.min.mjs, forge.min.js).
-    # Their internals are high-entropy (cipher/algorithm names, base64 tables) and
-    # openpgp embeds the literal "-----BEGIN PGP PRIVATE KEY BLOCK-----" as a header
-    # template — flagged as generic-api-key / private-key but NOT live secrets. These
-    # files are no longer in HEAD but remain in history (full-depth scan), so the path
-    # stays allowlisted. Vendored library output, never a project secret.
-    '''^resources/js/vendor/.*$''',
-    # Files encryption test: static base64-encoded throwaway PGP test keypairs
-    # (deterministic, generated for the test only — no live secret). Base64 keeps the
-    # armored header out of source; still flagged as high-entropy generic-api-key.
-    '''^backend/tests/Feature/FilesCryptoTest\.php$''',
+    # Vendored OpenPGP.js v6 build (LGPL): a large minified third-party bundle
+    # fetched from the CDN (npm registry is unreachable in this env) and pinned
+    # by vendoring. High-entropy minified code, not our secret material.
+    '''^resources/js/vendor/openpgp\.min\.mjs$''',
+    '''^resources/js/vendor/forge\.min\.js$''',
+    # Vendored rrule.js v2.8.1 (+ its tslib helper), bundled ESM from the CDN and
+    # pinned by vendoring — recurrence expansion for the calendar. Minified, non-secret.
+    '''^resources/js/vendor/rrule\.min\.mjs$''',
+    '''^resources/js/vendor/tslib\.min\.mjs$''',
 ]

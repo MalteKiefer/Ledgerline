@@ -1,0 +1,138 @@
+@import 'tailwindcss';
+
+/* Class-driven dark mode: `dark:` utilities apply inside <html class="dark">.
+   The class is set server-side (user setting) or by the theme bootstrap script
+   when the setting is "system". */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* iOS design tokens (mirrors ledgerline-ios App/DesignSystem/Theme.swift):
+   indigo→violet accent. Exposed as Tailwind color utilities (bg-accent,
+   text-accent, ring-accent, from-accent, shadow-accent/30, …). */
+@theme {
+    --color-accent: #7066f5;
+    --color-accent-soft: #9e70fa;
+}
+
+/* In @layer components so Tailwind utilities (in @layer utilities) can override
+   any of these — hover:border-accent, !p-0, etc. win over the base card. */
+@layer components {
+    .ll-dialog-wide {
+        width: 100%;
+        max-width: clamp(36rem, 50vw, 72rem);
+    }
+
+    .ll-progress {
+        @apply block h-1.5 w-full overflow-hidden rounded-full accent-accent;
+    }
+    .ll-progress[value] {
+        @apply appearance-none border-0 bg-gray-100 dark:bg-gray-800;
+    }
+    .ll-progress[value]::-webkit-progress-bar { background: transparent; }
+    .ll-progress[value]::-webkit-progress-value { @apply rounded-full bg-accent; }
+    .ll-progress[value]::-moz-progress-bar { @apply rounded-full bg-accent; }
+
+    /* Diagonal accent gradient for primary buttons / hero chips. */
+    .ll-accent {
+        background-image: linear-gradient(135deg, var(--color-accent), var(--color-accent-soft));
+        color: #fff;
+    }
+
+    /* iOS-style card: rounded, hairline border, soft shadow, adaptive surface. */
+    .ll-card {
+        border-radius: 1rem;
+        border: 1px solid rgb(0 0 0 / 0.06);
+        background: #fff;
+        box-shadow: 0 1px 3px rgb(0 0 0 / 0.05);
+        padding: 1rem;
+    }
+    @media (min-width: 640px) {
+        .ll-card { padding: 1.5rem; }
+    }
+    .dark .ll-card {
+        background: #1c1c1e;
+        border-color: rgb(255 255 255 / 0.10);
+        box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+    }
+
+    /* Tinted iOS icon chip: rounded-square tile, white glyph. Tint via --chip. */
+    .ll-chip {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 2.5rem;
+        height: 2.5rem;
+        flex: none;
+        border-radius: 0.75rem;
+        color: #fff;
+        background: var(--chip, var(--color-accent));
+        box-shadow: 0 2px 6px rgb(0 0 0 / 0.18);
+    }
+}
+
+/* Accent tint on checkboxes/radios + accent focus on all text inputs app-wide. */
+input[type='checkbox'], input[type='radio'] { accent-color: var(--color-accent); }
+:is(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea):focus {
+    --tw-ring-color: var(--color-accent);
+    border-color: var(--color-accent);
+}
+
+/* Locally-bundled form-control base styles (no CDN). Gives inputs, selects and
+   textareas consistent padding, borders and focus rings. */
+@plugin '@tailwindcss/forms';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+/* Hide Alpine-controlled elements until Alpine has initialised them. */
+[x-cloak] {
+    display: none !important;
+}
+
+/* Dark mode base: native dark widgets (scrollbars, date pickers) and one
+   global override for form controls so every input/select/textarea in the
+   app inherits dark styling without per-element utility classes. */
+.dark {
+    color-scheme: dark;
+}
+.dark :is(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), select, textarea) {
+    background-color: var(--color-gray-800);
+    border-color: var(--color-gray-700);
+    color: var(--color-gray-100);
+}
+.dark :is(input, select, textarea)::placeholder {
+    color: var(--color-gray-500);
+}
+.dark input[type='checkbox'] {
+    background-color: var(--color-gray-800);
+    border-color: var(--color-gray-600);
+}
+
+/*
+ | github-markdown-css relies on the browser's default list markers, but
+ | Tailwind's Preflight resets `ul, ol { list-style: none }`, which strips the
+ | bullets/numbers from rendered notes (preview, split, PDF and shared notes).
+ | Re-assert markers for rendered markdown; github's own nested rules
+ | (roman/alpha) keep their higher specificity.
+ */
+.markdown-body ul {
+    list-style-type: disc;
+}
+.markdown-body ol {
+    list-style-type: decimal;
+}
+/* Preflight forces `img { display: block }`; github-markdown-css leaves images
+ | at the default inline flow, so restore it or inline images break onto their
+ | own line. */
+.markdown-body img {
+    display: inline-block;
+}
+
+/*
+ | Use the operating system's native font stack only. No web fonts are
+ | loaded from any external CDN (Google Fonts, bunny.net, etc.), keeping the
+ | application fully self-hosted and free of third-party requests.
+ */
+@theme {
+    --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif,
+        'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+}

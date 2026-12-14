@@ -26,7 +26,6 @@
 /vendor
 /database/*.sqlite
 /database/*.sqlite-journal
-/ledgerline
 _ide_helper.php
 Homestead.json
 Homestead.yaml
@@ -54,32 +53,14 @@ docs/superpowers/
 
 # Subagent git worktrees (transient)
 .claude/
-.worktrees/
 
-# laravel-vue-i18n build artifacts (generated from lang/*.php)
-/lang/php_*.json
-/dist
-
-# --- repo split: frontend/ + backend/ paths ---
-/frontend/node_modules
-/frontend/dist
-/backend/vendor
-/backend/.env
-/backend/.phpunit.result.cache
-/backend/public/build
-/backend/public/hot
-/backend/public/storage
-/backend/storage/*.key
-/backend/storage/pail
-/backend/storage/phpstan
-/backend/storage/app/imgtmp
-/backend/storage/framework/finance-document-locks
-/backend/database/*.sqlite
-/backend/database/*.sqlite-journal
-/backend/bootstrap/cache/*.php
+# Stray local SQLite dev DB (prod uses PostgreSQL) — never track
+/ledgerline
 
 # Local analysis and handover
 graphify-out/
 HANDOVER.md
-/frontend/coverage/
-/backend/lang/php_*.json
+/extension/node_modules/
+/lang/php_*.json
+/public/face-models/
+/public/clip/

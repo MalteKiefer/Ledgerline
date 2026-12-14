@@ -17,7 +17,7 @@ erp.example.com {
 
 	encode zstd gzip
 
-	# Uploads: Finance documents + backup restores. Keep in sync with the app's
+	# Uploads: files/import + mail attachments. Keep in sync with the app's
 	# FILES_MAX_UPLOAD_MB and the container's PHP post/upload limits.
 	request_body {
 		max_size 550MB
@@ -31,11 +31,26 @@ erp.example.com {
 		header_up Host {host}
 	}
 
+	# Handle upstream failures here so the unfiltered default error logger
+	# cannot copy the request and its headers to stderr.
+	handle_errors {
+		respond "{err.status_text}" {err.status_code}
+	}
+
 	log {
 		output file /var/log/caddy/ledgerline_access.log {
 			roll_size 100MiB
 			roll_keep 10
 		}
-		format json
+		# Keep status, duration and byte counts without request URLs,
+		# headers or redirects containing credentials.
+		format filter {
+			wrap json
+			fields {
+				request delete
+				resp_headers delete
+				user_id delete
+			}
+		}
 	}
 }

@@ -1,0 +1,17 @@
+Contains data from GeoNames (https://www.geonames.org/).
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Source archives retrieved on 2026-12-14:
+https://download.geonames.org/export/dump/cities5000.zip
+SHA256 23d8a6897420e4135f0e527f67379f8e03b2d8342418c81912eeb90c27a111eb
+https://download.geonames.org/export/dump/alternateNamesV2.zip
+SHA256 d9ef2d09fc88b15cf76c74f1d2c3d0d0f1dc22064c16a0e3d5e3fed756c3a494
+
+cities.txt is a modified, latitude-sorted extract of populated places
+(PPL, PPLA through PPLA5, PPLC, PPLG and STLMT) with country codes.
+Fields: latitude and longitude rounded to thousandths of a degree as
+integers, country code, main name, then optional German, English and
+Russian names. Preferred names take priority. Historical, colloquial
+and short variants are excluded. Identical translations are omitted.
+This extract is for approximate location labels only.

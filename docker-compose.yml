@@ -8,11 +8,7 @@
 # Rolling release: scripts/deploy.sh <version>.
 
 x-app-image: &app-image
-  # Pull-deploy: LEDGERLINE_IMAGE points at the CI-built GHCR image
-  # (ghcr.io/maltekiefer/ledgerline:<tag>) so the box PULLS instead of building
-  # on-box (scripts/deploy-pull.sh). Falls back to the local build tag for
-  # `docker compose build` (dev / scripts/deploy.sh).
-  image: ${LEDGERLINE_IMAGE:-ledgerline:${IMAGE_TAG:-local}}
+  image: ledgerline:${IMAGE_TAG:-local}
   build:
     context: .
     # Build on the host network: this host's Docker daemon has no external DNS
@@ -23,9 +19,7 @@ x-app-image: &app-image
     args:
       # Keep this digest in lockstep with the ARG PHP_BASE default in Dockerfile —
       # this build arg overrides that default, so a PHP bump must change BOTH.
-      PHP_BASE: dunglas/frankenphp:1-php8.5-alpine@sha256:8870212ca8490c94509d5410f6bd7414298234b515b13d5bf68eb0f09a742414
-      # SPA version shown in the sidebar (CI passes the git tag; local builds tag it).
-      APP_VERSION: ${IMAGE_TAG:-local}
+      PHP_BASE: serversideup/php:8.5-fpm-nginx-alpine@sha256:13af81f6fb5fbb9e26c6a7cd9e8c8bf22e32dd21842ae3c587b9ac4f24da4c6e
   env_file: .env
   environment:
     # This host has no route to the EC2 instance-metadata IP (169.254.169.254),
@@ -34,37 +28,30 @@ x-app-image: &app-image
     # hanging photo processing (renditions/metadata) for minutes. We always pass
     # explicit S3 keys, so IMDS is never needed — disable the probe outright.
     AWS_EC2_METADATA_DISABLED: "true"
-    # PHP memory_limit. The entrypoint writes it into a conf.d ini override (app.ini
-    # defaults 512M). Too small breaks the backup worker, which streams blob archives
-    # via PharData — a large fileset overruns it, and a PHP fatal "allowed memory
-    # exhausted" is NOT catchable, so the worker process dies mid-job with no
-    # recorded exception and the run is later reaped as "Interrupted (no
-    # progress)". The worker service overrides this higher (see below). FrankenPHP/
-    # Caddy imposes no request-body cap, so large uploads pass; PHP post/upload
-    # limits (app.ini) gate them.
-    PHP_MEMORY_LIMIT: "${PHP_MEMORY_LIMIT:-512M}"
-    # Image + PHP scratch on the roomy storage volume, NOT the small RAM /tmp
-    # tmpfs below. A large HEIC decode makes ImageMagick disk-cache hundreds of
-    # MB of scratch; on the 2 GB tmpfs that fills it and thumbnail writes fail
-    # (404). The storage volume has terabytes free. AppServiceProvider ensures
-    # the dir exists before the first tempnam/Imagick call.
-    TMPDIR: /var/www/html/storage/app/imgtmp
-    TMP: /var/www/html/storage/app/imgtmp
-    MAGICK_TMPDIR: /var/www/html/storage/app/imgtmp
-    MAGICK_TEMPORARY_PATH: /var/www/html/storage/app/imgtmp
+    # Let nginx accept large uploads (the base image defaults to 100M, which
+    # rejects big files with an HTTP/2 stream error). Keep in sync with the PHP
+    # post/upload limits and Caddy's request_body max_size.
+    NGINX_CLIENT_MAX_BODY_SIZE: "560M"
   restart: unless-stopped
-  # NOTE: a fully read-only root filesystem is NOT used — the entrypoint warms the
-  # Laravel caches (bootstrap/cache) and FrankenPHP/Caddy writes state to /data +
-  # /config, and the per-service PHP_MEMORY_LIMIT override writes a conf.d ini.
-  # The container is hardened instead via non-root (www-data, uid 82 — the image
-  # runs FrankenPHP directly as this user, no root/su-exec), cap_drop:[ALL] and
-  # no-new-privileges.
+  # NOTE: a fully read-only root filesystem is NOT used — the serversideup base
+  # renders /etc/nginx/nginx.conf from a template at boot (entrypoint
+  # 10-init-webserver-config.sh), which fails on a read-only /etc; S6_READ_ONLY_
+  # ROOT only redirects s6's own /run state, not that write. The container is
+  # already hardened via non-root (www-data), cap_drop:[ALL] and no-new-privileges.
   security_opt:
     - no-new-privileges:true
-  # The process runs as non-root www-data the whole time (no root→www-data
-  # su-exec), so it holds no effective capabilities regardless — drop them all.
+  # Drop ALL Linux capabilities, then add back only what the serversideup base
+  # needs to su-exec from root down to www-data and fix file ownership. Verified
+  # to boot cleanly; blocks NET_RAW (ARP spoofing) and every other unused cap.
   cap_drop:
     - ALL
+  cap_add:
+    - CHOWN
+    - SETUID
+    - SETGID
+    - DAC_OVERRIDE
+    - FOWNER
+    - KILL
   depends_on:
     db:
       condition: service_healthy
@@ -74,9 +61,10 @@ x-app-image: &app-image
     - internal
   volumes:
     - app-storage:/var/www/html/storage/app
-    # A size-capped RAM tmpfs for /tmp. Heavy image scratch goes to the storage
-    # volume via TMPDIR/MAGICK_TMPDIR above — this stays small for any
-    # remaining incidental temp use.
+    # The /gallery/process transform decrypts each original to the system temp
+    # dir before deriving renditions and unlinking it. Back that dir with a
+    # size-capped tmpfs so the plaintext lives only in RAM and never lands on the
+    # container's writable layer (crash/backup/forensic recovery of ZK content).
     - type: tmpfs
       target: /tmp
       tmpfs:
@@ -89,35 +77,22 @@ services:
     # prevents races); worker/scheduler skip it.
     environment:
       # Repeated from the x-app-image anchor: an explicit `environment:` here
-      # REPLACES (does not merge with) the anchor's, so anything the web app needs
-      # from the anchor must be restated or it is lost (e.g. the IMDS opt-out that
-      # keeps S3 calls from hanging).
+      # overrides (not merges with) the anchor's, so the IMDS opt-out must be
+      # restated or the web app would lose it and hang on S3 access.
       AWS_EC2_METADATA_DISABLED: "true"
-      # Migrations + cache warming run in the FrankenPHP entrypoint when the
-      # command is the octane server (this service only); worker/scheduler skip it.
-      # FrankenPHP has no nginx, so the old NGINX_*/AUTORUN_* serversideup env is gone.
-      # Image + PHP scratch on the roomy storage volume, NOT the small RAM /tmp
-      # tmpfs (a large HEIC decode disk-caches hundreds of MB and would fill it →
-      # thumbnail 404). An explicit environment: block REPLACES the anchor's, so
-      # these must be restated here.
-      TMPDIR: /var/www/html/storage/app/imgtmp
-      TMP: /var/www/html/storage/app/imgtmp
-      MAGICK_TMPDIR: /var/www/html/storage/app/imgtmp
-      MAGICK_TEMPORARY_PATH: /var/www/html/storage/app/imgtmp
+      AUTORUN_ENABLED: "true"
+      AUTORUN_LARAVEL_MIGRATION: "true"
+      AUTORUN_LARAVEL_STORAGE_LINK: "true"
+      AUTORUN_LARAVEL_CONFIG_CACHE: "true"
+      AUTORUN_LARAVEL_ROUTE_CACHE: "true"
+      AUTORUN_LARAVEL_VIEW_CACHE: "true"
+      AUTORUN_LARAVEL_EVENT_CACHE: "true"
     ports:
-      # Bind host is configurable: default 127.0.0.1 (prod sits behind Caddy on the
-      # host loopback). A LAN-only preview box sets APP_BIND=0.0.0.0 in .env to
-      # expose the port directly — no compose edit needed (a local edit would abort
-      # every `git checkout` deploy).
-      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8300}:8080"
+      - "127.0.0.1:${APP_PORT:-8300}:8080"
     deploy:
       resources:
         limits:
-          # Hard ceiling for the web app (FrankenPHP + its worker processes).
-          # CPU is a throttle (never OOM-kills) — a high, env-overridable
-          # default so it only bites a runaway, keeping one service from
-          # starving the host.
-          cpus: "${APP_CPU_LIMIT:-4}"
+          # Hard ceiling for the web app (nginx + php-fpm children).
           memory: ${APP_MEMORY_LIMIT:-8g}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/up"]
@@ -131,54 +106,13 @@ services:
   # stay within ~7.5g. queue:work also self-restarts past its own memory bound.
   worker:
     <<: *app-image
-    # --timeout must be >= RunBackupJob::$timeout (3600s) so a long backup is
-    # governed by the job's own timeout, not force-killed at 600s. --memory (the
-    # Laravel soft bound) is aligned with the higher PHP memory_limit below.
-    command: ["php", "/var/www/html/artisan", "queue:work", "--sleep=1", "--tries=3", "--max-time=3600", "--timeout=3660", "--memory=${WORKER_PHP_MEMORY:-2048}"]
-    # Overrides the anchor environment (an explicit block replaces the merged-in
-    # one), so repeat the anchor vars and raise PHP_MEMORY_LIMIT for the backup
-    # worker (PharData blob-archive builds are memory-hungry).
-    environment:
-      AWS_EC2_METADATA_DISABLED: "true"
-      PHP_MEMORY_LIMIT: "${WORKER_PHP_MEMORY_LIMIT:-2048M}"
-      TMPDIR: /var/www/html/storage/app/imgtmp
-      TMP: /var/www/html/storage/app/imgtmp
-      MAGICK_TMPDIR: /var/www/html/storage/app/imgtmp
-      MAGICK_TEMPORARY_PATH: /var/www/html/storage/app/imgtmp
+    command: ["php", "/var/www/html/artisan", "queue:work", "--sleep=1", "--tries=3", "--max-time=3600", "--timeout=600", "--memory=${WORKER_PHP_MEMORY:-512}"]
     deploy:
       # replicas is only applied when you don't pass --scale; keep 1 by default.
       replicas: ${WORKER_REPLICAS:-1}
       resources:
         limits:
-          cpus: "${WORKER_CPU_LIMIT:-2}"
-          memory: ${WORKER_MEMORY_LIMIT:-2g}
-    healthcheck:
-      test: ["CMD-SHELL", "grep -la queue:work /proc/*/cmdline >/dev/null 2>&1 || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
-
-  # A worker of its own for interactive terminals, and that separation is the
-  # point. A terminal job holds a worker for as long as somebody is typing — up
-  # to half an hour. On the shared queue that would stall the probes, the
-  # reachability checks and the backups, so the feature would break the
-  # monitoring it sits next to in order to serve one shell.
-  #
-  # Not started by default: no terminal worker means terminal sessions never
-  # become ready, and the UI says so. Enable with --profile terminal.
-  terminal-worker:
-    <<: *app-image
-    profiles: ["terminal"]
-    # --timeout above RunServerTerminal::$timeout (1860s) so the job's own
-    # ceiling governs the session, not the worker's.
-    command: ["php", "/var/www/html/artisan", "queue:work", "--queue=terminal", "--sleep=1", "--tries=1", "--max-time=3600", "--timeout=1920"]
-    deploy:
-      replicas: ${TERMINAL_WORKER_REPLICAS:-1}
-      resources:
-        limits:
-          cpus: "${TERMINAL_WORKER_CPU_LIMIT:-1}"
-          memory: ${TERMINAL_WORKER_MEMORY_LIMIT:-512m}
+          memory: ${WORKER_MEMORY_LIMIT:-768m}
     healthcheck:
       test: ["CMD-SHELL", "grep -la queue:work /proc/*/cmdline >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -222,12 +156,6 @@ services:
     networks:
       - internal
     restart: unless-stopped
-    # NOTE: read_only rootfs is NOT used on Postgres — the official entrypoint
-    # writes runtime state OUTSIDE the data volume (the /var/run/postgresql
-    # socket dir + a postmaster PID/lock, and it can regenerate config on boot);
-    # a read-only root reliably breaks the cluster start, and this is the
-    # crown-jewel datastore. Hardened instead via non-root, cap_drop:[ALL],
-    # no-new-privileges, a secret-file password, and the internal-only network.
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -238,15 +166,6 @@ services:
       - SETGID
       - DAC_OVERRIDE
       - FOWNER
-    deploy:
-      resources:
-        limits:
-          # Generous, env-overridable ceilings: a bound so a runaway query can't
-          # exhaust host RAM/CPU and take the whole (internet-facing) box down,
-          # while staying well above a personal instance's working set so it
-          # never OOM-kills normal operation. Lower on a small box via env.
-          cpus: "${DB_CPU_LIMIT:-2}"
-          memory: ${DB_MEMORY_LIMIT:-4g}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-ledgerline} -d ${DB_DATABASE:-ledgerline}"]
       interval: 10s
@@ -263,11 +182,6 @@ services:
       - redis_password
     volumes:
       - valkey-data:/data
-    # NOTE: read_only root is NOT set here — Docker Compose cannot mount the
-    # `redis_password` secret into a read_only service ("cannot create secret in
-    # read-only service valkey: `file` is the sole supported option"), which aborts
-    # the whole `up`. Verified on deploy (v1.562.0). Compensated: non-root,
-    # cap_drop:[ALL], no-new-privileges, internal-only network, secret-file password.
     networks:
       - internal
     restart: unless-stopped
@@ -283,47 +197,11 @@ services:
       - SETUID
       - SETGID
       - DAC_OVERRIDE
-    deploy:
-      resources:
-        limits:
-          # Ceiling so a session/cache/queue-store blow-up can't take the host
-          # down; generous vs a two-user working set. Lower via env on a small
-          # box (ideally also set a valkey maxmemory + eviction policy).
-          cpus: "${VALKEY_CPU_LIMIT:-1}"
-          memory: ${VALKEY_MEMORY_LIMIT:-2g}
     healthcheck:
       test: ["CMD-SHELL", "valkey-cli -a \"$$(cat /run/secrets/redis_password)\" ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
-
-  # Bounded Docker control agent (profile-gated, opt-in). Holds the docker
-  # socket so the main app never has to; exposes ONLY a fixed allowlist of
-  # actions on this project's own compose services, gated by a shared token,
-  # reachable only on the internal network. See docker/agent/agent.py + the
-  # security register. The app talks to it at http://agent:9000.
-  agent:
-    image: docker:28-cli@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d
-    profiles: ["agent"]
-    command: ["sh", "-c", "apk add --no-cache python3 >/dev/null 2>&1 && exec python3 /agent/agent.py"]
-    environment:
-      AGENT_TOKEN: ${DOCKER_AGENT_TOKEN:-}
-      AGENT_PROJECT_DIR: /project
-      COMPOSE_PROFILES: agent,backup
-      # The project dir is mounted at /project, so compose would otherwise infer
-      # the project name "project" and not see/act on the real "ledgerline-*"
-      # containers. Pin it to the host project name.
-      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-ledgerline}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./docker/agent:/agent:ro
-      - .:/project:ro
-    working_dir: /project
-    networks:
-      - internal
-    restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
 
 networks:
   internal:
@@ -343,4 +221,3 @@ volumes:
   pgdata:
   valkey-data:
   app-storage:
-
