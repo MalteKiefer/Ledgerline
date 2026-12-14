@@ -7,6 +7,8 @@
   Verify each source before recording its success.
 
 * Read back and verify a single-source archive before deleting older backups.
+* Document protected branches and record independent review, scheduled backup
+  and recovery evidence against the exact release candidate.
 
 * Use the current PHPUnit option to keep isolated restore runs out of test history.
 

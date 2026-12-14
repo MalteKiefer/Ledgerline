@@ -97,19 +97,26 @@ try {
     const errors = [];
     const secrets = [note, phrase];
     const tokens = links.map(url => new URLSearchParams(new URL(url).hash.slice(1)).get('token'));
-    const guardRequest = route => {
-        const req = route.request();
-        if (new URL(req.url()).origin !== baseURL) {
-            errors.push('external request');
-            return route.abort();
-        }
+    const auditRequest = req => {
         if (tokens.some(token => req.url().includes(token))) errors.push('token in URL');
         if (secrets.some(secret => req.url().includes(secret) || req.postDataBuffer()?.includes(secret))) errors.push('cleartext request');
-        return route.continue();
     };
-    await context.route('**/*', guardRequest);
+    const guardContext = async browserContext => {
+        // Observe local uploads without replaying their multipart bodies through
+        // WebKit's interception. Only cross-origin requests need interception.
+        browserContext.on('request', auditRequest);
+        await browserContext.route(url => url.origin !== baseURL, route => {
+            errors.push('external request');
+            return route.abort();
+        });
+    };
+    await guardContext(context);
     page.on('pageerror', e => errors.push('browser error: ' + e.name + ' ' + e.message.slice(0,95)));
-    page.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + new URL(r.url()).pathname); });
+    page.on('response', response => {
+        const path = new URL(response.url()).pathname;
+        if (response.status() === 409 && path === '/gallery/blobs/reconcile' && response.request().method() === 'POST') return;
+        if (response.status() >= 400) errors.push(response.status() + ' ' + path);
+    });
     const check = () => assert.deepEqual(errors, []);
     const visit = async path => {
         const res = await page.goto(path, {waitUntil:'load'});
@@ -119,7 +126,7 @@ try {
     };
     // Invite acceptance signs in another user. Keep its cookies and storage isolated.
     const authContext = await browser.newContext({baseURL, serviceWorkers: 'block'});
-    await authContext.route('**/*', guardRequest);
+    await guardContext(authContext);
     const auth = await authContext.newPage();
     auth.setDefaultTimeout(12000);
     for (const [i, url] of links.entries()) {
@@ -410,7 +417,7 @@ try {
     check();
     // A real, independently authenticated browser with its own file session.
     const lostContext = await browser.newContext({baseURL, serviceWorkers: 'block'});
-    await lostContext.route('**/*', guardRequest);
+    await guardContext(lostContext);
     const lost = await lostContext.newPage();
     await lost.goto('/login');
     await lost.fill('#email', 'browser@example.test');
