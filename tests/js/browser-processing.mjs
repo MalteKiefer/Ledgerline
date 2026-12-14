@@ -16,7 +16,8 @@ export async function checkProcessing(page, visit, imagePath, secrets) {
         name, mimeType:'image/png', buffer,
     });
     console.log('Checking local image search and face detection');
-    await page.waitForFunction(() => window.LLGalleryStore.loaded);
+    await visit('/gallery');
+    await page.waitForFunction(() => window.LLGalleryStore?.loaded);
     const saved = page.waitForResponse(r => r.url().endsWith('/gallery/store') && r.request().method() === 'PUT');
     await upload(photo);
     assert((await saved).ok());
