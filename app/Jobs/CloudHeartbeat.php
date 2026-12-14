@@ -16,7 +16,9 @@ final class CloudHeartbeat implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
-    public int $uniqueFor = 3900;
+    // A worker from the previous release can fail before deserializing this
+    // job and releasing the lock. Retry within the three minute health window.
+    public int $uniqueFor = 90;
 
     public int $tries = 1;
 

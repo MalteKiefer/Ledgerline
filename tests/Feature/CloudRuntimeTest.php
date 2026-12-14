@@ -110,6 +110,20 @@ final class CloudRuntimeTest extends TestCase
         $this->artisan('cloud:monitor')->expectsOutput('FAIL worker')->expectsOutput('FAIL backup_worker')->assertFailed();
     }
 
+    public function test_lost_probe_is_replaced_before_the_heartbeat_expires(): void
+    {
+        config(['queue.default' => 'database', 'queue.backup_queue' => 'private-lane']);
+        Queue::fake();
+        $this->freezeTime();
+        CloudHeartbeat::dispatchChecks();
+        $this->travel(1)->minute();
+        CloudHeartbeat::dispatchChecks();
+        Queue::assertPushed(CloudHeartbeat::class, 2);
+        $this->travel(1)->minute();
+        CloudHeartbeat::dispatchChecks();
+        Queue::assertPushed(CloudHeartbeat::class, 4);
+    }
+
     public function test_monitor_does_not_count_synchronous_execution_as_worker_liveness(): void
     {
         config(['queue.default' => 'sync']);
