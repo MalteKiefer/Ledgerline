@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Exclude temporary account transfer leases from PostgreSQL and SQLite backups.
+
 * Prepare the 3.0.0 application and extension version. Device clients must
   follow OpenAPI for sensitive account operations and versioned shares.
 * Serve public album and file shares with the CSP build of Alpine. Restrict

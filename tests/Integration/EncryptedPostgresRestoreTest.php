@@ -25,6 +25,7 @@ use App\Services\Backup\BackupManager;
 use App\Services\Ops\SystemStatus;
 use App\Support\BlobRegistry;
 use App\Support\BlobWriteLock;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -137,6 +138,15 @@ final class EncryptedPostgresRestoreTest extends TestCase
                 $large[$key] = hash('sha256', $bytes);
             }
         }
+        $pendingOwner = User::factory()->admin()->create();
+        $this->actingAs($pendingOwner)->postJson('/vault', $seed['vault'])->assertCreated();
+        $run = $this->postJson(route('account.transfer.begin'), ['current_password' => 'password'])
+            ->assertCreated()->json('id');
+        $staged = $this->post(route('account.transfer.stage', [$run, 'files']), [
+            'file' => UploadedFile::fake()->createWithContent('blob.enc', base64_decode($seed['records']['files']['blob'], true)),
+        ], ['Accept' => 'application/json'])->assertCreated()->json('id');
+        $pendingRoot = $seed['modules']['todos']['root'];
+        $this->actingAs($user);
         $recovery = $seed['recovery'];
         unset($seed, $record, $bytes);
 
@@ -192,6 +202,18 @@ final class EncryptedPostgresRestoreTest extends TestCase
         config(['database.connections.pgsql' => $db]);
         DB::purge('pgsql');
         $this->assertSame($db['database'], DB::scalar('SELECT current_database()'));
+        $this->assertDatabaseCount('account_transfer_runs', 0);
+        $this->assertDatabaseCount('account_transfer_objects', 0);
+        $restored->assertMissing('files/'.$staged);
+        $this->actingAs(User::findOrFail($pendingOwner->id));
+        $this->postJson(route('account.transfer.receive', $run), [
+            'roots' => [[
+                'store' => 'store:todos', 'version' => 1, 'ciphertext' => $pendingRoot, 'history' => [],
+                'refs' => [['module' => 'files', 'ids' => [$staged]]],
+            ]],
+            'refs' => [['module' => 'files', 'ids' => [$staged]]], 'mail' => [],
+        ])->assertNotFound();
+        $this->assertDatabaseMissing('module_stores', ['user_id' => $pendingOwner->id]);
         $this->actingAs(User::findOrFail($user->id));
         $client = [
             'vault' => $this->getJson('/vault')->assertOk()->json(),

@@ -11,12 +11,19 @@ use Generator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 final class DatabaseSource implements BackupSource
 {
+    private const TRANSIENT_TRANSFER_TABLES = ['account_transfer_objects', 'account_transfer_runs'];
+
     public function build(): BackupArtifact
     {
-        return $this->artifact($this->dumpConnection());
+        $config = $this->dumpConnection();
+
+        return ($config['driver'] ?? null) === 'sqlite'
+            ? new BackupArtifact($this->streamSqliteSnapshot($config), 'sqlite.gz')
+            : $this->artifact($config);
     }
 
     /**
@@ -63,6 +70,34 @@ final class DatabaseSource implements BackupSource
      */
     private function withSqliteSnapshot(array $config, Closure $consume)
     {
+        $copy = $this->sqliteSnapshot($config);
+        [$snapshot, $path] = $copy->current();
+
+        return $consume($snapshot, new BackupArtifact($this->sqlite($path), 'sqlite.gz'));
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return Generator<int, string>
+     */
+    private function streamSqliteSnapshot(array $config): Generator
+    {
+        foreach ($this->sqliteSnapshot($config) as [, $path]) {
+            yield from $this->sqlite($path);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return Generator<int, array{ConnectionInterface, string}>
+     */
+    private function sqliteSnapshot(array $config): Generator
+    {
+        $database = $config['database'] ?? null;
+        if (! is_string($database) || ! is_file($database)) {
+            throw new BackupFailure('SQLite database file not found.');
+        }
+
         $path = tempnam(sys_get_temp_dir(), 'ledgerline-db-');
         if ($path === false) {
             throw new BackupFailure('Could not allocate a SQLite snapshot.');
@@ -75,10 +110,25 @@ final class DatabaseSource implements BackupSource
             } finally {
                 DB::purge('backup-source');
             }
-            $config['database'] = $path;
+            $config = array_replace(array_diff_key($config, array_flip(['url', 'read', 'write'])), [
+                'database' => $path,
+                'journal_mode' => 'delete',
+            ]);
             $snapshot = DB::connectUsing('backup-snapshot', $config);
             try {
-                return $consume($snapshot, $this->artifact($config));
+                // Pending ciphertext is absent from the ownership snapshot. Keep
+                // the staging schema, but prevent restoring stale run state.
+                $snapshot->statement('PRAGMA secure_delete = ON');
+                $schema = Schema::connection('backup-snapshot');
+                $snapshot->transaction(function () use ($snapshot, $schema): void {
+                    foreach (self::TRANSIENT_TRANSFER_TABLES as $table) {
+                        if ($schema->hasTable($table)) {
+                            $snapshot->table($table)->delete();
+                        }
+                    }
+                });
+
+                yield [$snapshot, $path];
             } finally {
                 DB::purge('backup-snapshot');
             }
@@ -110,15 +160,17 @@ final class DatabaseSource implements BackupSource
         if (! is_string($database) || $database === '') {
             throw new BackupFailure('Missing database name.');
         }
-        if ($driver === 'sqlite') {
-            return new BackupArtifact($this->sqlite($database), 'sqlite.gz');
-        }
         if (! in_array($driver, ['pgsql', 'mysql', 'mariadb'], true)) {
             throw new BackupFailure('Unsupported database driver.');
         }
 
         $pg = $driver === 'pgsql';
         $command = $pg ? ['pg_dump', '--no-owner', '--no-acl', '--no-password'] : ['mysqldump', '--single-transaction', '--quick'];
+        if ($pg) {
+            foreach (self::TRANSIENT_TRANSFER_TABLES as $table) {
+                $command[] = '--exclude-table-data=*.'.$table;
+            }
+        }
         foreach (['host' => 'host', 'port' => 'port', 'username' => $pg ? 'username' : 'user'] as $field => $flag) {
             $value = $config[$field] ?? null;
             if (is_scalar($value) && (string) $value !== '') {
