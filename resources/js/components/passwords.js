@@ -1450,33 +1450,38 @@ export default (config = {}, labels = {}) => ({
         if (! vaultId) return;
         const vkBytes = this._sharedKeys && this._sharedKeys[vaultId];
         if (! vkBytes) { window.llToast(labels.saveFailed || ''); return; }
+        const active = () => this.$store.vault.unlocked && this._sharedKeys[vaultId] === vkBytes;
+        if (!active()) return;
         this.rotatingKeys = true;
         try {
-            // Generate a new vault key for forward secrecy.
-            const newVkB64 = await VaultShareCrypto.newVaultKey();
-            const newVkBytes = Uint8Array.from(atob(newVkB64), (c) => c.charCodeAt(0));
+            const expectedVersion = this._sharedVersion[vaultId] ?? 0;
+            const vault = this.sharedVaults.find((candidate) => candidate.id === vaultId);
+            const items = this.sharedItems[vaultId];
+            if (!items) throw new Error('Shared vault is not loaded');
+            const manifest = jsonClone({ name: vault?.name ?? '', items });
             // Remaining members, including pending invitations.
             const remaining = this.managingVaultMembers.filter(
                 (m) => m.id !== memberId && ['active', 'pending'].includes(m.status),
             );
+            // Generate a new vault key for forward secrecy.
+            const newVkB64 = await VaultShareCrypto.newVaultKey();
+            const newVkBytes = Uint8Array.from(atob(newVkB64), (c) => c.charCodeAt(0));
             // Re-wrap the new vault key for each remaining member.
             await VaultShareCrypto.verifyMembers(remaining);
             const members = await Promise.all(remaining.map(async (m) => ({
                 user_id: m.user_id,
                 wrapped_vault_key: await VaultShareCrypto.wrapVaultKeyFor(newVkB64, m.public_key, m.mlkem_public_key),
             })));
-            // Seal the current manifest under the new key.
-            const vault = this.sharedVaults.find((sv) => sv.id === vaultId);
-            const manifest = { name: vault ? vault.name : '', items: this.sharedItems[vaultId] || [] };
             const sealed = await VaultShareCrypto.sealVaultManifest(manifest, newVkBytes);
-            const expectedVersion = this._sharedVersion[vaultId] ?? 0;
+            if (!active()) return;
             const res = await fetch('/vaults/' + vaultId + '/rotate', {
                 method: 'POST',
                 headers: jsonHeaders(),
                 body: JSON.stringify({ sealed_manifest: sealed, expected_version: expectedVersion, members, remove_member_id: memberId }),
             });
+            if (!active()) return;
             if (res.status === 409) {
-                // Version conflict: reload vault state and retry once.
+                // Version conflict: reload vault state and let the caller retry.
                 await this._loadSharedVaults();
                 this.managingVaultMembers = await apiRequest('GET', `/vaults/${vaultId}/members`);
                 window.llToast(labels.saveConflict || '');
@@ -1484,6 +1489,7 @@ export default (config = {}, labels = {}) => ({
             }
             if (! res.ok) { window.llToast(labels.saveFailed || ''); return; }
             const { version } = await res.json();
+            if (!active()) return;
             // Update in-memory state with the new key and version.
             this._sharedKeys[vaultId] = newVkBytes;
             this._sharedVersion[vaultId] = version;

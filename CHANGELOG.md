@@ -16,6 +16,7 @@
   confirmation.
 * Preserve every remaining member's key wrap during shared vault rotation.
   Preserve pending invitations and reject invitations prepared for stale keys.
+  Rewrap documents and their retained file versions when rotating shared folders.
 
 * Guide device and account transfers in the profile. Export the private file tree locally and import supported password records directly from an encrypted Ledgerline export.
 
