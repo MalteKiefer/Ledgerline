@@ -56,3 +56,9 @@ docs/superpowers/
 
 # Stray local SQLite dev DB (prod uses PostgreSQL) — never track
 /ledgerline
+
+# Local analysis and handover
+graphify-out/
+HANDOVER.md
+/extension/node_modules/
+/lang/php_*.json
