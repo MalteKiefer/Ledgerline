@@ -4,7 +4,7 @@ name: Security scan
 # pushes, PRs, and weekly so new CVEs against pinned versions surface promptly.
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, "codex/zk-*", codex/zero-knowledge-v1.539.79]
   pull_request:
   workflow_dispatch:
   schedule:
@@ -19,9 +19,6 @@ concurrency:
 
 jobs:
   audit:
-    defaults:
-      run:
-        working-directory: backend
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -52,51 +49,35 @@ jobs:
         continue-on-error: true
         run: composer rector
 
-      - name: Composer SBOM
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: npm audit (runtime deps)
+        run: |
+          npm ci --no-audit --no-fund
+          npm audit --omit=dev
+
+      # CycloneDX SBOMs (one per build, uploaded as artifacts). Complements the
+      # SPDX SBOM emitted by the trivy job. Composer plugin + npm tool pinned.
+      - name: Generate SBOM (CycloneDX, Composer)
         if: always()
         run: composer CycloneDX:make-sbom --output-format=JSON --output-file=sbom.composer.cdx.json --spec-version=1.6 --validate
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Generate SBOM (CycloneDX, npm)
         if: always()
-        with:
-          name: composer-cyclonedx
-          path: backend/sbom.composer.cdx.json
-          if-no-files-found: error
+        run: npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --spec-version 1.6 --output-format JSON --output-file sbom.npm.cdx.json
 
-  frontend-audit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: yarn
-          cache-dependency-path: frontend/yarn.lock
-      - run: yarn install --frozen-lockfile --non-interactive --ignore-scripts
-      - run: yarn audit --registry https://registry.npmjs.org
-      - name: Generate CycloneDX from the exact Yarn lockfile
+      - name: Upload CycloneDX SBOM artifacts
         if: always()
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          version: v0.77.0
-          scan-type: fs
-          scan-ref: frontend
-          format: cyclonedx
-          output: frontend/sbom.npm.cdx.json
-        env:
-          TRIVY_INCLUDE_DEV_DEPS: "true"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: frontend-cyclonedx
-          path: frontend/sbom.npm.cdx.json
-          if-no-files-found: error
+          name: sbom-cyclonedx
+          path: |
+            sbom.composer.cdx.json
+            sbom.npm.cdx.json
 
   secrets:
     runs-on: ubuntu-latest
@@ -108,11 +89,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # The only excluded fingerprint is the static, unprotected FilesCryptoTest
+      # fixture from 13ee8a9d on the finance branch. Keep scanning the file itself.
       - name: gitleaks (secret scan, blocking)
         run: |
           docker run --rm -v "$PWD:/repo" \
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            detect --source=/repo --redact --no-banner
+            detect --source=/repo --gitleaks-ignore-path=/repo/.gitleaksignore --redact --no-banner
 
   trivy:
     permissions:

@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Http\Middleware\SecurityHeaders;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+final class SecurityHeadersTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_hardening_headers_are_always_present(): void
+    {
+        $response = $this->get('/');
+
+        $response->assertHeader('X-Content-Type-Options', 'nosniff');
+        $response->assertHeader('X-Frame-Options', 'DENY');
+        $response->assertHeader('Referrer-Policy', 'no-referrer');
+        $response->assertHeader('X-DNS-Prefetch-Control', 'off');
+    }
+
+    public function test_csp_is_sent_outside_local_and_locks_down_the_shell(): void
+    {
+        // The test environment is not 'local', so the CSP is applied.
+        $csp = $this->get('/')->headers->get('Content-Security-Policy');
+
+        $this->assertNotNull($csp);
+        $this->assertStringContainsString("default-src 'self'", $csp);
+        $this->assertStringContainsString("frame-ancestors 'none'", $csp);
+        // object-src allows blob: (in-app PDF viewer) but no remote plugins.
+        $this->assertStringContainsString('object-src blob:', $csp);
+        // Alpine needs 'unsafe-eval'; there are no inline scripts so
+        // 'unsafe-inline' is gone from script-src. Cross-origin scripts stay
+        // forbidden ('self' only).
+        $this->assertStringContainsString("script-src 'self' 'unsafe-eval'", $csp);
+        $scriptSrc = collect(explode('; ', $csp))->first(fn ($d) => str_starts_with($d, 'script-src'));
+        $this->assertStringNotContainsString("'unsafe-inline'", (string) $scriptSrc);
+        $this->assertStringNotContainsString('script-src https:', $csp);
+    }
+
+    public function test_only_map_views_allow_street_tiles_and_only_explore_allows_place_search(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+        $policy = $this->get('/explore')->assertOk()->headers->get('Content-Security-Policy');
+        $this->assertIsString($policy);
+        $this->assertStringContainsString("img-src 'self' data: blob: https://tile.openstreetmap.org;", $policy);
+        $this->assertSame(1, substr_count($policy, 'tile.openstreetmap.org'));
+        $this->assertStringContainsString("connect-src 'self' https://photon.komoot.io/api/;", $policy);
+        $this->assertSame(1, substr_count($policy, 'photon.komoot.io'));
+        $gallery = (string) $this->get('/gallery')->headers->get('Content-Security-Policy');
+        $this->assertStringContainsString("img-src 'self' data: blob: https://tile.openstreetmap.org;", $gallery);
+        $this->assertStringNotContainsString('tile.openstreetmap.org', (string) $this->get('/files')->headers->get('Content-Security-Policy'));
+        $this->assertStringNotContainsString('photon.komoot.io', $gallery);
+    }
+
+    public function test_only_html_opts_out_of_edge_transformations(): void
+    {
+        $html = $this->get('/login')->assertOk();
+        $this->assertTrue($html->headers->hasCacheControlDirective('no-transform'));
+        $this->assertTrue($html->headers->hasCacheControlDirective('private'));
+
+        $json = (new SecurityHeaders)->handle(request(), fn () => response()->json([]));
+        $this->assertFalse($json->headers->hasCacheControlDirective('no-transform'));
+    }
+
+    public function test_stricter_blob_sandbox_is_not_replaced_by_the_app_policy(): void
+    {
+        $policy = "default-src 'none'; sandbox";
+        $result = (new SecurityHeaders)->handle(request(), fn () => response('', 200, ['Content-Security-Policy' => $policy]));
+
+        $this->assertSame($policy, $result->headers->get('Content-Security-Policy'));
+    }
+
+    public function test_hsts_is_sent_only_when_secure_cookies_are_configured(): void
+    {
+        $this->assertNull($this->get('/')->headers->get('Strict-Transport-Security'));
+
+        config(['session.secure' => true]);
+        $this->get('/')->assertHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+    }
+}

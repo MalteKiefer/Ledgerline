@@ -27,8 +27,5 @@ db-snapshots/
 secrets/
 .env
 .env.*
-
-yarn.lock
-frontend/coverage/
-backend/public/build/
-backend/lang/php_*.json
+public/face-models/
+public/clip/
