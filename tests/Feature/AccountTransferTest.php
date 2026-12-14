@@ -255,6 +255,22 @@ final class AccountTransferTest extends TestCase
         $this->getJson(route('account.transfer.status', $run))->assertJsonPath('state', 'pending');
     }
 
+    public function test_erasure_blocks_new_transfer_bytes_and_publication(): void
+    {
+        Storage::fake(config('files.disk'));
+        $owner = $this->setUpVault();
+        $run = $this->begin();
+        User::query()->whereKey($owner->id)->update(['purge_started_at' => now()]);
+
+        $this->post(route('account.transfer.stage', [$run, 'files']), [
+            'file' => self::sealedUpload(1),
+        ], ['Accept' => 'application/json'])->assertConflict();
+        $this->postJson(route('account.transfer.receive', $run), $this->transfer())->assertConflict();
+        $this->postJson(route('account.transfer.begin'), ['current_password' => 'password'])->assertConflict();
+        $this->assertDatabaseCount('account_transfer_objects', 0);
+        $this->assertDatabaseCount('module_stores', 0);
+    }
+
     private function begin(): string
     {
         $id = $this->postJson(route('account.transfer.begin'), ['current_password' => 'password'])

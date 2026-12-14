@@ -38,8 +38,8 @@ async function checkPublicLinkHandoff(browser, baseURL, source, target, password
     await receive.locator('[data-field=current_password]').fill(password);
     const finished = target.waitForResponse(response => response.url().endsWith('/advance') && response.request().method() === 'POST');
     await receive.locator('button[type=submit]').click();
-    const result = await finished;
-    assert(result.ok() && (await result.json()).state === 'completed', 'The destination account could not accept the link');
+    assert((await finished).ok(), 'The destination account could not accept the link');
+    await target.locator('code').filter({ hasText: token }).waitFor();
 
     const guest = await browser.newContext({ baseURL, serviceWorkers: 'block' });
     try {

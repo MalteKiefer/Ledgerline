@@ -158,6 +158,8 @@ export. For imported snapshots the server records the association between the
 opaque snapshot and its encrypted object IDs. Automatic and individual blob
 deletion keep those objects until the last corresponding snapshot is pruned.
 Full account removal still removes owned objects.
+Transfers lock and recheck the account before reserving, writing or publishing
+ciphertext, so no publication can run once account erasure has started.
 
 Database backup artifacts keep the transfer table schemas and omit
 staged transfer objects, active runs and cached receipts. Published roots,

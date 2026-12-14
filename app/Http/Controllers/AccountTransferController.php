@@ -78,6 +78,7 @@ final class AccountTransferController extends Controller
     public function snapshot(Request $request): JsonResponse
     {
         $user = $this->requireUser($request);
+        abort_if($user->getAttribute('purge_started_at') !== null, 409);
         $owner = $user->id;
         $bytes = $this->rootBytes(ModuleStore::query()->where('user_id', $owner))
             + $this->rootBytes(StoreHistory::query()->where('user_id', $owner));
@@ -154,7 +155,7 @@ final class AccountTransferController extends Controller
         $owner = $this->requireUser($request)->id;
         abort_unless(Vault::current() !== null, 409);
         $run = DB::transaction(function () use ($owner): AccountTransferRun {
-            User::query()->whereKey($owner)->lockForUpdate()->firstOrFail();
+            $this->lockActiveUser($owner);
             $this->assertEmpty($owner);
             $prior = AccountTransferRun::query()->where('user_id', $owner)->lockForUpdate()->first();
             if ($prior !== null) {
@@ -229,7 +230,8 @@ final class AccountTransferController extends Controller
         $id = $this->reserveObject($request, $user, $run, $module, $size)->blob;
         // The committed reservation protects the unowned object from sweeps
         // while the actual write is in flight. No quota ledger records exist yet.
-        DB::transaction(function () use ($request, $run, $module, $file, $id, $size): void {
+        DB::transaction(function () use ($request, $user, $run, $module, $file, $id, $size): void {
+            $this->authorizeStore($this->lockActiveUser($user->id), $module);
             $this->requirePending($this->run($request, $run, true));
             $disk = BlobStore::disk();
             $path = BlobRegistry::prefix($module);
@@ -249,7 +251,8 @@ final class AccountTransferController extends Controller
             'size' => ['required', 'integer:strict', 'min:'.(1 + AccountTransferMultipart::PART_BYTES), 'max:'.self::MAX_MULTIPART_BYTES],
         ]);
         $reservation = $this->reserveObject($request, $user, $run, $module, $request->integer('size'));
-        DB::transaction(function () use ($request, $run, $reservation): void {
+        DB::transaction(function () use ($request, $user, $module, $run, $reservation): void {
+            $this->authorizeStore($this->lockActiveUser($user->id), $module);
             $this->requirePending($this->run($request, $run, true));
             $reservation->forceFill(['multipart_upload_id' => AccountTransferMultipart::begin($reservation)])->saveOrFail();
         });
@@ -307,10 +310,11 @@ final class AccountTransferController extends Controller
 
     private function multipartObject(Request $request, string $run, string $id): AccountTransferObject
     {
+        $user = $this->lockActiveUser($this->requireUser($request)->id);
         $record = $this->run($request, $run, true);
         $this->requirePending($record);
         $object = AccountTransferObject::query()->where('run_id', $run)->whereKey($id)->whereNotNull('multipart_upload_id')->firstOrFail();
-        $this->authorizeStore($this->requireUser($request), $object->module);
+        $this->authorizeStore($user, $object->module);
         $record->forceFill(['expires_at' => now()->addHour()])->saveOrFail();
 
         return $object;
@@ -319,7 +323,8 @@ final class AccountTransferController extends Controller
     private function reserveObject(Request $request, User $user, string $run, string $module, int $size): AccountTransferObject
     {
         return DB::transaction(function () use ($request, $run, $module, $user, $size): AccountTransferObject {
-            $lockedUser = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $lockedUser = $this->lockActiveUser($user->id);
+            $this->authorizeStore($lockedUser, $module);
             $record = $this->run($request, $run, true);
             $this->requirePending($record);
             $this->assertEmpty($user->id);
@@ -433,23 +438,22 @@ final class AccountTransferController extends Controller
         $mail = $data['mail'];
         $refs = $data['refs'];
         abort_if($roots === [] && $mail === [], 422);
-        abort_if($mail !== [] && ! $user->canModule('mail'), 403);
-        foreach ($roots as $root) {
-            $this->authorizeStore($user, $root['store']);
-        }
-        foreach ($refs as $entry) {
-            $this->authorizeStore($user, $entry['module']);
-        }
-
         // Include explore for tracks and contacts for gallery avatars. Match
         // normal write/reconcile locks so a reference cannot disappear at commit.
         $owner = $user->id;
         $write = fn (): array => DB::transaction(function () use ($request, $owner, $run, $roots, $refs, $mail): array {
-            $lockedUser = User::query()->whereKey($owner)->lockForUpdate()->firstOrFail();
+            $lockedUser = $this->lockActiveUser($owner);
             $record = $this->run($request, $run, true);
             if ($record->completed_at === null) {
                 $this->requirePending($record);
                 $this->assertEmpty($owner);
+                abort_if($mail !== [] && ! $lockedUser->canModule('mail'), 403);
+                foreach ($roots as $root) {
+                    $this->authorizeStore($lockedUser, $root['store']);
+                }
+                foreach ($refs as $entry) {
+                    $this->authorizeStore($lockedUser, $entry['module']);
+                }
                 $this->commit($lockedUser, $record, $roots, $refs, $mail);
                 $record->forceFill([
                     'completed_at' => now(), 'expires_at' => now()->addDay(), 'store_count' => count($roots), 'mail_count' => count($mail),
@@ -470,6 +474,14 @@ final class AccountTransferController extends Controller
         }
 
         return response()->json($receipt)->header('Cache-Control', 'private, no-store');
+    }
+
+    private function lockActiveUser(int $id): User
+    {
+        $user = User::query()->whereKey($id)->lockForUpdate()->firstOrFail();
+        abort_if($user->getAttribute('purge_started_at') !== null, 409);
+
+        return $user;
     }
 
     private function assertEmpty(int $owner): void
