@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Prepare the 3.0.0 application and extension version. Device clients must
+  follow OpenAPI for sensitive account operations and versioned shares.
+
 * Bound raw blob batches by bytes and time, and emit only complete frames.
 * Aggregate backup history in the database and briefly cache storage gauges.
 * Deliver calendar phone pushes on a retryable queue independently of the bell.

@@ -561,7 +561,7 @@ stack will not function without it; everything else has a working default.
 | `APP_KEY` | Laravel app key (`php artisan key:generate --show`). Encrypts sessions + a few server-side non-content values; **never** the user vault. | — | **yes** |
 | `APP_DEBUG` | Debug pages (leak stack traces, env, config). Keep `false` in prod. | `false` | no |
 | `APP_URL` | Public URL; must be HTTPS in production. | `http://localhost` | **yes** (prod) |
-| `APP_VERSION` | Reported app version. | `2.0.0` (repo value) | no |
+| `APP_VERSION` | Reported app version. | `3.0.0` (repo value) | no |
 | `APP_LOCALE` | Default UI locale (`en`, `de`, `ru`). | `en` | no |
 | `APP_FALLBACK_LOCALE` | Locale used when a key is missing. | `en` | no |
 | `APP_FAKER_LOCALE` | Faker locale (dev/tests only). | `en_US` | no |
