@@ -15,6 +15,43 @@ the Alpine unsafe-eval exception at each release. Compare the deployed
 application and isolated download headers against SecurityHeadersTest. Verify
 the approved inline script hash and the separate restrictive download policy.
 
+The `main` and `develop` branch rules require a pull request, verified
+signatures, resolution of review threads and green GitHub Actions checks
+(`test`, `audit`, `secrets` and `trivy`). They block branch deletion and
+force pushes. The branch checks establish the CI result for the candidate.
+The release approver records the production evidence separately.
+
+Keep one private evidence record per candidate:
+
+| Area | Evidence to record |
+| --- | --- |
+| Candidate | Full commit SHA, release or image digest, environment and deployment ID, CI run URLs, UTC timestamps |
+| Independent cryptography review | Reviewer and independence, signed report location and verification result, reviewed commit, scope, unresolved issues and dispositions |
+| Backup run | Synthetic dataset size, object count per source, scheduled start, verified completion, runtime, backup worker identity and both storage access checks |
+| Recovery targets | Approved recovery time objective and recovery point objective, approving owner and date |
+| Restore exercise | Verified generation ID and age, incident reference time, latest recovered committed write, time at which the restored service is available for writes, passphrase and recovery-code results on separate fresh clients |
+| Decision | Approver, date, exact candidate and remaining production blockers |
+
+Measure recovery time from the start of the exercise to readiness for writes.
+Measure recovery point loss from the exercise's incident reference time to the
+latest recovered committed write. Compare both against the approved targets.
+Include the oldest promised generation and exercise the real worker and
+storage classes. A green local restore and a successful Cloud service probe
+are useful supporting evidence. Record any missing approval or full exercise
+as pending, and keep the evidence free of secrets and personal data.
+## Sensitive account actions
+
+Confirm the account password before deleting an account, replacing personal
+vault wraps, managing device API two-factor enrollment or mutating users through
+the admin API. Send the credential in the request body only. The browser uses
+a recent password confirmation for Fortify two-factor settings and admin user
+management. Never send the vault passphrase or recovery code to verify the
+account password. Active TOTP secrets cannot be fetched through the device API.
+
+Changing shared vault membership must keep the agreed manifest version and all
+remaining active and pending members' wraps consistent. On a conflict, refresh
+the member list and the sealed state and prepare new wraps before retrying.
+
 ## Lost device
 
 Revoke sessions and tokens, remove device trust, reset account credentials
@@ -25,6 +62,13 @@ to a fresh independently keyed vault. Prior copies remain readable to holders
 of the original key.
 
 ## Recovery
+
+A complete backup uses the same database snapshot for the dump and its
+expected object inventory. PostgreSQL exports the snapshot to pg_dump.
+SQLite uses a transactionally consistent temporary image. A blob deleted
+before the worker can copy it fails the generation if no valid mirrored
+copy is available. The worker leaves the prior generation in place.
+Single-source archives are also read back and verified before retention.
 
 Backup workers need pdo_sqlite and writable temporary space for disposable
 object metadata. Record approved recovery time and maximum tolerable loss
@@ -53,3 +97,13 @@ pending.
 
 Document each provider, approved expiry and observed deletion separately.
 Do not use production coordinates, user records or secrets for these checks.
+
+Gallery ZIP exports decrypt on the unlocked device and contain plaintext originals.
+The browser keeps the archive within its size limits and discards it if an original is unavailable.
+
+Profile transfer guidance distinguishes signing in to the same vault from moving
+supported module data into a different vault. File and gallery ZIP exports are
+plaintext. The supported password import opens an independently protected
+Ledgerline export in the browser and saves the records into the destination
+vault. Shared content, passkeys in password exports and account credentials
+are not silently migrated.

@@ -995,9 +995,15 @@ export default (labels = {}) => ({
         try {
             const vkBytes = this._sharedKeys[d.vaultId];
             if (!vkBytes) { d.notice = this.labels.share_failed || ''; return; }
+            const expectedVersion = this._sharedVersion[d.vaultId] ?? 0;
             const vkB64 = btoa(String.fromCharCode(...new Uint8Array(vkBytes)));
             const wrapped = await VaultShareCrypto.wrapVaultKeyFor(vkB64, d.resolved.public_key, d.resolved.mlkem_public_key);
-            const res = await fetch(`/vaults/${d.vaultId}/members`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ user_id: d.resolved.user_id, role: this._svServerRole(d.role), wrapped_vault_key: wrapped, recipient_fingerprint: d.resolved.fingerprint }) });
+            const res = await fetch(`/vaults/${d.vaultId}/members`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ user_id: d.resolved.user_id, role: this._svServerRole(d.role), wrapped_vault_key: wrapped, recipient_fingerprint: d.resolved.fingerprint, expected_version: expectedVersion }) });
+            if (res.status === 409) {
+                await this._loadSharedCalendars();
+                d.notice = this.labels.share_conflict || '';
+                return;
+            }
             if (!res.ok) { d.notice = res.status === 422 ? (this.labels.share_already || '') : (this.labels.share_failed || ''); return; }
             d.notice = this.labels.share_sent || '';
             d.resolved = null; d.identifier = '';
@@ -1025,21 +1031,37 @@ export default (labels = {}) => ({
         const vaultId = this.managingVaultId;
         const vkBytes = this._sharedKeys[vaultId];
         if (!vaultId || !vkBytes) { window.llToast?.(this.labels.share_failed || ''); return; }
+        const active = () => this.$store.vault.unlocked && this._sharedKeys[vaultId] === vkBytes;
+        if (!active()) return;
         this.rotatingKeys = true;
         try {
+            const expectedVersion = this._sharedVersion[vaultId] ?? 0;
+            const calendar = this.sharedCals.find((candidate) => candidate.vaultId === vaultId);
+            const events = this.sharedEvents[vaultId];
+            if (!events) throw new Error('Shared calendar is not loaded');
+            const manifest = jsonClone({
+                name: calendar?.name ?? '', color: calendar?.color ?? CALENDAR_COLORS[6], events: this._svStrip(events),
+            });
+            const remaining = this.managingVaultMembers.filter((m) => m.id !== memberId && ['active', 'pending'].includes(m.status));
             const newVkB64 = await VaultShareCrypto.newVaultKey();
             const newVkBytes = Uint8Array.from(atob(newVkB64), (c) => c.charCodeAt(0));
-            const remaining = this.managingVaultMembers.filter((m) => m.id !== memberId && m.status === 'active' && m.public_key);
             await VaultShareCrypto.verifyMembers(remaining);
             const members = await Promise.all(remaining.map(async (m) => ({ user_id: m.user_id, wrapped_vault_key: await VaultShareCrypto.wrapVaultKeyFor(newVkB64, m.public_key, m.mlkem_public_key) })));
-            const cal = this.sharedCals.find((c) => c.vaultId === vaultId);
-            const manifest = { name: cal ? cal.name : '', color: cal ? cal.color : CALENDAR_COLORS[6], events: this._svStrip(this.sharedEvents[vaultId] || []) };
             const sealed = await VaultShareCrypto.sealVaultManifest(manifest, newVkBytes);
-            const res = await fetch(`/vaults/${vaultId}/rotate`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ sealed_manifest: sealed, expected_version: this._sharedVersion[vaultId] ?? 0, members, remove_member_id: memberId }) });
-            if (res.status === 409) { await this._loadSharedCalendars(); window.llToast?.(this.labels.share_conflict || ''); return; }
+            if (!active()) return;
+            const res = await fetch(`/vaults/${vaultId}/rotate`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ sealed_manifest: sealed, expected_version: expectedVersion, members, remove_member_id: memberId }) });
+            if (!active()) return;
+            if (res.status === 409) {
+                await this._loadSharedCalendars();
+                this.managingVaultMembers = await apiRequest('GET', `/vaults/${vaultId}/members`);
+                window.llToast?.(this.labels.share_conflict || '');
+                return;
+            }
             if (!res.ok) { window.llToast?.(this.labels.share_failed || ''); return; }
+            const { version } = await res.json();
+            if (!active()) return;
             this._sharedKeys[vaultId] = newVkBytes;
-            this._sharedVersion[vaultId] = (await res.json()).version;
+            this._sharedVersion[vaultId] = version;
             this.managingVaultMembers = this.managingVaultMembers.filter((m) => m.id !== memberId);
             window.llToast?.(this.labels.share_removed || '');
         } catch { window.llToast?.(this.labels.share_failed || ''); }

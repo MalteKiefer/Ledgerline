@@ -12,6 +12,7 @@ return [
     'change_title' => 'Tresorpassphrase ändern',
     'changed' => 'Tresorpassphrase geändert.',
     'create' => 'Einrichten',
+    'err_account_password' => 'Das Kontopasswort ist falsch.',
     'err_change' => 'Tresorpassphrase konnte nicht geändert werden. Prüfe deine aktuelle Tresorpassphrase.',
     'err_generic' => 'Etwas ist schiefgelaufen. Bitte erneut versuchen.',
     'err_mismatch' => 'Die Tresorpassphrasen stimmen nicht überein.',

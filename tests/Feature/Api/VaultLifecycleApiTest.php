@@ -56,11 +56,11 @@ class VaultLifecycleApiTest extends TestCase
         $this->assertIsInt($version);
 
         // Rotate with the current version → new version.
-        $this->putJson('/api/v1/vault', $this->vaultBody() + ['expected_version' => $version], $h)
+        $this->putJson('/api/v1/vault', $this->vaultBody() + ['expected_version' => $version, 'current_password' => 'password'], $h)
             ->assertOk()->assertJsonPath('version', $version + 1);
 
         // Stale rotate → 409.
-        $this->putJson('/api/v1/vault', $this->vaultBody() + ['expected_version' => $version], $h)
+        $this->putJson('/api/v1/vault', $this->vaultBody() + ['expected_version' => $version, 'current_password' => 'password'], $h)
             ->assertStatus(409)->assertJsonPath('error', 'version_conflict');
     }
 

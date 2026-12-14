@@ -72,6 +72,14 @@ final class BackupIndex implements Countable, IteratorAggregate
     }
 
     /** @return Generator<int, string> */
+    public function paths(string $stripPrefix = ''): Generator
+    {
+        foreach ($this as $path => $_) {
+            yield substr($path, strlen($stripPrefix));
+        }
+    }
+
+    /** @return Generator<int, string> */
     public function inventory(): Generator
     {
         yield "Ledgerline mirror v1\n";

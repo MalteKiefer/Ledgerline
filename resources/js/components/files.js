@@ -1985,23 +1985,31 @@ export default (config = {}, labels = {}) => ({
         });
     },
 
-    async downloadFolder(row) {
-        if (row.shared || this._isSharedContext() || this.dl.active) return;
+    async downloadFolder(row = null) {
+        if (row?.shared || this._isSharedContext() || this.dl.active || !this.$store.vault.unlocked) return;
+        if (window.LLFilesStore.degraded) { this.error = labels.downloadFailed; return; }
+        const session = fileText;
         const manifest = this.manifest;
         if (!await this.$store.confirm.ask(labels.zipWarning)) return;
-        const active = () => this.$store.vault.unlocked && this.manifest === manifest;
+        const active = () => this.$store.vault.unlocked && this.manifest === manifest && session === fileText;
         if (!active()) return;
         this.dl = { active: true, done: 0, total: 1 };
         try {
-            const tree = collectSubtree(manifest.folders, manifest.files, row.id);
+            const tree = collectSubtree(manifest.folders, manifest.files, row?.id ?? null);
+            if (!row && (tree.folders.length !== manifest.folders.length
+                || tree.files.filter(f => !f.trashed).length !== manifest.files.filter(f => !f.trashed).length)) {
+                throw new Error('Unreachable metadata');
+            }
             this.dl.total = tree.files.filter(f => !f.trashed).length || 1;
-            const archive = await folderArchive(tree, async file => {
+            const archive = await folderArchive(tree, async (file, remaining) => {
                 if (!active()) throw new Error('Locked');
-                const bytes = await this.fetchPlain(file);
+                if (!file.blob || !file.encFileKey) throw new Error('Missing original');
+                const bytes = await fetchDecrypt(config.rawBase, file.blob, file.encFileKey, Math.ceil(remaining * 1.25) + 65536);
+                if (!active()) throw new Error('Locked');
                 this.dl.done++;
                 return bytes;
             });
-            if (active()) saveBlobAs(archive, 'ledgerline-files.zip', 'application/zip');
+            if (active()) saveBlobAs(archive, row ? 'ledgerline-files.zip' : 'ledgerline-private-files.zip', 'application/zip');
         } catch (e) {
             if (active()) this.error = e.message === 'archive limit' ? labels.zipLimit : labels.downloadFailed;
         } finally { this.dl.active = false; }
@@ -2607,13 +2615,19 @@ export default (config = {}, labels = {}) => ({
         try {
             const vkBytes = this._folderKeys[d.vaultId];
             if (! vkBytes) { d.notice = labels.saveFailed || ''; return; }
+            const expectedVersion = this._folderVersion[d.vaultId] ?? 0;
             const vkB64 = btoa(String.fromCharCode(...new Uint8Array(vkBytes)));
             const wrapped = await VaultShareCrypto.wrapVaultKeyFor(vkB64, d.resolved.public_key, d.resolved.mlkem_public_key);
             const res = await fetch('/vaults/' + d.vaultId + '/members', {
                 method: 'POST',
                 headers: jsonHeaders(),
-                body: JSON.stringify({ user_id: d.resolved.user_id, role: this._clientToServerRole(d.role), wrapped_vault_key: wrapped, recipient_fingerprint: d.resolved.fingerprint }),
+                body: JSON.stringify({ user_id: d.resolved.user_id, role: this._clientToServerRole(d.role), wrapped_vault_key: wrapped, recipient_fingerprint: d.resolved.fingerprint, expected_version: expectedVersion }),
             });
+            if (res.status === 409) {
+                await this._loadSharedFolders();
+                d.notice = labels.saveConflict || '';
+                return;
+            }
             if (res.status === 422 || (res.status >= 300 && res.status < 500)) {
                 const body = await res.json().catch(() => ({}));
                 if (res.status === 422 && body && Object.keys(body).length) {
@@ -2678,7 +2692,7 @@ export default (config = {}, labels = {}) => ({
     },
 
     // Remove a member from a shared folder via atomic key rotation.
-    // Generates a new VK_folder, re-seals the tree for all remaining active members,
+    // Generates a new VK_folder, re-seals the tree for all remaining active and invited members,
     // and atomically replaces the sealed manifest + removes the revoked member.
     async removeFolderMember(memberId, _memberUserId) {
         if (! await this.$store.confirm.ask(labels.removeMemberConfirm || '')) return;
@@ -2686,43 +2700,63 @@ export default (config = {}, labels = {}) => ({
         if (! vaultId) return;
         const vkBytes = this._folderKeys && this._folderKeys[vaultId];
         if (! vkBytes) { window.llToast(labels.saveFailed || ''); return; }
+        const active = () => this.$store.vault.unlocked && this._folderKeys[vaultId] === vkBytes;
+        if (!active()) return;
         this.rotatingFolderKeys = true;
         try {
+            const expectedVersion = this._folderVersion[vaultId] ?? 0;
+            const folder = this.sharedFolders.find((candidate) => candidate.vaultId === vaultId);
+            const tree = this.sharedTree[vaultId];
+            if (!tree) throw new Error('Shared folder is not loaded');
+            const manifest = jsonClone({ name: folder?.name ?? '', folders: tree.folders, files: tree.files });
+            // Remaining members, including pending invitations.
+            const remaining = this.managingFolderVaultMembers.filter(
+                (m) => m.id !== memberId && ['active', 'pending'].includes(m.status),
+            );
             // Generate a new vault key for forward secrecy.
             const newVkB64 = await VaultShareCrypto.newVaultKey();
             const newVkBytes = Uint8Array.from(atob(newVkB64), (c) => c.charCodeAt(0));
-            // Remaining active members (exclude the one being removed).
-            const remaining = this.managingFolderVaultMembers.filter(
-                (m) => m.id !== memberId && m.status === 'active' && m.public_key,
-            );
             // Re-wrap the new vault key for each remaining member.
             await VaultShareCrypto.verifyMembers(remaining);
             const members = await Promise.all(remaining.map(async (m) => ({
                 user_id: m.user_id,
                 wrapped_vault_key: await VaultShareCrypto.wrapVaultKeyFor(newVkB64, m.public_key, m.mlkem_public_key),
             })));
-            // Re-seal the current folder tree under the new key.
-            const folder = this.sharedFolders.find((sf) => sf.vaultId === vaultId);
-            const tree = this.sharedTree[vaultId] || { folders: [], files: [] };
-            const manifest = { name: folder ? folder.name : '', folders: tree.folders || [], files: tree.files || [] };
+            // The folder manifest and each current or historical content-key wrap
+            // use the folder key. Rotate both layers before publishing the root.
+            for (const file of manifest.files) {
+                for (const version of [file, ...(file.versions ?? [])]) {
+                    if (!version.blob) continue;
+                    const rawKey = Vault.unwrapContentKeyWith(version.encFileKey, vkBytes);
+                    try {
+                        version.encFileKey = Vault.sealContentKeyWith(rawKey, newVkBytes);
+                    } finally {
+                        rawKey.fill(0);
+                    }
+                }
+            }
             const sealed = await VaultShareCrypto.sealVaultManifest(manifest, newVkBytes);
-            const expectedVersion = this._folderVersion[vaultId] ?? 0;
+            if (!active()) return;
             const res = await fetch('/vaults/' + vaultId + '/rotate', {
                 method: 'POST',
                 headers: jsonHeaders(),
                 body: JSON.stringify({ sealed_manifest: sealed, expected_version: expectedVersion, members, remove_member_id: memberId }),
             });
+            if (!active()) return;
             if (res.status === 409) {
                 // Version conflict: reload folder state and let the caller retry.
                 await this._loadSharedFolders();
+                this.managingFolderVaultMembers = await apiRequest('GET', `/vaults/${vaultId}/members`);
                 window.llToast(labels.saveConflict || '');
                 return;
             }
             if (! res.ok) { window.llToast(labels.saveFailed || ''); return; }
             const { version } = await res.json();
+            if (!active()) return;
             // Update in-memory state with the new key and version.
             this._folderKeys[vaultId] = newVkBytes;
             this._folderVersion[vaultId] = version;
+            this.sharedTree[vaultId] = { folders: manifest.folders, files: manifest.files };
             this.managingFolderVaultMembers = this.managingFolderVaultMembers.filter((m) => m.id !== memberId);
             window.llToast(labels.memberRemoved || '');
         } catch (_e) {

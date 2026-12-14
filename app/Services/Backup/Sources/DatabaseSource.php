@@ -6,22 +6,106 @@ namespace App\Services\Backup\Sources;
 
 use App\Services\Backup\BackupArtifact;
 use App\Services\Backup\BackupFailure;
+use Closure;
 use Generator;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\ConfigurationUrlParser;
+use Illuminate\Support\Facades\DB;
 
 final class DatabaseSource implements BackupSource
 {
     public function build(): BackupArtifact
     {
+        return $this->artifact($this->dumpConnection());
+    }
+
+    /**
+     * Inspect the ownership ledgers and stream the dump from the same commit
+     * boundary. Keep the primary connection free for progress and cancellation.
+     *
+     * @template T
+     *
+     * @param  Closure(ConnectionInterface, BackupArtifact): T  $consume
+     * @return T
+     */
+    public function withSnapshot(Closure $consume)
+    {
+        $config = $this->dumpConnection();
+        if (($config['driver'] ?? null) === 'sqlite') {
+            return $this->withSqliteSnapshot($config, $consume);
+        }
+        if (($config['driver'] ?? null) !== 'pgsql') {
+            throw new BackupFailure('Coherent all-source backups require PostgreSQL or SQLite.');
+        }
+
+        $snapshot = DB::connectUsing('backup-snapshot', $config);
+        try {
+            return $snapshot->transaction(function () use ($snapshot, $config, $consume) {
+                $snapshot->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+                $id = $snapshot->scalar('SELECT pg_export_snapshot()');
+                if (! is_string($id) || $id === '') {
+                    throw new BackupFailure('Could not export the database snapshot.');
+                }
+
+                return $consume($snapshot, $this->artifact($config, $id));
+            });
+        } finally {
+            DB::purge('backup-snapshot');
+        }
+    }
+
+    /**
+     * @template T
+     *
+     * @param  array<string, mixed>  $config
+     * @param  Closure(ConnectionInterface, BackupArtifact): T  $consume
+     * @return T
+     */
+    private function withSqliteSnapshot(array $config, Closure $consume)
+    {
+        $path = tempnam(sys_get_temp_dir(), 'ledgerline-db-');
+        if ($path === false) {
+            throw new BackupFailure('Could not allocate a SQLite snapshot.');
+        }
+        try {
+            // VACUUM INTO includes committed WAL data as well as the main file.
+            $source = DB::connectUsing('backup-source', $config);
+            try {
+                $source->statement('VACUUM INTO ?', [$path]);
+            } finally {
+                DB::purge('backup-source');
+            }
+            $config['database'] = $path;
+            $snapshot = DB::connectUsing('backup-snapshot', $config);
+            try {
+                return $consume($snapshot, $this->artifact($config));
+            } finally {
+                DB::purge('backup-snapshot');
+            }
+        } finally {
+            unlink($path);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function dumpConnection(): array
+    {
         $name = config('database.default');
         $config = $this->connection(is_string($name) ? $name : '');
-        $driver = $config['driver'] ?? null;
-        if ($driver === 'pgsql' && $name === 'pgsql' && config('database.connections.pgsql-unpooled') !== null) {
+        if (($config['driver'] ?? null) === 'pgsql' && $name === 'pgsql' && config('database.connections.pgsql-unpooled') !== null) {
             $config = $this->connection('pgsql-unpooled');
             if (($config['driver'] ?? null) !== 'pgsql') {
                 throw new BackupFailure('Invalid unpooled PostgreSQL connection.');
             }
         }
+
+        return $config;
+    }
+
+    /** @param  array<string, mixed>  $config */
+    private function artifact(array $config, ?string $snapshot = null): BackupArtifact
+    {
+        $driver = $config['driver'] ?? null;
         $database = $config['database'] ?? null;
         if (! is_string($database) || $database === '') {
             throw new BackupFailure('Missing database name.');
@@ -40,6 +124,9 @@ final class DatabaseSource implements BackupSource
             if (is_scalar($value) && (string) $value !== '') {
                 $command[] = '--'.$flag.'='.$value;
             }
+        }
+        if ($snapshot !== null) {
+            $command[] = '--snapshot='.$snapshot;
         }
         $command[] = '--';
         $command[] = $database;

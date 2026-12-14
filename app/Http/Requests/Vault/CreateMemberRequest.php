@@ -59,6 +59,7 @@ class CreateMemberRequest extends FormRequest
                 Rule::unique('shared_vault_members', 'user_id')
                     ->where('vault_id', $vault->id),
             ],
+            'expected_version' => ['required', 'integer', 'min:0'],
             'role' => ['required', 'string', Rule::in(VaultRole::values())],
             'wrapped_vault_key' => ['bail', 'required', 'string', 'max:2048', SealedPayload::MemberKey],
             'recipient_fingerprint' => ['nullable', 'string'],

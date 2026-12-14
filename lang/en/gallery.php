@@ -214,5 +214,7 @@ return [
     'share_err_bad_key' => 'This link’s key is invalid — the album cannot be decrypted.',
     'share_err_wrong_password' => 'Wrong password.',
     'download' => 'Download',
+    'bulk_download_failed' => 'The download could not be completed. No partial archive was saved.',
+    'zip_limit' => 'A ZIP can contain at most 128 MiB and 10,000 items. Select fewer photos or download a large original separately.',
     'download_failed' => 'Download failed.',
 ];

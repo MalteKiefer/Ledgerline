@@ -179,4 +179,5 @@ return [
     'folder_zip' => 'Originale als ZIP sichern',
     'zip_warning' => 'Die aktuellen Dateien dieses Ordners werden unverschlüsselt gespeichert. Papierkorb und frühere Versionen sind ausgeschlossen. Fortfahren?',
     'zip_limit' => 'Maximal 128 MiB und 10 000 Einträge. Bitte Unterordner oder einzelne Dateien laden.',
+    'export_private_files' => 'Private Dateien exportieren',
 ];

@@ -32,7 +32,7 @@ class InviteLinkTest extends TestCase
 
     public function test_admin_can_create_a_link_and_gets_the_url(): void
     {
-        $this->actingAs(User::factory()->admin()->create());
+        $this->actingAs(User::factory()->admin()->create())->withSession(['auth.password_confirmed_at' => time()]);
         $target = User::factory()->create();
 
         $this->post(route('settings.users.invite', $target), ['ttl_hours' => 24])
@@ -56,7 +56,7 @@ class InviteLinkTest extends TestCase
 
     public function test_an_invalid_ttl_is_rejected(): void
     {
-        $this->actingAs(User::factory()->admin()->create());
+        $this->actingAs(User::factory()->admin()->create())->withSession(['auth.password_confirmed_at' => time()]);
         $target = User::factory()->create();
         $this->post(route('settings.users.invite', $target), ['ttl_hours' => 5])->assertSessionHasErrors('ttl_hours');
     }

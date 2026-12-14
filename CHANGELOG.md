@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+* Use the database dump snapshot for every object inventory in a complete
+  backup. Keep the prior generation when an expected object cannot be copied.
+  Verify each source before recording its success.
+
+* Read back and verify a single-source archive before deleting older backups.
+* Document protected branches and record independent review, scheduled backup
+  and recovery evidence against the exact release candidate.
+* Require a fresh account password for personal vault passphrase changes, account
+  erasure, device API two-factor management and administrative user mutations.
+  Browser two-factor settings and administrative user management require recent
+  password confirmation. The device API serves enrollment QR data only until
+  confirmation.
+* Preserve every remaining member's key wrap during shared vault rotation.
+  Preserve pending invitations and reject invitations prepared for stale keys.
+  Rewrap documents and their retained file versions when rotating shared folders.
+
+* Guide device and account transfers in the profile. Export the private file tree locally and import supported password records directly from an encrypted Ledgerline export.
+
+* Save gallery selections as ZIP archives only when every selected original was retrieved. Cap ZIP downloads at 128 MiB and 10,000 entries.
+
 * Use the current PHPUnit option to keep isolated restore runs out of test history.
 
 * Wait for the calendar day grid to become visible before testing keyboard focus.

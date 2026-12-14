@@ -22,7 +22,7 @@ class AdminUserManagementTest extends TestCase
 
     public function test_admin_can_create_a_user_with_role_and_limits(): void
     {
-        $this->actingAs(User::factory()->admin()->create());
+        $this->actingAs(User::factory()->admin()->create())->withSession(['auth.password_confirmed_at' => time()]);
 
         $this->post(route('settings.users.store'), [
             'name' => 'Bob', 'email' => 'bob@example.com', 'role' => 'user',
@@ -49,7 +49,7 @@ class AdminUserManagementTest extends TestCase
     public function test_cannot_delete_the_last_admin_or_self(): void
     {
         $admin = User::factory()->admin()->create();
-        $this->actingAs($admin);
+        $this->actingAs($admin)->withSession(['auth.password_confirmed_at' => time()]);
 
         // last admin (also self)
         $this->delete(route('settings.users.destroy', $admin))->assertSessionHasErrors();
@@ -68,7 +68,7 @@ class AdminUserManagementTest extends TestCase
     public function test_cannot_demote_the_last_admin(): void
     {
         $admin = User::factory()->admin()->create();
-        $this->actingAs($admin)
+        $this->actingAs($admin)->withSession(['auth.password_confirmed_at' => time()])
             ->put(route('settings.users.update', $admin), ['name' => $admin->name, 'email' => $admin->email, 'role' => 'user'])
             ->assertSessionHasErrors('role');
         $this->assertTrue($admin->fresh()->isAdmin());
@@ -76,14 +76,14 @@ class AdminUserManagementTest extends TestCase
 
     public function test_registration_toggle(): void
     {
-        $this->actingAs(User::factory()->admin()->create());
+        $this->actingAs(User::factory()->admin()->create())->withSession(['auth.password_confirmed_at' => time()]);
         $this->post(route('settings.registration'), ['allow_registration' => '1'])->assertRedirect();
         $this->assertTrue(AppSettings::current()->allow_registration);
     }
 
     public function test_admin_can_reset_a_users_two_factor(): void
     {
-        $this->actingAs(User::factory()->admin()->create());
+        $this->actingAs(User::factory()->admin()->create())->withSession(['auth.password_confirmed_at' => time()]);
         $target = User::factory()->create();
         $target->forceFill([
             'two_factor_secret' => encrypt('SECRET'),
@@ -108,7 +108,7 @@ class AdminUserManagementTest extends TestCase
 
     public function test_the_index_lists_per_user_storage_usage(): void
     {
-        $this->actingAs(User::factory()->admin()->create());
+        $this->actingAs(User::factory()->admin()->create())->withSession(['auth.password_confirmed_at' => time()]);
         $target = User::factory()->create(['name' => 'Heavy User']);
         FileBlob::create(['blob' => (string) Str::uuid(), 'user_id' => $target->id, 'size' => 3 * 1024 * 1024, 'created_at' => now()]);
 

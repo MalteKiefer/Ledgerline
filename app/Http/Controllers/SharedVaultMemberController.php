@@ -13,6 +13,8 @@ use App\Models\SharedVaultMember;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Manages membership rows in shared password-Tresore.
@@ -68,14 +70,37 @@ class SharedVaultMemberController extends Controller
     {
         $data = $request->validated();
 
-        SharedVaultMember::create([
-            'vault_id' => $vault->id,
-            'user_id' => $data['user_id'],
-            'role' => $data['role'],
-            'status' => 'pending',
-            'wrapped_vault_key' => $data['wrapped_vault_key'],
-            'recipient_fingerprint' => $data['recipient_fingerprint'] ?? null,
-        ]);
+        $conflict = DB::transaction(function () use ($request, $vault, $data): ?int {
+            $store = $vault->store()->lockForUpdate()->firstOrFail();
+            $this->authorize('manage', $vault);
+
+            // A key wrapped before a rotation must not be used by a new invite.
+            $version = (int) $store->version;
+            if ($version !== $request->integer('expected_version')) {
+                return $version;
+            }
+
+            if ($vault->members()->where('user_id', $request->integer('user_id'))->exists()) {
+                throw ValidationException::withMessages([
+                    'user_id' => (string) __('validation.unique', ['attribute' => 'user id']),
+                ]);
+            }
+
+            SharedVaultMember::create([
+                'vault_id' => $vault->id,
+                'user_id' => $data['user_id'],
+                'role' => $data['role'],
+                'status' => 'pending',
+                'wrapped_vault_key' => $data['wrapped_vault_key'],
+                'recipient_fingerprint' => $data['recipient_fingerprint'] ?? null,
+            ]);
+
+            return null;
+        });
+
+        if ($conflict !== null) {
+            return response()->json(['error' => 'version_conflict', 'version' => $conflict], 409);
+        }
 
         AuditLog::record('vault.member.invited', $vault, [
             'invited_user_id' => $request->integer('user_id'),
@@ -96,15 +121,17 @@ class SharedVaultMemberController extends Controller
         // Cross-vault isolation: the member row must belong to this vault.
         $this->ensureMemberOfVault($member, $vault);
 
-        // Only pending invitations may be accepted — a revoked/active member
-        // cannot re-activate themselves via a stale accept URL.
-        abort_unless($member->status === 'pending', 422);
-
         // Only the target user may accept their own invitation.
         abort_unless((int) $member->user_id === (int) Auth::id(), 403);
 
-        $member->status = 'active';
-        $member->save();
+        DB::transaction(function () use ($vault, $member): void {
+            $vault->store()->lockForUpdate()->firstOrFail();
+            $row = $vault->members()->whereKey($member->id)->firstOrFail();
+            abort_unless($row->status === 'pending', 422);
+
+            $row->status = 'active';
+            $row->save();
+        });
 
         AuditLog::record('vault.member.accepted', $vault);
 
@@ -127,12 +154,18 @@ class SharedVaultMemberController extends Controller
         abort_if((int) $member->user_id === (int) $vault->owner_id, 403);
 
         $role = $request->validated()['role'];
-        $member->role = VaultRole::from(is_string($role) ? $role : '');
-        $member->save();
+        $newRole = VaultRole::from(is_string($role) ? $role : '');
+        DB::transaction(function () use ($vault, $member, $newRole): void {
+            $vault->store()->lockForUpdate()->firstOrFail();
+            $this->authorize('manage', $vault);
+            $row = $vault->members()->whereKey($member->id)->firstOrFail();
+            $row->role = $newRole;
+            $row->save();
+        });
 
         AuditLog::record('vault.member.role_changed', $vault, [
             'member_id' => (int) $member->id,
-            'new_role' => $member->role->value,
+            'new_role' => $newRole->value,
         ]);
 
         return response()->json(['ok' => true]);
@@ -154,16 +187,16 @@ class SharedVaultMemberController extends Controller
         // The owner can never be removed from their own vault.
         abort_if((int) $member->user_id === (int) $vault->owner_id, 403);
 
-        // An ACTIVE member holds a wrapped key to the CURRENT vault key, so deleting
-        // just the row is NOT cryptographic revocation — they could still decrypt any
-        // content they cached. Active removal must go through POST /vaults/{vault}/rotate,
-        // which re-keys the vault so the removed member cannot read future content.
-        // Only a PENDING invite (never accepted, never handed a usable key) may be
-        // torn down standalone here.
-        abort_unless($member->status === 'pending', 422, __('vault.remove_active_via_rotate'));
-
         $memberId = (int) $member->id;
-        $member->delete();
+        DB::transaction(function () use ($vault, $memberId): void {
+            $vault->store()->lockForUpdate()->firstOrFail();
+            $this->authorize('manage', $vault);
+            $row = $vault->members()->whereKey($memberId)->firstOrFail();
+
+            // Active members may only be removed by atomically rotating the key.
+            abort_unless($row->status === 'pending', 422, __('vault.remove_active_via_rotate'));
+            $row->delete();
+        });
 
         AuditLog::record('vault.member.removed', $vault, ['member_id' => $memberId]);
 
