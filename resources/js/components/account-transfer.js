@@ -10,6 +10,7 @@ export default () => ({
     get locked() { return this.$store.vault.ready && !this.$store.vault.unlocked; },
     get unavailable() { return this.busy || !this.$store.vault.ready; },
     get hasProgress() { return this.busy && this.total > 0; },
+    get canStreamArchive() { return typeof window.showSaveFilePicker === 'function'; },
 
     openVault() { this.$dispatch('vault-panel'); },
 
@@ -19,7 +20,7 @@ export default () => ({
         }
     },
 
-    async startTransfer(form, direction) {
+    async startTransfer(form, direction, streaming = false) {
         if (this.busy) return;
         this.status = '';
         this.completed = 0;
@@ -41,15 +42,25 @@ export default () => ({
             this.completed = done;
             this.total = total;
         };
+        let writable;
         try {
             if (direction === 'export') {
                 if (passphrase !== confirmation) {
                     this.status = root.dataset.mismatch;
                     return;
                 }
-                const archive = await exportAccountArchive(passphrase, guard, progress);
+                if (streaming) {
+                    // The native picker requires the original submit gesture.
+                    const handle = await window.showSaveFilePicker({ suggestedName: 'ledgerline-account.llaccount' });
+                    guard();
+                    writable = await handle.createWritable();
+                }
+                const archive = await exportAccountArchive(passphrase, guard, progress, window.Vault, writable);
                 guard();
-                saveBlobAs(archive, 'ledgerline-account.llaccount', 'application/octet-stream');
+                if (writable) {
+                    await writable.close();
+                    writable = null;
+                } else saveBlobAs(archive, 'ledgerline-account.llaccount', 'application/octet-stream');
                 this.status = root.dataset.exported;
             } else {
                 if (!(file instanceof File) || !file.size) throw new Error('Missing account archive');
@@ -57,6 +68,7 @@ export default () => ({
                 this.status = root.dataset.imported;
             }
         } catch (error) {
+            if (streaming && error.name === 'AbortError') return;
             if (direction === 'import' && error.cause?.waitForStaging) {
                 this.status = root.dataset.stagingPending;
                 return;
@@ -69,10 +81,15 @@ export default () => ({
             // server data that could include recipient metadata.
             this.status = direction === 'export' ? root.dataset.exportFailed : root.dataset.importFailed;
         } finally {
+            if (writable) {
+                try { await writable.abort(); } catch { /* The browser may already have closed the destination. */ }
+            }
             this.busy = false;
         }
     },
 
-    downloadArchive(event) { return this.startTransfer(event.currentTarget, 'export'); },
+    downloadArchive(event) {
+        return this.startTransfer(event.currentTarget, 'export', event.submitter?.hasAttribute('data-transfer-stream'));
+    },
     restoreArchive(event) { return this.startTransfer(event.currentTarget, 'import'); },
 });

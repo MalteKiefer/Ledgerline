@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 describe('private account transfer', () => {
-    it('authenticates the archive, rekeys photo metadata and crops, and publishes versioned roots', async () => {
+    it.each(['download', 'stream'])('authenticates a %s archive, rekeys crops and publishes versioned roots', async mode => {
         vi.stubGlobal('crypto', webcrypto);
         vi.stubGlobal('document', { querySelector: () => null });
         const primitives = await vaultCryptoPrimitives();
@@ -81,11 +81,16 @@ describe('private account transfer', () => {
             }
             throw new Error('Unsupported request ' + path);
         }));
-        const archive = await exportAccountArchive(passphrase, guard, progress);
+        const writes = [];
+        const sink = mode === 'stream' ? { write(bytes) { writes.push(bytes); } } : null;
+        const exported = await exportAccountArchive(passphrase, guard, progress, Vault, sink);
+        const archive = sink ? new Blob(writes) : exported;
+        expect(await archive.slice(0, 11).text()).toBe(mode === 'stream' ? 'LLACCOUNT2\n' : 'LLACCOUNT1\n');
         Vault.vk = destination;
-        const last = new Uint8Array(await archive.slice(-1).arrayBuffer());
-        last[0] ^= 1;
-        const tampered = new Blob([archive.slice(0, -1), last]);
+        const offset = mode === 'stream' ? 45 : archive.size - 1;
+        const corrupt = new Uint8Array(await archive.slice(offset, offset + 1).arrayBuffer());
+        corrupt[0] ^= 1;
+        const tampered = new Blob([archive.slice(0, offset), corrupt, archive.slice(offset + 1)]);
         await expect(importAccountArchive(tampered, passphrase, 'login password', guard, progress)).rejects.toThrow();
         expect(next).toBe(0);
         await expect(importAccountArchive(archive, passphrase, 'login password', guard, progress)).resolves.toBe(1);

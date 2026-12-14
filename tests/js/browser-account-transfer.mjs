@@ -106,7 +106,7 @@ export async function checkAccountTransfer({ browser, baseURL, password, secrets
     await exportForm.locator('[data-transfer-passphrase]').fill(archivePhrase);
     await exportForm.locator('[data-transfer-confirm]').fill(archivePhrase);
     const download = source.waitForEvent('download');
-    await exportForm.locator('button[type=submit]').click();
+    await exportForm.locator('button[type=submit]:not([data-transfer-stream])').click();
     const archive = await download;
     const archivePath = await archive.path();
     assert(archivePath && await archive.failure() === null, 'Encrypted download failed');
@@ -125,7 +125,7 @@ export async function checkAccountTransfer({ browser, baseURL, password, secrets
         const inertExport = panel.locator('form').first();
         await inertExport.locator('[data-transfer-passphrase]').fill(archivePhrase);
         await inertExport.locator('[data-transfer-confirm]').fill(archivePhrase);
-        await inertExport.locator('button[type=submit]').click();
+        await inertExport.locator('button[type=submit]:not([data-transfer-stream])').click();
         const inertImport = panel.locator('form').last();
         await inertImport.locator('[data-transfer-archive]').setInputFiles(archivePath);
         await inertImport.locator('[data-transfer-passphrase]').fill(archivePhrase);

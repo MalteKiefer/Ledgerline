@@ -36,6 +36,8 @@
                             class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700">
                     </label>
                     <x-button type="submit" variant="primary" ::disabled="unavailable">{{ __('account.archive_export') }}</x-button>
+                    <x-button type="submit" variant="secondary" ::disabled="unavailable" x-show="canStreamArchive" x-cloak
+                        data-transfer-stream>{{ __('account.archive_export_stream') }}</x-button>
                 </form>
 
                 <form method="dialog" @submit.prevent="restoreArchive" class="space-y-4">

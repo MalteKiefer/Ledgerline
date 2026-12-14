@@ -181,6 +181,10 @@ the shared space and its history. The workflow verifies at most 256 MiB of
 encrypted objects, up to 128 MiB per object, 2,000 archived emails and a
 16 MiB server root index. Larger accounts require a separate transfer path.
 Download the archive to a trusted device and use a separate strong passphrase.
+The optional direct-to-disk export writes ciphertext incrementally to a
+browser-selected destination and seals its manifest at the end. Failed
+verification aborts the writable file. Both archive formats verify each
+ciphertext hash and authentication tag before staging data for import.
 
 Gallery scan intents are stored inside the encrypted photo index. The unlocked
 browser resumes these jobs and decrypts images locally. The mail ledger exposes

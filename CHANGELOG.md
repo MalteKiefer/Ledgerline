@@ -4,6 +4,8 @@
 
 * Offer and accept the ownership of a shared space from the account transfer
   page. Keep existing collaborator grants, invitations and ciphertext in place.
+* Stream encrypted account archives to a user-selected file when browser
+  support is available. Continue accepting the existing archive format.
 
 * Exclude temporary account transfer leases from database backup artifacts.
 * Reclaim expired transfer objects in bounded batches that can resume after

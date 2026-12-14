@@ -3,14 +3,18 @@ import { readRoot } from './store-scope';
 import { mailTag } from './mail-import';
 import { padBlob } from './padme';
 import { jsonHeaders } from './api';
+import { accountStreamHash, verifyAccountBlob } from './account-archive-stream';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const magic = 'LLACCOUNT1\n';
+const streamMagic = 'LLACCOUNT2\n';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxHeader = 32 * 1024 * 1024;
 const maxBlob = 128 * 1024 * 1024;
 const maxBuffer = 256 * 1024 * 1024;
+const maxStream = 16 * 1024 ** 3;
+const maxStreamBlob = 2 * 1024 ** 3;
 const kdfMemory = 64 * 1024 * 1024;
 const kdfOps = 3;
 const maxMail = 2000;
@@ -61,6 +65,10 @@ function validatePassphrase(passphrase) {
     if (typeof passphrase !== 'string' || passphrase.length < 12 || passphrase.length > 4096) {
         throw new Error('Invalid transfer passphrase');
     }
+}
+
+function positiveLimit(value, fallback, ceiling) {
+    return Number.isSafeInteger(value) && value > 0 ? Math.min(value, ceiling) : fallback;
 }
 
 async function download(path) {
@@ -149,30 +157,6 @@ async function readRootData(name, snapshot, vault) {
     return readRoot('module/' + module, vault.openManifest(snapshot.ciphertext));
 }
 
-async function sha256(bytes, crypto) {
-    return crypto.b64(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes)));
-}
-
-async function blobBytes(response) {
-    if (!response.ok || !response.body?.getReader) throw new Error('Account blob is unavailable');
-    const reader = response.body.getReader();
-    const chunks = [];
-    let size = 0;
-    try {
-        for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > maxBlob) {
-                await reader.cancel();
-                throw new Error('A blob exceeds the transfer limit');
-            }
-            chunks.push(value);
-        }
-    } finally { reader.releaseLock(); }
-    return new Blob(chunks);
-}
-
 async function loadMail(expected, guard) {
     if (!expected) return [];
     if (!Number.isSafeInteger(expected) || expected < 0 || expected > maxMail) throw new Error('Mail exceeds the transfer limit');
@@ -230,7 +214,7 @@ async function wrapMailForArchive(messages, blobs, key, crypto, vault, guard) {
 
 /** Seal a non-extractable archive manifest under a separate passphrase. The
  * original vault key is never written to the archive, even in wrapped form. */
-export async function exportAccountArchive(passphrase, guard, progress, vault = window.Vault) {
+export async function exportAccountArchive(passphrase, guard, progress, vault = window.Vault, sink = null) {
     validatePassphrase(passphrase);
     const crypto = await vaultCryptoPrimitives();
     guard();
@@ -262,31 +246,37 @@ export async function exportAccountArchive(passphrase, guard, progress, vault = 
         }
         const mail = await wrapMailForArchive(messages, blobs, key, crypto, vault, guard);
         if (!roots.length && !mail.length) throw new Error('There is no stored data to transfer');
+        const limit = sink ? positiveLimit(snapshot.limits?.archive_bytes, maxBuffer, maxStream) : maxBuffer;
+        const objectLimit = sink ? positiveLimit(snapshot.limits?.object_bytes, maxBlob, maxStreamBlob) : maxBlob;
         let total = 0;
+        let completed = 0;
         const payloads = [];
+        if (sink) await sink.write(encoder.encode(streamMagic));
         for (const blob of blobs.values()) {
             if (blobs.size > maxObjects) throw new Error('The transfer contains too many objects');
             guard();
-            const file = await blobBytes(await fetch('/' + blob.module + '/raw/' + blob.id, {
+            const response = await fetch('/' + blob.module + '/raw/' + blob.id, {
                 credentials: 'same-origin', cache: 'no-store',
-            }));
-            total += file.size;
-            if (total > maxBuffer) throw new Error('The archive exceeds this browser transfer limit');
-            blob.size = file.size;
-            const bytes = await file.arrayBuffer();
-            const plaintext = vault.decryptFileWith(bytes, blob.wrap, key);
+            });
+            if (!response.ok) throw new Error('Account blob is unavailable');
+            const maximum = Math.min(blob.metadata ? maxBlob : objectLimit, limit - total);
+            const parts = [];
+            const verified = await verifyAccountBlob(response.body, blob, key, vault, guard, crypto, maximum, chunk =>
+                sink ? sink.write(chunk) : parts.push(chunk), blob.metadata);
             try {
                 if (blob.metadata) {
-                    const { bindings } = transferReferences('gallery', json(plaintext));
+                    const { bindings } = transferReferences('gallery', json(verified.plaintext));
                     for (const binding of bindings) {
                         if (binding.ref !== 'cropRef') throw new Error('Unknown gallery metadata relation');
                         rememberBlob(binding, blobs, key, vault);
                     }
                 }
-            } finally { plaintext.fill(0); }
-            blob.hash = await sha256(bytes, crypto);
-            payloads.push(file);
-            progress(payloads.length, blobs.size);
+            } finally { verified.plaintext?.fill(0); }
+            total += verified.size;
+            blob.size = verified.size;
+            blob.hash = verified.hash;
+            if (!sink) payloads.push(new Blob(parts));
+            progress(++completed, blobs.size);
         }
         guard();
         const latest = await download('/account/transfer');
@@ -298,7 +288,7 @@ export async function exportAccountArchive(passphrase, guard, progress, vault = 
         const used = new Set();
         checkMailManifest(mail, blobs, used);
         collectImportPlan(roots, blobs, used);
-        const plain = encoder.encode(JSON.stringify({ version: 1, roots, mail, blobs: [...blobs.values()] }));
+        const plain = encoder.encode(JSON.stringify({ version: sink ? 2 : 1, roots, mail, blobs: [...blobs.values()] }));
         let sealed;
         try {
             if (plain.length > maxHeader * 3 / 4) throw new Error('The account index exceeds the transfer limit');
@@ -310,20 +300,35 @@ export async function exportAccountArchive(passphrase, guard, progress, vault = 
         const length = new Uint8Array(4);
         new DataView(length.buffer).setUint32(0, header.length, true);
         guard();
+        if (sink) {
+            await sink.write(header);
+            guard();
+            await sink.write(length);
+            guard();
+            return null;
+        }
         return new Blob([magic, length, header, ...payloads], { type: 'application/octet-stream' });
     } finally { key.fill(0); }
 }
 
 async function openArchive(file, passphrase, crypto) {
     validatePassphrase(passphrase);
-    if (file.size > maxBuffer + maxHeader + magic.length + 4) throw new Error('Account archive exceeds the transfer limit');
-    if (await file.slice(0, magic.length).text() !== magic) throw new Error('Unknown account archive format');
-    const lengthBuffer = await file.slice(magic.length, magic.length + 4).arrayBuffer();
+    const format = await file.slice(0, magic.length).text();
+    if (format !== magic && format !== streamMagic) throw new Error('Unknown account archive format');
+    const streaming = format === streamMagic;
+    if (file.size > (streaming ? maxStream : maxBuffer) + maxHeader + magic.length + 4) {
+        throw new Error('Account archive exceeds the transfer limit');
+    }
+    const lengthOffset = streaming ? file.size - 4 : magic.length;
+    const lengthBuffer = await file.slice(lengthOffset, lengthOffset + 4).arrayBuffer();
     if (lengthBuffer.byteLength !== 4) throw new Error('Account archive is incomplete');
     const length = new DataView(lengthBuffer).getUint32(0, true);
-    let offset = magic.length + 4 + length;
-    if (!length || length > maxHeader || offset > file.size) throw new Error('Invalid account archive header');
-    const header = json(await file.slice(magic.length + 4, offset).arrayBuffer());
+    const headerStart = streaming ? lengthOffset - length : magic.length + 4;
+    const headerEnd = headerStart + length;
+    if (!length || length > maxHeader || headerStart < magic.length || headerEnd > file.size) throw new Error('Invalid account archive header');
+    const payloadEnd = streaming ? headerStart : file.size;
+    let offset = streaming ? magic.length : headerEnd;
+    const header = json(await file.slice(headerStart, headerEnd).arrayBuffer());
     requireObject(header);
     if (typeof header.salt !== 'string' || typeof header.nonce !== 'string' || typeof header.cipher !== 'string') throw new Error('Invalid account archive header');
     const salt = crypto.unb64(header.salt);
@@ -334,7 +339,7 @@ async function openArchive(file, passphrase, crypto) {
         let manifest;
         try { manifest = json(opened); } finally { opened.fill(0); }
         requireObject(manifest);
-        if (manifest.version !== 1 || !Array.isArray(manifest.roots) || !Array.isArray(manifest.blobs)
+        if (manifest.version !== (streaming ? 2 : 1) || !Array.isArray(manifest.roots) || !Array.isArray(manifest.blobs)
             || !Array.isArray(manifest.mail) || (!manifest.roots.length && !manifest.mail.length)
             || manifest.roots.length > 20 || manifest.blobs.length > maxObjects || manifest.mail.length > maxMail) {
             throw new Error('Invalid account archive index');
@@ -346,7 +351,8 @@ async function openArchive(file, passphrase, crypto) {
             if (!disks.has(blob.module) || typeof blob.id !== 'string' || !uuid.test(blob.id)
                 || blob.metadata != null && (blob.metadata !== true && blob.metadata !== false || blob.module !== 'gallery' && blob.metadata)
                 || typeof blob.wrap !== 'string' || typeof blob.hash !== 'string' || !Number.isSafeInteger(blob.size)
-                || blob.size < 45 || blob.size > maxBlob || offset + blob.size > file.size) {
+                || blob.size < 45 || blob.size > (streaming && !blob.metadata && blob.module !== 'mail' ? maxStreamBlob : maxBlob)
+                || offset + blob.size > payloadEnd) {
                 throw new Error('Invalid account blob descriptor');
             }
             const identity = collectionKey(blob.module, blob.id);
@@ -354,7 +360,7 @@ async function openArchive(file, passphrase, crypto) {
             blobs.set(identity, { ...blob, payload: file.slice(offset, offset + blob.size) });
             offset += blob.size;
         }
-        if (offset !== file.size) throw new Error('Unexpected account archive data');
+        if (offset !== payloadEnd) throw new Error('Unexpected account archive data');
         return { roots: manifest.roots, mail: manifest.mail, blobs, key };
     } catch (error) {
         key.fill(0);
@@ -362,7 +368,7 @@ async function openArchive(file, passphrase, crypto) {
     }
 }
 
-async function uploadBlob(runPath, blob, guard) {
+async function uploadBlob(runPath, blob, guard, crypto) {
     guard();
     const data = new FormData();
     data.append('file', blob.payload, 'blob.enc');
@@ -378,9 +384,11 @@ async function uploadBlob(runPath, blob, guard) {
     if (!response.ok) throw new Error('Destination storage rejected an account blob');
     const row = await response.json();
     if (!row.id || !uuid.test(row.id)) throw new Error('Destination returned an invalid object ID');
-    const uploaded = await blobBytes(await fetch(runPath + '/objects/' + row.id, {
+    const staged = await fetch(runPath + '/objects/' + row.id, {
         credentials: 'same-origin', cache: 'no-store',
-    }));
+    });
+    if (!staged.ok) throw new Error('Account blob is unavailable');
+    const uploaded = await accountStreamHash(staged.body, blob.payload.size, guard, crypto);
     guard();
     return { id: row.id, uploaded };
 }
@@ -504,14 +512,19 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
         guard();
         const target = await download('/account/transfer');
         if (Object.keys(target.roots).length || target.mail || target.owned_spaces) throw new Error('Use an empty destination vault');
+        const total = [...blobs.values()].reduce((bytes, blob) => bytes + blob.size, 0);
+        const targetLimit = positiveLimit(target.limits?.archive_bytes, maxBuffer, maxStream);
+        const objectLimit = positiveLimit(target.limits?.object_bytes, maxBlob, maxStreamBlob);
+        if (total > targetLimit || [...blobs.values()].some(blob => blob.size > objectLimit)) {
+            throw new Error('Account archive exceeds the destination limits');
+        }
         for (const blob of blobs.values()) {
             guard();
-            const bytes = await blob.payload.arrayBuffer();
-            if (await sha256(bytes, crypto) !== blob.hash) throw new Error('The archive payload has changed');
-            const plaintext = vault.decryptFileWith(bytes, blob.wrap, key);
+            const verified = await verifyAccountBlob(blob.payload.stream(), blob, key, vault, guard, crypto, blob.size, null, blob.metadata);
             try {
+                if (verified.hash !== blob.hash || verified.size !== blob.size) throw new Error('The archive payload has changed');
                 if (blob.metadata) {
-                    const data = json(plaintext);
+                    const data = json(verified.plaintext);
                     const { bindings } = transferReferences('gallery', data);
                     for (const { disk, id, ref } of bindings) {
                         const identity = collectionKey(disk, id);
@@ -535,7 +548,7 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
                         return padBlob(encrypted.blob);
                     };
                 }
-            } finally { plaintext.fill(0); }
+            } finally { verified.plaintext?.fill(0); }
         }
         if (used.size !== blobs.size) throw new Error('Unexpected unreferenced archive data');
         guard();
@@ -552,9 +565,9 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
         const preparedMail = await prepareMail(mail, blobs, key, crypto, vault, guard);
 
         const stageBlob = async (module, payload) => {
-            const expected = await sha256(await payload.arrayBuffer(), crypto);
-            const { id, uploaded } = await uploadBlob(runPath, { module, payload }, guard);
-            if (uploaded.size !== payload.size || await sha256(await uploaded.arrayBuffer(), crypto) !== expected) {
+            const expected = await accountStreamHash(payload.stream(), payload.size, guard, crypto);
+            const { id, uploaded } = await uploadBlob(runPath, { module, payload }, guard, crypto);
+            if (uploaded.size !== payload.size || uploaded.hash !== expected.hash) {
                 throw new Error('Destination did not preserve an account shard');
             }
             return id;
@@ -567,10 +580,10 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
             if (blob.metadata) {
                 blob.payload = await blob.prepareMetadata();
                 blob.size = blob.payload.size;
-                blob.hash = await sha256(await blob.payload.arrayBuffer(), crypto);
+                blob.hash = (await accountStreamHash(blob.payload.stream(), blob.size, guard, crypto)).hash;
             }
-            const { id, uploaded } = await uploadBlob(runPath, blob, guard);
-            if (uploaded.size !== blob.size || await sha256(await uploaded.arrayBuffer(), crypto) !== blob.hash) {
+            const { id, uploaded } = await uploadBlob(runPath, blob, guard, crypto);
+            if (uploaded.size !== blob.size || uploaded.hash !== blob.hash) {
                 throw new Error('Destination did not preserve an account blob');
             }
             blob.destination = id;
