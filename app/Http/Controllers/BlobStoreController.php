@@ -807,8 +807,13 @@ abstract class BlobStoreController extends Controller
                 return response()->json(['deleted' => ! $retained]);
             }
             $size = $row->getAttribute('size');
-            $this->disk()->delete($this->module().'/'.$blob);
-            $row->delete();
+            abort_unless($row->delete() === true, 503);
+            $unlink = fn () => $this->disk()->delete($this->module().'/'.$blob);
+            if (DB::transactionLevel() > 0) {
+                DB::afterCommit($unlink);
+            } else {
+                $unlink();
+            }
             BlobAudit::record('delete', $this->module(), [
                 'blob' => $blob,
                 'size' => is_numeric($size) ? (int) $size : null,
