@@ -44,7 +44,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  *
  * @phpstan-type ImportHistory array{version: int, ciphertext: string, saved_at: ?string, refs: list<mixed>}
  * @phpstan-type ImportRoot array{store: string, version: int, ciphertext: string, refs: list<mixed>, history: list<ImportHistory>}
- * @phpstan-type ImportRefs array{module: string, ids: list<string>}
+ * @phpstan-type ImportRefs array{module: string, ids: list<mixed>}
  * @phpstan-type ImportMail array{id: string, folder: string, saved_at: ?string, trashed: bool, sealed_key: string, dedup: string, envelope: ?string, envelope_key: ?string}
  */
 final class AccountTransferController extends Controller
@@ -59,9 +59,11 @@ final class AccountTransferController extends Controller
 
     private const MAX_MULTIPART_BYTES = 2 * 1024 ** 3;
 
-    private const MAX_OBJECTS = 5000;
+    private const MAX_ARCHIVE_OBJECTS = 20000;
 
-    private const MAX_HISTORY_REFERENCES = 100000;
+    private const MAX_OBJECTS = 25000;
+
+    private const MAX_HISTORY_REFERENCES = 500000;
 
     /** @var array<string, class-string<FilesStore|GalleryStore|NotesStore|InvoicesStore|PasswordsStore|ContactsStore>> */
     private const SHARDED = [
@@ -132,7 +134,9 @@ final class AccountTransferController extends Controller
             'limits' => [
                 'archive_bytes' => self::MAX_ARCHIVE_BYTES,
                 'object_bytes' => $multipart ? self::MAX_MULTIPART_BYTES : self::MAX_DIRECT_BYTES,
+                'objects' => self::MAX_ARCHIVE_OBJECTS,
                 'multipart' => $multipart,
+                'compact_refs' => true,
             ],
         ])->header('Cache-Control', 'private, no-store');
     }
@@ -319,16 +323,41 @@ final class AccountTransferController extends Controller
             $record = $this->run($request, $run, true);
             $this->requirePending($record);
             $this->assertEmpty($user->id);
-            $objects = AccountTransferObject::query()->where('run_id', $record->id);
-            abort_if((clone $objects)->count() >= self::MAX_OBJECTS || (clone $objects)->sum('size') + $size > self::MAX_STAGE_BYTES, 413);
-            $reservedBytes = (int) $objects->where('module', $module)->sum('size');
-            $this->assertQuota($lockedUser, $module, $reservedBytes + $size);
-            $record->forceFill(['expires_at' => now()->addHour()])->saveOrFail();
+            [$count, $bytes, $modules] = $this->reservationTotals($record);
+            abort_if($count >= self::MAX_OBJECTS || $bytes + $size > self::MAX_STAGE_BYTES, 413);
+            $modules[$module] = ($modules[$module] ?? 0) + $size;
+            $this->assertQuota($lockedUser, $module, $modules[$module]);
+            $record->forceFill([
+                'expires_at' => now()->addHour(), 'staged_objects' => $count + 1,
+                'staged_bytes' => $bytes + $size, 'staged_modules' => $modules,
+            ])->saveOrFail();
 
             return AccountTransferObject::create([
                 'blob' => (string) Str::uuid(), 'run_id' => $run, 'module' => $module, 'size' => $size, 'ready' => false,
             ]);
         });
+    }
+
+    /** @return array{int, int, array<string, int>} */
+    private function reservationTotals(AccountTransferRun $record): array
+    {
+        if ($record->staged_objects !== null && $record->staged_bytes !== null && $record->staged_modules !== null) {
+            return [$record->staged_objects, $record->staged_bytes, $record->staged_modules];
+        }
+
+        // Runs begun before the counters were added are initialized under the
+        // same locks as new reservations.
+        $count = 0;
+        $modules = [];
+        $groups = DB::table('account_transfer_objects')->where('run_id', $record->id)->groupBy('module')
+            ->selectRaw('module, COUNT(*) AS items, SUM(size) AS bytes')->get();
+        foreach ($groups as $group) {
+            abort_unless(is_string($group->module) && is_numeric($group->items) && is_numeric($group->bytes), 500);
+            $count += (int) $group->items;
+            $modules[$group->module] = (int) $group->bytes;
+        }
+
+        return [$count, array_sum($modules), $modules];
     }
 
     public function staged(Request $request, string $run, string $blob): StreamedResponse
@@ -378,12 +407,11 @@ final class AccountTransferController extends Controller
             ])],
             'roots.*.version' => ['required', 'integer:strict', 'min:1', 'max:2147483646'],
             'roots.*.ciphertext' => ['required', 'string', 'max:67108864', SealedPayload::Root],
-            'roots.*.refs' => ['present', 'array', 'list', 'max:8'],
+            'roots.*.refs' => ['present', 'array', 'list', 'max:'.self::MAX_OBJECTS],
             'refs' => ['present', 'array', 'list', 'max:8'],
             'refs.*' => ['required', 'array:module,ids'],
             'refs.*.module' => ['required', 'distinct', 'string', Rule::in([...array_keys(self::SHARDED), 'explore'])],
             'refs.*.ids' => ['required', 'array', 'list', 'max:'.self::MAX_OBJECTS],
-            'refs.*.ids.*' => ['uuid'],
             'mail' => ['present', 'array', 'list', 'max:2000'],
             'mail.*' => ['required', 'array:id,folder,saved_at,trashed,sealed_key,dedup,envelope,envelope_key'],
             'mail.*.id' => ['required', 'distinct', 'uuid'],
@@ -399,7 +427,7 @@ final class AccountTransferController extends Controller
             'roots.*.history.*.version' => ['required', 'integer:strict', 'min:1', 'max:2147483646'],
             'roots.*.history.*.ciphertext' => ['required', 'string', 'max:67108864', SealedPayload::Root],
             'roots.*.history.*.saved_at' => ['present', 'nullable', 'date'],
-            'roots.*.history.*.refs' => ['present', 'array', 'list', 'max:8'],
+            'roots.*.history.*.refs' => ['present', 'array', 'list', 'max:'.self::MAX_OBJECTS],
         ]);
         $roots = $data['roots'];
         $mail = $data['mail'];
@@ -465,34 +493,34 @@ final class AccountTransferController extends Controller
         $claimed = [];
         foreach ($refs as $entry) {
             foreach ($entry['ids'] as $id) {
-                abort_if(isset($claimed[$id]), 422);
+                abort_unless(is_string($id) && Str::isUuid($id) && ! isset($claimed[$id]), 422);
                 $claimed[$id] = $entry['module'];
             }
         }
+        $ordinals = array_keys($claimed);
         foreach ($mail as $message) {
             abort_if(isset($claimed[$message['id']]), 422);
             $claimed[$message['id']] = 'mail';
         }
-        $objects = AccountTransferObject::query()->where('run_id', $record->id)->get();
-        abort_unless(count($claimed) === $objects->count(), 422);
+        $objects = AccountTransferObject::query()->where('run_id', $record->id);
+        abort_unless(count($claimed) <= self::MAX_OBJECTS && count($claimed) === $objects->count(), 422);
 
         $totals = [];
-        foreach ($objects as $object) {
+        foreach ($objects->cursor() as $object) {
             abort_unless($object->ready && ($claimed[$object->blob] ?? null) === $object->module, 422);
             $totals[$object->module] = ($totals[$object->module] ?? 0) + $object->size;
         }
         $referenceCount = 0;
-        $historyRefs = [];
         $seen = [];
         foreach ($roots as $root) {
             $previous = 0;
             foreach ([...$root['history'], $root] as $entry) {
                 abort_if($entry['version'] <= $previous || $entry['version'] > $root['version'], 422);
                 $previous = $entry['version'];
-                $historyRefs[$root['store']][$previous] = $this->historyRefs($entry['refs'], $claimed);
-                $referenceCount += count($historyRefs[$root['store']][$previous]);
+                $pinned = $this->historyRefs($entry['refs'], $claimed, $ordinals);
+                $referenceCount += count($pinned);
                 abort_if($referenceCount > self::MAX_HISTORY_REFERENCES, 413);
-                $seen += $historyRefs[$root['store']][$previous];
+                $seen += $pinned;
             }
         }
         foreach ($claimed as $id => $module) {
@@ -502,14 +530,23 @@ final class AccountTransferController extends Controller
             $this->assertQuota($user, $module, $size);
         }
         $mailSizes = [];
-        foreach ($objects as $object) {
-            $ledger = BlobRegistry::model($object->module);
+        $rows = [];
+        $created = now();
+        foreach ($objects->lazyById(200, 'blob') as $object) {
+            $module = $object->module;
             // No staged id is visible through a normal raw endpoint before this transaction.
-            $ledger::query()->create([
-                'blob' => $object->blob, 'user_id' => $owner, 'size' => $object->size, 'created_at' => now(),
-            ]);
-            if ($object->module === 'mail') {
+            $rows[$module][] = ['blob' => $object->blob, 'user_id' => $owner, 'size' => $object->size, 'created_at' => $created];
+            if (count($rows[$module]) === 200) {
+                BlobRegistry::model($module)::query()->insert($rows[$module]);
+                $rows[$module] = [];
+            }
+            if ($module === 'mail') {
                 $mailSizes[$object->blob] = $object->size;
+            }
+        }
+        foreach ($rows as $module => $pending) {
+            if ($pending !== []) {
+                BlobRegistry::model($module)::query()->insert($pending);
             }
         }
         foreach ($mail as $message) {
@@ -533,7 +570,7 @@ final class AccountTransferController extends Controller
                     'user_id' => $owner, 'module' => $name, 'version' => $entry['version'],
                     'ciphertext' => $entry['ciphertext'], 'created_at' => $entry['saved_at'],
                 ]);
-                $this->preserveSnapshot($snapshot, $historyRefs[$name][$entry['version']]);
+                $this->preserveSnapshot($snapshot, $this->historyRefs($entry['refs'], $claimed, $ordinals));
             }
             $record = ['user_id' => $owner, 'version' => $root['version'], 'ciphertext' => $root['ciphertext']];
             if (isset(self::SHARDED[$name])) {
@@ -543,18 +580,30 @@ final class AccountTransferController extends Controller
                 ModuleStore::query()->create($record + ['module' => substr($name, 6)]);
             }
             $snapshot = StoreHistory::create($record + ['module' => $name, 'created_at' => now()]);
-            $this->preserveSnapshot($snapshot, $historyRefs[$name][$root['version']]);
+            $this->preserveSnapshot($snapshot, $this->historyRefs($root['refs'], $claimed, $ordinals));
         }
     }
 
     /**
      * @param  array<mixed>  $groups
      * @param  array<string, string>  $claimed
+     * @param  list<string>  $ordinals
      * @return array<string, string>
      */
-    private function historyRefs(array $groups, array $claimed): array
+    private function historyRefs(array $groups, array $claimed, array $ordinals): array
     {
         $refs = [];
+        if (is_int($groups[0] ?? null)) {
+            foreach ($groups as $position) {
+                abort_unless(is_int($position) && isset($ordinals[$position]), 422);
+                $id = $ordinals[$position];
+                abort_if(isset($refs[$id]), 422);
+                $refs[$id] = $claimed[$id];
+            }
+
+            return $refs;
+        }
+        abort_if(count($groups) > 8, 422);
         foreach ($groups as $group) {
             abort_unless(is_array($group) && count($group) === 2 && is_string($group['module'] ?? null)
                 && $group['module'] !== 'mail' && is_array($group['ids'] ?? null)
@@ -574,9 +623,13 @@ final class AccountTransferController extends Controller
         $rows = [];
         foreach ($refs as $id => $module) {
             $rows[] = ['store_history_id' => $snapshot->id, 'module' => $module, 'blob' => $id];
+            if (count($rows) === 300) {
+                DB::table('transfer_history_blobs')->insert($rows);
+                $rows = [];
+            }
         }
-        foreach (array_chunk($rows, 300) as $chunk) {
-            DB::table('transfer_history_blobs')->insert($chunk);
+        if ($rows !== []) {
+            DB::table('transfer_history_blobs')->insert($rows);
         }
     }
 

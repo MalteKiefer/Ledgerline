@@ -117,7 +117,7 @@ final class AccountTransferTest extends TestCase
     {
         $this->setUpVault();
         $run = $this->begin();
-        $ids = array_fill(0, 2501, (string) Str::uuid());
+        $ids = array_fill(0, 12501, (string) Str::uuid());
         $this->postJson(route('account.transfer.receive', $run), array_replace($this->transfer(), [
             'refs' => [['module' => 'files', 'ids' => $ids], ['module' => 'gallery', 'ids' => $ids]],
         ]))->assertUnprocessable();
@@ -139,6 +139,7 @@ final class AccountTransferTest extends TestCase
         ], ['Accept' => 'application/json'])->assertStatus(413);
         $this->assertDatabaseCount('account_transfer_objects', 1);
         $this->assertDatabaseCount('file_blobs', 0);
+        $this->assertDatabaseHas('account_transfer_runs', ['id' => $run, 'staged_objects' => 1]);
         config(['files.quota_mb' => 0]);
 
         $transfer = array_replace($this->transfer(), [
@@ -147,6 +148,41 @@ final class AccountTransferTest extends TestCase
         $transfer['roots'][0]['refs'] = $transfer['refs'];
         $this->postJson(route('account.transfer.receive', $run), $transfer)->assertOk();
         $this->assertDatabaseCount('file_blobs', 1);
+    }
+
+    public function test_a_large_compact_archive_publishes_all_retained_references_atomically(): void
+    {
+        $owner = $this->setUpVault();
+        $run = $this->begin();
+        $ids = [];
+        $larger = getenv('LEDGERLINE_SCALE') === '1';
+        $count = $larger ? 20000 : 6001;
+        $versions = $larger ? 20 : 2;
+        for ($i = 0; $i < $count; $i++) {
+            $ids[] = (string) Str::uuid();
+        }
+        foreach (array_chunk($ids, 150) as $chunk) {
+            $this->app['db']->table('account_transfer_objects')->insert(array_map(fn (string $blob): array => [
+                'blob' => $blob, 'run_id' => $run, 'module' => 'files', 'ready' => true, 'size' => 45,
+            ], $chunk));
+        }
+        $payload = $this->transfer();
+        $payload['roots'][0]['store'] = 'files';
+        $payload['roots'][0]['version'] = $versions;
+        $payload['refs'] = [['module' => 'files', 'ids' => $ids]];
+        $payload['roots'][0]['refs'] = range(0, count($ids));
+        $this->postJson(route('account.transfer.receive', $run), $payload)->assertUnprocessable();
+        $this->assertDatabaseCount('file_blobs', 0);
+        $payload['roots'][0]['refs'] = range(0, count($ids) - 1);
+        $past = $payload['roots'][0]['history'][0];
+        $past['refs'] = array_reverse($payload['roots'][0]['refs']);
+        foreach (range(1, $versions - 1) as $version) {
+            $payload['roots'][0]['history'][$version - 1] = array_replace($past, ['version' => $version]);
+        }
+        $this->postJson(route('account.transfer.receive', $run), $payload)->assertOk()->assertJsonPath('state', 'completed');
+        $this->assertDatabaseCount('file_blobs', count($ids));
+        $this->assertDatabaseHas('file_blobs', ['blob' => end($ids), 'user_id' => $owner->id, 'size' => 45]);
+        $this->assertDatabaseCount('transfer_history_blobs', count($ids) * $versions);
     }
 
     public function test_a_transferred_blob_is_kept_until_its_last_retained_root_expires(): void

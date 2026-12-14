@@ -182,8 +182,12 @@ handoff. The browser download supports 256 MiB. Streaming archives can hold
 up to 16 GiB, with up to 2 GiB per file or gallery object when private
 S3-compatible multipart storage is available. Direct staging has a 128 MiB
 object ceiling and respects each module's upload limit. The current workflow
-also bounds transfers to 5,000 staged objects, 2,000 archived messages and a
-16 MiB server root index. Private multipart uploads reserve quota before
+also bounds direct browser archives to 20,000 objects, including a separate
+25,000-object staging ceiling for rebuilt shards, 2,000 archived messages
+and a 16 MiB server root index. The original buffered archive supports
+5,000 objects. Compact snapshot references select only authenticated staging
+IDs from the same atomic publication. Up to 500,000 snapshot references are
+accepted. Private multipart uploads reserve quota before
 creating an upload. Active writes renew the run lease. Incomplete uploads
 stay unowned.
 Download the archive to a trusted device and use a separate strong passphrase.

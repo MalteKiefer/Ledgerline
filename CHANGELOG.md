@@ -9,6 +9,8 @@
 * Transfer up to 16 GiB of encrypted objects with a direct archive. Stage
   files and gallery objects in private multipart storage and extend active
   transfer reservations without exposing incomplete objects.
+* Use compact snapshot references and batched publication for larger
+  transfers with up to 20,000 archive objects.
 
 * Exclude temporary account transfer leases from database backup artifacts.
 * Reclaim expired transfer objects in bounded batches that can resume after

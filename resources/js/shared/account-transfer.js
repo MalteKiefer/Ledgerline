@@ -21,6 +21,7 @@ const kdfMemory = 64 * 1024 * 1024;
 const kdfOps = 3;
 const maxMail = 2000;
 const maxObjects = 5000;
+const maxStreamObjects = 20000;
 
 const sharded = {
     contacts: () => window.LLContactsStore,
@@ -251,12 +252,13 @@ export async function exportAccountArchive(passphrase, guard, progress, vault = 
         if (!roots.length && !mail.length) throw new Error('There is no stored data to transfer');
         const limit = sink ? positiveLimit(snapshot.limits?.archive_bytes, maxBuffer, maxStream) : maxBuffer;
         const objectLimit = sink ? positiveLimit(snapshot.limits?.object_bytes, maxBlob, maxStreamBlob) : maxBlob;
+        const objectCount = sink ? positiveLimit(snapshot.limits?.objects, maxObjects, maxStreamObjects) : maxObjects;
         let total = 0;
         let completed = 0;
         const payloads = [];
         if (sink) await sink.write(encoder.encode(streamMagic));
         for (const blob of blobs.values()) {
-            if (blobs.size > maxObjects) throw new Error('The transfer contains too many objects');
+            if (blobs.size > objectCount) throw new Error('The transfer contains too many objects');
             guard();
             const response = await fetch('/' + blob.module + '/raw/' + blob.id, {
                 credentials: 'same-origin', cache: 'no-store',
@@ -344,7 +346,8 @@ async function openArchive(file, passphrase, crypto) {
         requireObject(manifest);
         if (manifest.version !== (streaming ? 2 : 1) || !Array.isArray(manifest.roots) || !Array.isArray(manifest.blobs)
             || !Array.isArray(manifest.mail) || (!manifest.roots.length && !manifest.mail.length)
-            || manifest.roots.length > 20 || manifest.blobs.length > maxObjects || manifest.mail.length > maxMail) {
+            || manifest.roots.length > 20 || manifest.blobs.length > (streaming ? maxStreamObjects : maxObjects)
+            || manifest.mail.length > maxMail) {
             throw new Error('Invalid account archive index');
         }
         const blobs = new Map();
@@ -551,7 +554,8 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
         const total = [...blobs.values()].reduce((bytes, blob) => bytes + blob.size, 0);
         const targetLimit = positiveLimit(target.limits?.archive_bytes, maxBuffer, maxStream);
         const objectLimit = positiveLimit(target.limits?.object_bytes, maxBlob, maxStreamBlob);
-        if (total > targetLimit || [...blobs.values()].some(blob =>
+        const objectCount = positiveLimit(target.limits?.objects, maxObjects, maxStreamObjects);
+        if (total > targetLimit || blobs.size > objectCount || [...blobs.values()].some(blob =>
             blob.size > (mayUseMultipart(blob.module, target.limits) ? objectLimit : maxBlob))) {
             throw new Error('Account archive exceeds the destination limits');
         }
@@ -668,6 +672,17 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
             const { version, ciphertext, refs: currentRefs } = history.pop();
             manifest.push({ store: store.name, version, ciphertext, refs: currentRefs, history });
         }
+        const claimed = groups(refs);
+        if (target.limits?.compact_refs === true) {
+            // The globally claimed IDs are already owner-verified by the
+            // destination. Historical roots only need their stable positions.
+            const ordinalByID = new Map(claimed.flatMap(group => group.ids).map((id, index) => [id, index]));
+            for (const root of manifest) {
+                for (const version of [root, ...root.history]) {
+                    version.refs = version.refs.flatMap(group => group.ids.map(id => ordinalByID.get(id)));
+                }
+            }
+        }
         guard();
         let saved;
         try {
@@ -676,7 +691,7 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
                 body: JSON.stringify({
                     roots: manifest,
                     mail: preparedMail.map(row => ({ ...row, id: blobs.get(collectionKey('mail', row.id)).destination })),
-                    refs: groups(refs),
+                    refs: claimed,
                 }),
             });
             if (response.ok) saved = await response.json();

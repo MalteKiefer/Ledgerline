@@ -56,7 +56,7 @@ describe('private account transfer', () => {
             },
             mail: 0, owned_spaces: 2,
         };
-        const empty = { roots: {}, history: {}, mail: 0, owned_spaces: 0, limits: { multipart: true } };
+        const empty = { roots: {}, history: {}, mail: 0, owned_spaces: 0, limits: { multipart: true, compact_refs: mode === 'multipart' } };
         const stored = new Map([
             [sourcePhoto, original.blob], [sourceMeta, metadata.blob], [sourceCrop, crop.blob],
         ]);
@@ -135,7 +135,7 @@ describe('private account transfer', () => {
         expect(() => Vault.unwrapContentKeyWith(photo.originalKey, previous)).toThrow();
         expect(payload.refs[0].ids).toEqual(expect.arrayContaining([photo.originalRef, photo.metaRef, faces[0].cropRef]));
         for (const version of [gallery, ...gallery.history]) {
-            expect(version.refs).toEqual([{
+            expect(version.refs).toEqual(mode === 'multipart' ? expect.arrayContaining([0, 1, 2]) : [{
                 module: 'gallery', ids: expect.arrayContaining([photo.originalRef, photo.metaRef, faces[0].cropRef]),
             }]);
         }
