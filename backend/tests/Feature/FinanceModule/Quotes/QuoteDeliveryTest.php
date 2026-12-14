@@ -36,6 +36,7 @@ use Illuminate\Mail\Attachment;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\MailManager;
 use Illuminate\Queue\Jobs\FakeJob;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Mail;
@@ -819,12 +820,12 @@ final class QuoteDeliveryTest extends TestCase
             Schema::create('user_settings', static function (Blueprint $table): void {
                 $table->foreignId('user_id')->primary()->constrained()->cascadeOnDelete();
                 $table->boolean('company_smtp_enabled')->default(false);
-                $table->string('company_smtp_host')->nullable();
+                $table->text('company_smtp_host')->nullable();
                 $table->unsignedSmallInteger('company_smtp_port')->nullable();
                 $table->string('company_smtp_encryption')->nullable();
                 $table->string('company_smtp_username')->nullable();
                 $table->text('company_smtp_password')->nullable();
-                $table->string('company_smtp_from_address')->nullable();
+                $table->text('company_smtp_from_address')->nullable();
                 $table->string('company_smtp_from_name')->nullable();
                 $table->string('company_name')->nullable();
             });
@@ -862,12 +863,12 @@ final class QuoteDeliveryTest extends TestCase
             DB::table('user_settings')->insert([
                 'user_id' => 1,
                 'company_smtp_enabled' => true,
-                'company_smtp_host' => 'smtp.example.com',
+                'company_smtp_host' => Crypt::encryptString('smtp.example.com'),
                 'company_smtp_port' => 587,
                 'company_smtp_encryption' => 'tls',
                 'company_smtp_username' => null,
                 'company_smtp_password' => null,
-                'company_smtp_from_address' => 'quotes@example.com',
+                'company_smtp_from_address' => Crypt::encryptString('quotes@example.com'),
                 'company_smtp_from_name' => 'Ada Networks',
                 'company_name' => 'Ada Networks',
             ]);

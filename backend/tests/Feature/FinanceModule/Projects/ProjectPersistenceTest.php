@@ -1075,6 +1075,9 @@ final class ProjectPersistenceTest extends TestCase
     {
         $deadline = microtime(true) + 5.0;
         while (microtime(true) < $deadline) {
+            // The observing transaction can cache an earlier query while the worker
+            // has already advanced to a lock wait. Refresh both on every poll.
+            DB::select('SELECT pg_stat_clear_snapshot()');
             $activity = DB::table('pg_catalog.pg_stat_activity')
                 ->where('pid', $backendPid)
                 ->first(['wait_event_type', 'wait_event', 'query']);

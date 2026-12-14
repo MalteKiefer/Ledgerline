@@ -63,7 +63,7 @@ class FinanceReports
     {
         $ownerId = Auth::id();
 
-        return is_int($ownerId) ? $this->financeV2->asInvoiceModels($ownerId) : collect();
+        return is_int($ownerId) ? $this->financeV2->asInvoiceModels($ownerId) : (new Invoice)->newCollection();
     }
 
     /** round2 mirror of the JS `Math.round((n + EPSILON) * 100) / 100` for the currency domain. */

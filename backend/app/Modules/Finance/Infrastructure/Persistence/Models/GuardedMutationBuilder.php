@@ -115,11 +115,6 @@ final class GuardedMutationBuilder extends Builder
         return $this->toBase()->insertOrIgnoreUsing($columns, $query);
     }
 
-    /**
-     * @param  array<int|string, mixed>  $values
-     * @param  array<int, string>|string  $uniqueBy
-     * @param  array<int, string>|null  $update
-     */
     public function upsert(array $values, $uniqueBy, $update = null)
     {
         $this->guard('upsert', $values);

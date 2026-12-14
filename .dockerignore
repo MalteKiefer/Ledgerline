@@ -41,3 +41,7 @@ backend/database/*.sqlite-wal
 
 # Operator-supplied runtime data (bind-mounted at deploy time).
 data/
+
+# Local analysis and handover
+graphify-out/
+HANDOVER.md
