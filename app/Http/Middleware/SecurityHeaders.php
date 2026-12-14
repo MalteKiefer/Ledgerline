@@ -66,7 +66,7 @@ final class SecurityHeaders
         if (! $hot && ! $response->headers->has('Content-Security-Policy')) {
             $response->headers->set(
                 'Content-Security-Policy',
-                implode('; ', $this->appPolicy($request->routeIs('explore')))
+                implode('; ', $this->appPolicy($request->routeIs('explore'), $request->routeIs('gallery.index')))
             );
         }
 
@@ -78,7 +78,7 @@ final class SecurityHeaders
      *
      * @return list<string>
      */
-    private function appPolicy(bool $explore): array
+    private function appPolicy(bool $explore, bool $gallery): array
     {
         return [
             "default-src 'self'",
@@ -96,8 +96,8 @@ final class SecurityHeaders
             "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
             "style-src 'self' 'unsafe-inline'",
             // App content is same-origin (encrypted /raw blobs -> blob: URLs,
-            // avatars, QR as data:). Only Explore offers optional street tiles.
-            "img-src 'self' data: blob:".($explore ? ' https://tile.openstreetmap.org' : ''),
+            // avatars, QR as data:). Explore and Gallery can show optional street tiles.
+            "img-src 'self' data: blob:".(($explore || $gallery) ? ' https://tile.openstreetmap.org' : ''),
             "font-src 'self' data:",
             // blob: for client-decrypted video/audio; no remote media origin.
             "media-src 'self' blob:",

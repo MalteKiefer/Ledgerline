@@ -59,7 +59,10 @@ code somewhere safe, separate from the server and its backups.
   encrypted original again and preserves the paired motion clip. For existing
   previews with missing GPS, camera or capture time, choose Read HEIC metadata
   again in Activity. Manual date and location edits are preserved.
-  Use People to scan existing pictures or enable face scans after uploads
+  The photo panel estimates the nearest settlement within 30 km from a bundled
+  [GeoNames](https://www.geonames.org/) extract ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+  No coordinates leave the device for this lookup. Open the map to adjust a pin.
+  Scan faces in a single photo from its info panel. Use People to scan existing pictures or enable face scans after uploads
   in Jobs for the current page. The browser groups similar faces across
   pictures, encrypts crops and descriptors and preserves manual assignments.
   Check suggestions before naming people. Detection uses a video poster frame,
@@ -95,7 +98,7 @@ code somewhere safe, separate from the server and its backups.
 - **Explore** combines photos with recorded or imported GPS tracks. Explore
   and Gallery draw a bundled Natural Earth world map in the browser. Enter coordinates
   directly. The overview shows countries up to zoom 9 and a coordinate grid
-  at higher zoom. Explore can load street tiles after explicit activation.
+  at higher zoom. Explore and the Gallery location picker can load street tiles after explicit activation.
   OpenStreetMap then receives the IP address, origin and visible tile area.
   Tracks and markers are drawn locally. Locking or reloading disables street
   tiles. Enter searches tracks and coordinates locally. Only the separate

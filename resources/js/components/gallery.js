@@ -1,9 +1,10 @@
+import { nearestCity } from '../shared/nearest-city';
 import { decodeHeif, isHeif, readHeifExif } from '../shared/heif';
 import { FACE_MODEL, loadFaceModels, detectLocalFaces, attachFaces } from '../shared/local-faces';
 import { clusterFaces } from '../shared/face-groups';
 import { createClipSearch } from '../shared/clip-search';
 import { needsMultipart, uploadEncryptedParts } from '../shared/multipart-upload';
-import { addCoordinateGrid, localCoordinates } from '../shared/offline-map';
+import { addCoordinateGrid, localCoordinates, streetLayer } from '../shared/offline-map';
 import { shareKeys, sealLabel } from '../shared/share-password';
 // Gallery module (ZK photos/albums/people/search/map). Extracted from app.js.
 import { postForm } from '../shared/api';
@@ -842,10 +843,11 @@ return {
 
     /* ---- Viewer ---- */
     async openViewer(p) {
+        this.closeViewer();
         this.viewer = { open: true, kind: 'loading', src: '', photo: p, meta: null, hasMotion: ! ! p.motionRef, motionOn: false, motionSrc: '', fit: 1 };
         // Decrypt the sealed metadata blob in parallel for the info panel.
         if (p.metaRef) this._loadViewerMeta(p);
-        else if (p.lat != null) this._renderMiniMap(parseFloat(p.lat), parseFloat(p.lng));
+        if (p.lat != null && p.lng != null) this._renderMiniMap(+p.lat, +p.lng);
         try {
             if (p.media_type === 'video') {
                 // Videos play the original clip; the sealed `medium` blob is only a
@@ -921,14 +923,11 @@ return {
                 healed = true;
             }
             if (healed) this._save(); // bumps _mut → invalidates memos, regroups + re-pins
-            // meta.exif carries raw numbers; p.lat/p.lng are dec-strings — coerce
-            // to Number for Leaflet either way.
-            const lat = m.exif?.lat ?? (p.lat != null ? parseFloat(p.lat) : null);
-            const lng = m.exif?.lon ?? (p.lng != null ? parseFloat(p.lng) : null);
-            if (lat != null) this._renderMiniMap(lat, lng);
+            if (healed && p.lat != null && p.lng != null) this._renderMiniMap(+p.lat, +p.lng);
         } catch (e) { /* info panel just stays sparse */ }
     },
     closeViewer() {
+        if (this.loc.open && !this.loc.bulk) this.closeLocPicker();
         if (this.viewer.src) URL.revokeObjectURL(this.viewer.src);
         if (this.viewer.motionSrc) URL.revokeObjectURL(this.viewer.motionSrc);
         if (this._miniMap) { this._miniMap.remove(); this._miniMap = null; }
@@ -1018,7 +1017,7 @@ return {
         const plat = p.lat != null ? parseFloat(p.lat) : null;
         const plng = p.lng != null ? parseFloat(p.lng) : null;
         this.loc = { open: true, bulk: false, target: p, lat: plat, lng: plng };
-        this._mountLocMap(plat ?? this.viewer.meta?.exif?.lat ?? 48.2082, plng ?? this.viewer.meta?.exif?.lon ?? 16.3738, plat != null);
+        this._mountLocMap(plat ?? 48.2082, plng ?? 16.3738, plat != null);
     },
     // Set one location on every selected photo.
     openBulkLocPicker() {
@@ -1033,7 +1032,7 @@ return {
             if (! el || ! this.loc.open) return;
             if (this._locMap) { this._locMap.remove(); this._locMap = null; }
             this._locMarker = null;
-            this._locMap = L.map(el).setView([startLat, startLng], hasMarker ? 13 : 4);
+            this._locMap = L.map(el).setView([startLat, startLng], hasMarker ? 7 : 4);
             addCoordinateGrid(L, this._locMap);
             if (hasMarker) this._locMarker = L.marker([startLat, startLng]).addTo(this._locMap);
             this._locMap.on('click', (e) => {
@@ -1058,7 +1057,7 @@ return {
                 p.lat = dec6(this.loc.lat); p.lng = dec6(this.loc.lng);
                 p.geoEdited = true; p.geoChecked = true; // user-set location: don't self-heal over it
                 if (this.viewer.meta?.exif) { this.viewer.meta.exif.lat = this.loc.lat; this.viewer.meta.exif.lon = this.loc.lng; }
-                this._renderMiniMap(this.loc.lat, this.loc.lng);
+                this._renderMiniMap(+p.lat, +p.lng);
                 this._save();
             }
         }
@@ -1071,6 +1070,7 @@ return {
         } else if (this.loc.target) {
             const p = this.loc.target;
             p.lat = null; p.lng = null;
+            this.viewer.nearby = '';
             p.geoEdited = true; p.geoChecked = true; // user cleared location: don't self-heal it back
             if (this.viewer.meta?.exif) { this.viewer.meta.exif.lat = null; this.viewer.meta.exif.lon = null; }
             if (this._miniMap) { this._miniMap.remove(); this._miniMap = null; }
@@ -1078,7 +1078,25 @@ return {
         this._save();
         this.closeLocPicker();
     },
+    locationStreet: null,
+    locationTileError: false,
+    async toggleLocationStreet() {
+        this.locationTileError = false;
+        if (this.locationStreet) {
+            this.locationStreet.remove();
+            this.locationStreet = null;
+            return;
+        }
+        const L = await loadLeaflet();
+        if (!this.loc.open || !this._locMap || this.locationStreet) return;
+        const layer = streetLayer(L);
+        this.locationStreet = layer;
+        layer.on('tileerror', () => { if (this.locationStreet) this.locationTileError = true; });
+        layer.addTo(this._locMap);
+    },
     closeLocPicker() {
+        this.locationStreet = null;
+        this.locationTileError = false;
         if (this._locMap) { this._locMap.remove(); this._locMap = null; }
         this._locMarker = null;
         this.loc = { open: false, bulk: false, target: null, lat: null, lng: null };
@@ -1324,17 +1342,30 @@ return {
 
     /* ---- Viewer mini-map (single photo location) ---- */
     _miniMap: null,
-    // A small, static map with one marker for the viewer info panel.
+    get viewerPlace() {
+        if (!this.viewer.photo?.geoEdited) {
+            const place = this.placeText(this.viewer.meta?.place);
+            if (place) return place;
+        }
+        return this.viewer.nearby || '';
+    },
     async _renderMiniMap(lat, lng) {
-        if (lat == null || lng == null) return;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        const id = this.viewer.photo?.id;
+        const current = () => this.viewer.open && this.viewer.photo?.id === id && this.viewer.photo.lat != null
+            && +this.viewer.photo.lat === lat && +this.viewer.photo.lng === lng;
+        this.viewer.nearby = '';
+        nearestCity(lat, lng, document.documentElement.lang).then(city => {
+            if (current() && city) this.viewer.nearby = labels.nearby.replace(':city', city);
+        }).catch(() => { /* Keep the map usable if the offline index cannot load. */ });
         const L = await loadLeaflet();
         this.$nextTick(() => {
             const el = this.$refs.minimap;
-            if (! el || ! this.viewer.open) return;
+            if (!el || !current()) return;
             if (this._miniMap) { this._miniMap.remove(); this._miniMap = null; }
-            this._miniMap = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false, touchZoom: false }).setView([lat, lng], 6);
+            this._miniMap = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false, touchZoom: false }).setView([lat, lng], 4);
             addCoordinateGrid(L, this._miniMap);
-            L.marker([lat, lng]).addTo(this._miniMap);
+            L.marker([lat, lng], { keyboard: false, interactive: false }).addTo(this._miniMap);
             setTimeout(() => { if (this._miniMap) this._miniMap.invalidateSize(); }, 120);
         });
     },
@@ -1883,11 +1914,12 @@ return {
         this.peopleScanning = false;
     },
 
-    async scanFaces(force = false) {
+    get viewerScanned() { return this.viewer.meta?.faceModel === FACE_MODEL; },
+    async scanFaces(force = false, single = null) {
         if (this.peopleScanning || this.state !== 'ready' || window.LLGalleryStore.degraded) return;
         const generation = ++faceGeneration;
         const active = () => generation === faceGeneration && this.state === 'ready' && !window.LLGalleryStore.degraded;
-        const targets = this._scanTargets();
+        const targets = single ? [single] : this._scanTargets();
         this.peopleScanning = true;
         this.facesSkipped = 0;
         this.facesFailed = false;
@@ -1958,7 +1990,7 @@ return {
                 if (loaded) await new Promise(resolve => setTimeout(resolve, 0));
             }
             if (!active()) return;
-            if (faces.length) {
+            if (!single && faces.length) {
                 const people = this.index.people || [];
                 const seeds = people.map(pp => ({
                     id: pp.id,

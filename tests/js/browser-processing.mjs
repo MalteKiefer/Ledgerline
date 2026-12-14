@@ -32,6 +32,23 @@ export async function checkProcessing(page, visit, imagePath, secrets) {
     await page.evaluate(async () => {
         const gallery = window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]'));
         gallery.clearSearch();
+        const p = gallery.index.photos.find(item => item.name === 'local-inference.png');
+        Object.assign(p, {lat: '48.137430', lng: '11.575490'});
+        await gallery.openViewer(p);
+    });
+    await page.locator('[x-text="viewerPlace"]').filter({hasText: /Munich|München/}).waitFor();
+    await page.locator('[data-open-map]').click();
+    await page.locator('[x-ref="locmap"] .leaflet-marker-icon').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('[data-scan-photo]').click();
+    await page.waitForFunction(() => {
+        const g = window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]'));
+        return !g.peopleScanning && g.viewerScanned && g.viewerFaces().length > 0;
+    });
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('aside[x-show="viewer.photo"] img')).some(i => i.naturalWidth > 0));
+    await page.evaluate(async () => {
+        const gallery = window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]'));
+        gallery.closeViewer();
         await gallery.scanFaces();
         await window.LLGalleryStore.flush();
     });

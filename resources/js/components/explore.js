@@ -1,4 +1,4 @@
-import { addCoordinateGrid } from '../shared/offline-map';
+import { addCoordinateGrid, streetLayer } from '../shared/offline-map';
 // Explore map module (ZK). Tracks, photo↔track couplings and the coupling
 // tolerances live in the sealed `explore` module store (window.LLModuleStore.
 // explore); the server only ever sees ciphertext. Gallery photos are read from
@@ -209,10 +209,7 @@ export default (config = {}, labels = {}) => ({
             return;
         }
         if (!this._map || this.state !== 'ready') return;
-        this._streetLayer = this._L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            maxZoom: 19, updateWhenIdle: true, referrerPolicy: 'strict-origin', crossOrigin: 'anonymous',
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>',
-        });
+        this._streetLayer = streetLayer(this._L);
         this._streetLayer.on('tileerror', () => { if (this.streetMap) this.tileError = true; });
         this.streetMap = true;
         this._streetLayer.addTo(this._map);

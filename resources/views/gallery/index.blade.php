@@ -25,6 +25,7 @@
         uploadErrTimeout: @js(__('gallery.upload_err_timeout')),
         uploadErrFailed: @js(__('gallery.upload_err_failed')),
         uploadErrGeneric: @js(__('gallery.upload_err_generic')),
+        nearby: @js(__('gallery.nearby')),
         metadataResult: @js(__('gallery.metadata_result')),
         procErrFailed: @js(__('gallery.proc_err_failed')),
         faceTagNone: @js(__('gallery.face_tag_none')),
@@ -722,7 +723,7 @@
     </div>
 
     {{-- Viewer with info panel --}}
-    <div x-show="viewer.open" x-cloak @keydown.escape.window="closeViewer()"
+    <div x-show="viewer.open" x-cloak @keydown.escape.window="if (!loc.open) closeViewer()"
         class="fixed inset-0 z-[950] flex bg-black/90" @click.self="closeViewer()">
       <button type="button" @click="closeViewer()" class="absolute right-4 top-4 z-10 text-white/70 hover:text-white"><x-icon name="x-mark" class="h-7 w-7" /></button>
       <div class="flex flex-1 items-center justify-center p-4" x-ref="vstage" @resize.window="_fitViewer()" @click.self="closeViewer()">
@@ -791,9 +792,9 @@
             <dt class="text-xs uppercase tracking-wide text-gray-400 dark:text-gray-500">{{ __('gallery.info_dimensions') }}</dt>
             <dd class="mt-0.5" x-text="viewer.photo?.width + ' × ' + viewer.photo?.height"></dd>
           </div>
-          <div x-show="placeText(viewer.meta?.place)">
+          <div x-show="viewerPlace">
             <dt class="text-xs uppercase tracking-wide text-gray-400 dark:text-gray-500">{{ __('gallery.info_place') }}</dt>
-            <dd class="mt-0.5" x-text="placeText(viewer.meta?.place)"></dd>
+            <dd class="mt-0.5" x-text="viewerPlace"></dd>
           </div>
           <div x-show="viewer.photo?.size">
             <dt class="text-xs uppercase tracking-wide text-gray-400 dark:text-gray-500">{{ __('gallery.info_size') }}</dt>
@@ -801,10 +802,18 @@
           </div>
         </dl>
         {{-- Faces detected on this photo (with the linked person, if any) --}}
-        <div x-show="viewerFaces().length" x-cloak class="mt-6 border-t border-gray-100 dark:border-gray-800 pt-4">
-          <h4 class="text-xs uppercase tracking-wide text-gray-400 dark:text-gray-500">{{ __('gallery.faces_found') }} <span class="tabular-nums" x-text="'(' + viewerFaces().length + ')'"></span></h4>
+        <div x-show="viewer.photo && !viewer.photo.trashed" x-cloak class="mt-6 border-t border-gray-100 dark:border-gray-800 pt-4">
+          <h4 class="text-xs uppercase tracking-wide text-gray-400 dark:text-gray-500">{{ __('gallery.faces_found') }} <span class="tabular-nums" x-show="viewerScanned || viewerFaces().length" x-text="'(' + viewerFaces().length + ')'"></span></h4>
+          <p x-show="!peopleScanning && !viewerFaces().length" class="mt-2 text-xs text-gray-500"
+             x-text="viewerScanned ? @js(__('gallery.no_faces_here')) : @js(__('gallery.not_scanned'))"></p>
+          <button type="button" data-scan-photo @click="scanFaces(true, viewer.photo)" :disabled="peopleScanning || progress.active"
+                  class="mt-2 text-sm font-medium text-accent underline disabled:opacity-50">
+            <span x-show="!peopleScanning" x-text="viewerScanned ? @js(__('gallery.rescan')) : @js(__('gallery.scan_faces'))"></span>
+            <span x-show="peopleScanning">{{ __('gallery.scanning') }}</span>
+          </button>
+          <p x-show="facesFailed || facesSkipped" role="status" class="mt-1 text-xs text-amber-700">{{ __('gallery.face_scan_error') }}</p>
           <div class="mt-3 flex flex-wrap gap-3">
-            <template x-for="(f, i) in viewerFaces()" :key="i">
+            <template x-for="f in viewerFaces()" :key="f.cropRef">
               <button type="button" @click="f.personId && openPersonById(f.personId)" :class="f.personId ? 'cursor-pointer' : 'cursor-default'" class="flex w-14 flex-col items-center focus:outline-none">
                 <span class="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700" :class="f.personId ? 'hover:ring-gray-900 dark:hover:ring-gray-100' : ''" x-init="$nextTick(() => faceThumb(f).then(u => u && $el.querySelector('img')?.setAttribute('src', u)))">
                   <img class="h-full w-full object-cover" alt="">
@@ -829,8 +838,12 @@
           </label>
           <button type="button" @click="openLocPicker(viewer.photo)" class="mt-3 inline-flex items-center gap-1.5 rounded-md border border-gray-300 dark:border-gray-700 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"><x-icon name="map-pin" class="h-4 w-4" />{{ __('gallery.edit_location') }}</button>
         </div>
-        <div x-ref="minimap" x-show="(viewer.meta?.exif?.lat != null) || (viewer.photo?.lat != null)"
-            class="mt-5 h-40 w-full overflow-hidden rounded-lg border border-gray-200 dark:border-gray-800"></div>
+        <button type="button" data-open-map x-show="viewer.photo?.lat != null && viewer.photo?.lng != null"
+                @click="openLocPicker(viewer.photo)" :disabled="view === 'trash'"
+                class="mt-5 block w-full overflow-hidden rounded-lg border border-gray-200 text-accent dark:border-gray-800">
+          <span x-ref="minimap" class="pointer-events-none relative isolate block h-40 w-full"></span>
+          <span class="block py-2 text-sm font-medium">{{ __('gallery.open_map') }}</span>
+        </button>
       </aside>
     </div>
 
@@ -886,7 +899,7 @@
     {{-- Location picker (Leaflet): click the map to set the photo's place --}}
     <div x-show="loc.open" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeLocPicker()">
       <div class="absolute inset-0 bg-black/60" @click="closeLocPicker()"></div>
-      <div class="relative w-full w-[50vw] max-w-[50vw] rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
+      <div class="relative w-full max-w-4xl max-h-[92dvh] overflow-y-auto rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
         <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.edit_location') }}</h3>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.location_hint') }}</p>
         <div class="relative z-[1100] mt-3">
@@ -902,7 +915,16 @@
           </div>
           <p x-show="geoSearched && ! geoBusy && ! geoResults.length" x-cloak class="mt-1 text-xs text-gray-400">{{ __('gallery.no_place_results') }}</p>
         </div>
-        <div x-ref="locmap" class="mt-3 h-72 w-full overflow-hidden rounded-md border border-gray-200 dark:border-gray-800"></div>
+        <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <button type="button" data-location-street @click="toggleLocationStreet()" :aria-pressed="!!locationStreet"
+                  class="rounded-lg bg-accent px-3 py-2 font-semibold text-white">
+            <span x-show="!locationStreet">{{ __('explore.street_map') }}</span>
+            <span x-show="locationStreet">{{ __('explore.local_map') }}</span>
+          </button>
+          <span>{{ __('explore.tile_privacy') }}</span>
+          <span x-show="locationTileError" role="status">{{ __('explore.tile_error') }}</span>
+        </div>
+        <div x-ref="locmap" class="relative isolate mt-3 h-[50dvh] min-h-56 w-full overflow-hidden rounded-md border border-gray-200 dark:border-gray-800"></div>
         <div class="mt-3 flex items-center justify-between">
           <button type="button" @click="clearLoc()" class="text-sm text-gray-500 hover:text-red-600">{{ __('gallery.location_clear') }}</button>
           <div class="flex gap-2">

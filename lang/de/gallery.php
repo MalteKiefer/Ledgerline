@@ -8,6 +8,10 @@ return [
     'info_date' => 'Datum',
     'info_camera' => 'Kamera',
     'info_dimensions' => 'Maße',
+    'nearby' => 'Nahe :city',
+    'open_map' => 'Karte öffnen',
+    'not_scanned' => 'Dieses Foto wurde noch nicht auf Gesichter geprüft.',
+    'no_faces_here' => 'Keine Gesichter erkannt.',
     'info_place' => 'Ort',
     'info_size' => 'Größe',
 

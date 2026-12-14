@@ -8,6 +8,10 @@ return [
     'info_date' => 'Дата',
     'info_camera' => 'Камера',
     'info_dimensions' => 'Размеры',
+    'nearby' => 'Рядом с :city',
+    'open_map' => 'Открыть карту',
+    'not_scanned' => 'Поиск лиц на этом фото ещё не запускался.',
+    'no_faces_here' => 'Лица не обнаружены.',
     'info_place' => 'Место',
     'info_size' => 'Размер',
 
