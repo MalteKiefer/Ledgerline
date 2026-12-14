@@ -433,41 +433,73 @@ final class CloudRestoreDrill
             if ($run->source === 'database') {
                 $this->restoreSql($output);
             } else {
-                $absolute = realpath($output);
-                $this->require(is_string($absolute), 'restored tar path');
-                $tar = new PharData($absolute);
-                $prefix = 'phar://'.$absolute.'/';
-                foreach (new RecursiveIteratorIterator($tar) as $entry) {
-                    $name = $entry->getPathname();
-                    $this->require(str_starts_with($name, $prefix));
-                    $key = substr($name, strlen($prefix));
-                    $this->require(str_starts_with($key, BlobRegistry::prefix($run->source).'/')
-                        && ! isset($seen[$key]) && isset($this->inventory[$key]) && $entry->getSize() === $this->inventory[$key]['size']);
-                    $in = fopen($name, 'rb');
-                    $this->require(is_resource($in));
-                    try {
-                        $this->require($this->recovered->put($key, $in));
-                    } finally {
-                        fclose($in);
-                    }
-                    $stream = $this->recovered->readStream($key);
-                    $this->require(is_resource($stream));
-                    try {
-                        $hash = hash_init('sha256');
-                        $this->require(hash_update_stream($hash, $stream) === $this->inventory[$key]['size']);
-                        $this->require(hash_final($hash) === $this->inventory[$key]['sha256']);
-                    } finally {
-                        fclose($stream);
-                    }
-                    $seen[$key] = true;
-                }
-                unset($entry, $tar);
+                $this->restoreObjects($output, BlobRegistry::prefix($run->source).'/', $seen);
             }
         } finally {
             unlink($file);
             if (is_file($output)) {
                 unlink($output);
             }
+        }
+    }
+
+    /** @param array<string, true> $seen */
+    private function restoreObjects(string $file, string $prefix, array &$seen): void
+    {
+        $zero = str_repeat("\0", 512);
+        $tar = fopen('compress.zlib://'.$file, 'rb');
+        $this->require(is_resource($tar), 'compressed tar stream');
+        try {
+            while (true) {
+                $header = stream_get_contents($tar, 512);
+                $this->require(is_string($header) && strlen($header) === 512, 'complete tar header');
+                if ($header === $zero) {
+                    $this->require(stream_get_contents($tar, 512) === $zero
+                        && stream_get_contents($tar, 1) === '', 'tar terminator');
+
+                    return;
+                }
+                $this->require(substr($header, 257, 8) === "ustar\0".'00'
+                    && $header[156] === '0' && trim(substr($header, 345, 155), "\0") === '', 'regular USTAR blob');
+                $key = rtrim(substr($header, 0, 100), "\0");
+                $this->require(str_starts_with($key, $prefix) && ! isset($seen[$key]) && isset($this->inventory[$key]), 'expected tar object');
+                $size = $this->inventory[$key]['size'];
+                $checksum = array_sum(unpack('C*', substr_replace($header, '        ', 148, 8)));
+                $this->require(substr($header, 124, 12) === sprintf("%011o\0", $size)
+                    && substr($header, 148, 8) === sprintf("%06o\0 ", $checksum), 'tar size and checksum');
+                $this->restoreObject($tar, $key, $size);
+                $padding = (512 - $size % 512) % 512;
+                if ($padding !== 0) {
+                    $this->require(stream_get_contents($tar, $padding) === substr($zero, 0, $padding), 'tar padding');
+                }
+                $seen[$key] = true;
+            }
+        } finally {
+            fclose($tar);
+        }
+    }
+
+    /** @param resource $tar */
+    private function restoreObject($tar, string $key, int $size): void
+    {
+        // The S3 uploader needs a seekable object stream. Only the current
+        // entry is spooled, with PHP spilling to disk above 1 MiB.
+        $object = fopen('php://temp/maxmemory:1048576', 'w+b');
+        $this->require(is_resource($object), 'temporary object stream');
+        try {
+            $this->require(stream_copy_to_stream($tar, $object, $size) === $size
+                && rewind($object) && $this->recovered->put($key, $object), 'restored object write');
+        } finally {
+            fclose($object);
+        }
+        $stream = $this->recovered->readStream($key);
+        $this->require(is_resource($stream), 'restored object read');
+        try {
+            $hash = hash_init('sha256');
+            $this->require(hash_update_stream($hash, $stream) === $size
+                && hash_final($hash) === $this->inventory[$key]['sha256'], 'restored object bytes');
+        } finally {
+            fclose($stream);
         }
     }
 
