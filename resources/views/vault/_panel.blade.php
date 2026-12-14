@@ -5,7 +5,7 @@
         open: false,
         mode: 'unlock',
         rememberDevice: false,
-        pass: '', pass2: '', pass3: '', code: '', recovery: '', error: '', busy: false,
+        pass: '', pass2: '', pass3: '', accountPassword: '', code: '', recovery: '', error: '', busy: false,
         init() {
             // No vault yet: prompt setup automatically, once per tab session.
             @if (! ($serverConfigured ?? true))
@@ -19,12 +19,12 @@
         close(saved = false) {
             if (!this.open || this.busy || (!saved && this.mode === 'recovery')) return;
             window.Vault.cancelRecovery();
-            this.pass = this.pass2 = this.pass3 = this.code = this.recovery = '';
+            this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = this.recovery = '';
             this.open = false;
         },
         panel() {
             this.mode = $store.vault.configured ? 'unlock' : 'setup';
-            this.pass = this.pass2 = this.pass3 = this.code = this.recovery = this.error = '';
+            this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = this.recovery = this.error = '';
             this.open = true;
         },
         async doSetup() {
@@ -35,7 +35,7 @@
             this.busy = true;
             try { this.recovery = await $store.vault.setup(this.pass, this.rememberDevice); this.mode = 'recovery'; }
             catch (e) { this.error = '{{ __('vault.err_generic') }}'; }
-            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.code = ''; }
+            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = ''; }
         },
         async doUnlock() {
             if (this.busy) return;
@@ -43,7 +43,7 @@
             try { await $store.vault.unlock(this.pass, this.rememberDevice); this.open = false; }
             catch (e) { this.error = '{{ __('vault.err_wrong') }}'; }
             // Don't leave the passphrase resident in component memory after use.
-            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.code = ''; }
+            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = ''; }
         },
         async doRecover() {
             if (this.busy) return;
@@ -52,7 +52,7 @@
             // forgotten one is unknown) — this also mints a fresh recovery code.
             try { await $store.vault.recover(this.code, this.rememberDevice); this.pass = this.pass2 = this.pass3 = ''; this.mode = 'setnew'; }
             catch (e) { this.error = '{{ __('vault.err_recover') }}'; }
-            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.code = ''; }
+            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = ''; }
         },
         async doSetNew() {
             if (this.busy) return;
@@ -60,18 +60,21 @@
             if (this.pass.length < 10) { this.error = '{{ __('vault.err_short') }}'; return; }
             if (this.pass !== this.pass2) { this.error = '{{ __('vault.err_mismatch') }}'; return; }
             this.busy = true;
-            try { this.recovery = await $store.vault.setPassphrase(this.pass); this.mode = 'recovery'; }
-            catch (e) { this.error = e && e.status === 429 ? '{{ __('vault.err_busy') }}' : '{{ __('vault.err_change') }}'; }
-            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.code = ''; }
+            try { this.recovery = await $store.vault.setPassphrase(this.pass, this.accountPassword); this.mode = 'recovery'; }
+            catch (e) {
+                if (e?.accountPassword) this.error = '{{ __('vault.err_account_password') }}';
+                else this.error = e?.status === 429 ? '{{ __('vault.err_busy') }}' : '{{ __('vault.err_change') }}';
+            }
+            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = ''; }
         },
         recoverPanel() {
             this.mode = 'recover';
-            this.pass = this.pass2 = this.pass3 = this.code = this.recovery = this.error = '';
+            this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = this.recovery = this.error = '';
             this.open = true;
         },
         changePanel() {
             this.mode = 'change';
-            this.pass = this.pass2 = this.pass3 = this.code = this.recovery = this.error = '';
+            this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = this.recovery = this.error = '';
             this.open = true;
         },
         async doChange() {
@@ -83,9 +86,12 @@
             if (this.pass2 !== this.pass3) { this.error = '{{ __('vault.err_mismatch') }}'; return; }
             this.busy = true;
             // A passphrase change also mints a fresh recovery code, shown once.
-            try { this.recovery = await $store.vault.changePassphrase(this.pass, this.pass2); this.mode = 'recovery'; }
-            catch (e) { this.error = e && e.status === 429 ? '{{ __('vault.err_busy') }}' : '{{ __('vault.err_change') }}'; }
-            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.code = ''; }
+            try { this.recovery = await $store.vault.changePassphrase(this.pass, this.pass2, this.accountPassword); this.mode = 'recovery'; }
+            catch (e) {
+                if (e?.accountPassword) this.error = '{{ __('vault.err_account_password') }}';
+                else this.error = e?.status === 429 ? '{{ __('vault.err_busy') }}' : '{{ __('vault.err_change') }}';
+            }
+            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = ''; }
         },
      }" @vault-panel.window="panel()" @vault-change.window="changePanel()" @vault-recover.window="recoverPanel()">
 
@@ -147,11 +153,16 @@
                         <p class="mt-2 text-sm text-gray-600">{{ __('vault.change_hint') }}</p>
                         <input type="password" x-model="pass" placeholder="{{ __('vault.change_current') }}" class="mt-4 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
                         <input type="password" x-model="pass2" placeholder="{{ __('vault.change_new') }}" class="mt-2 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
-                        <input type="password" x-model="pass3" @keydown.enter="doChange()" placeholder="{{ __('vault.passphrase_confirm') }}" class="mt-2 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                        <input type="password" x-model="pass3" placeholder="{{ __('vault.passphrase_confirm') }}" class="mt-2 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                        <label class="mt-4 block text-sm font-medium text-gray-700">
+                            {{ __('account.account_password') }}
+                            <input type="password" x-model="accountPassword" autocomplete="current-password"
+                                @keydown.enter="doChange()" class="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                        </label>
                         <p x-show="error" x-text="error" class="mt-2 text-sm text-red-600"></p>
                         <div class="mt-5 flex justify-end gap-3">
                             <x-button variant="secondary" @click="close()">{{ __('common.cancel') }}</x-button>
-                            <x-button variant="primary" @click="doChange()" ::disabled="busy">{{ __('vault.change') }}</x-button>
+                            <x-button variant="primary" @click="doChange()" ::disabled="busy || !accountPassword">{{ __('vault.change') }}</x-button>
                         </div>
                     </div>
                 </template>
@@ -176,10 +187,15 @@
                         <h3 :id="$id('vault-title')" class="text-base font-semibold text-gray-900">{{ __('vault.setnew_title') }}</h3>
                         <p class="mt-2 text-sm text-gray-600">{{ __('vault.setnew_hint') }}</p>
                         <input type="password" x-model="pass" placeholder="{{ __('vault.change_new') }}" class="mt-4 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
-                        <input type="password" x-model="pass2" @keydown.enter="doSetNew()" placeholder="{{ __('vault.passphrase_confirm') }}" class="mt-2 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                        <input type="password" x-model="pass2" placeholder="{{ __('vault.passphrase_confirm') }}" class="mt-2 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                        <label class="mt-4 block text-sm font-medium text-gray-700">
+                            {{ __('account.account_password') }}
+                            <input type="password" x-model="accountPassword" autocomplete="current-password"
+                                @keydown.enter="doSetNew()" class="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                        </label>
                         <p x-show="error" x-text="error" class="mt-2 text-sm text-red-600"></p>
                         <div class="mt-5 flex justify-end">
-                            <x-button variant="primary" @click="doSetNew()" ::disabled="busy">{{ __('vault.change') }}</x-button>
+                            <x-button variant="primary" @click="doSetNew()" ::disabled="busy || !accountPassword">{{ __('vault.change') }}</x-button>
                         </div>
                     </div>
                 </template>

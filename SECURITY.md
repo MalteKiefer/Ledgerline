@@ -39,6 +39,18 @@ Include the oldest promised generation and exercise the real worker and
 storage classes. A green local restore and a successful Cloud service probe
 are useful supporting evidence. Record any missing approval or full exercise
 as pending, and keep the evidence free of secrets and personal data.
+## Sensitive account actions
+
+Confirm the account password before deleting an account, replacing personal
+vault wraps, managing device API two-factor enrollment or mutating users through
+the admin API. Send the credential in the request body only. The browser uses
+a recent password confirmation for Fortify two-factor settings and admin user
+management. Never send the vault passphrase or recovery code to verify the
+account password. Active TOTP secrets cannot be fetched through the device API.
+
+Changing shared vault membership must keep the agreed manifest version and all
+remaining active and pending members' wraps consistent. On a conflict, refresh
+the member list and the sealed state and prepare new wraps before retrying.
 
 ## Lost device
 

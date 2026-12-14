@@ -12,6 +12,7 @@ return [
     'change_title' => 'Change passphrase',
     'changed' => 'Passphrase changed.',
     'create' => 'Set up',
+    'err_account_password' => 'The account password is incorrect.',
     'err_change' => 'Could not change the passphrase. Check your current one.',
     'err_generic' => 'Something went wrong. Please try again.',
     'err_mismatch' => 'The passphrases do not match.',

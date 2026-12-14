@@ -1237,6 +1237,12 @@ Use `GET` and `PUT` on `/store/{module}`, `/files/store` and `/gallery/store`
 for sealed stores. Encrypt content locally before sending it. Retired
 endpoints can return HTTP 410. Never retry by sending plaintext elsewhere.
 
+The device API requires the current account password in request bodies for
+two-factor management, personal vault rotation, account deletion and admin user
+mutations. Enrollment QR and recovery code reads use POST for that reason.
+Shared vault invitation requests include the manifest version of the key they
+wrap. A conflict requires reloading the current key and member list.
+
 See [the OpenAPI 3.1 reference](openapi.yaml) for supported operations.
 
 ---

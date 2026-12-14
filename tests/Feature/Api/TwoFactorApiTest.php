@@ -17,9 +17,9 @@ use Tests\TestCase;
  * Tests the following endpoints (registered in routes/api.php under the
  * `auth:sanctum + abilities:device` group):
  *   POST   /api/v1/user/two-factor/enable
- *   GET    /api/v1/user/two-factor/qr
+ *   POST   /api/v1/user/two-factor/qr
  *   POST   /api/v1/user/two-factor/confirm
- *   GET    /api/v1/user/two-factor/recovery-codes
+ *   POST   /api/v1/user/two-factor/recovery-codes
  *   POST   /api/v1/user/two-factor/recovery-codes/regenerate
  *   DELETE /api/v1/user/two-factor
  *   PUT    /api/v1/user/password
@@ -56,7 +56,7 @@ class TwoFactorApiTest extends TestCase
         $token = $this->deviceToken($user);
 
         $this->withToken($token)
-            ->postJson('/api/v1/user/two-factor/enable')
+            ->postJson('/api/v1/user/two-factor/enable', ['current_password' => 'password'])
             ->assertOk()
             ->assertJson(['enabled' => true]);
 
@@ -70,10 +70,10 @@ class TwoFactorApiTest extends TestCase
         $user = User::factory()->create();
         $token = $this->deviceToken($user);
 
-        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable');
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable', ['current_password' => 'password']);
 
         $response = $this->withToken($token)
-            ->getJson('/api/v1/user/two-factor/qr')
+            ->postJson('/api/v1/user/two-factor/qr', ['current_password' => 'password'])
             ->assertOk();
 
         $this->assertArrayHasKey('svg', $response->json());
@@ -89,7 +89,7 @@ class TwoFactorApiTest extends TestCase
         $token = $this->deviceToken($user);
 
         $this->withToken($token)
-            ->getJson('/api/v1/user/two-factor/qr')
+            ->postJson('/api/v1/user/two-factor/qr', ['current_password' => 'password'])
             ->assertNotFound();
     }
 
@@ -98,10 +98,10 @@ class TwoFactorApiTest extends TestCase
         $user = User::factory()->create();
         $token = $this->deviceToken($user);
 
-        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable');
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable', ['current_password' => 'password']);
 
         $this->withToken($token)
-            ->postJson('/api/v1/user/two-factor/confirm', ['code' => $this->currentOtp($user)])
+            ->postJson('/api/v1/user/two-factor/confirm', ['code' => $this->currentOtp($user), 'current_password' => 'password'])
             ->assertOk()
             ->assertJson(['confirmed' => true]);
 
@@ -113,10 +113,10 @@ class TwoFactorApiTest extends TestCase
         $user = User::factory()->create();
         $token = $this->deviceToken($user);
 
-        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable');
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable', ['current_password' => 'password']);
 
         $this->withToken($token)
-            ->postJson('/api/v1/user/two-factor/confirm', ['code' => '000000'])
+            ->postJson('/api/v1/user/two-factor/confirm', ['code' => '000000', 'current_password' => 'password'])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['code']);
     }
@@ -126,11 +126,11 @@ class TwoFactorApiTest extends TestCase
         $user = User::factory()->create();
         $token = $this->deviceToken($user);
 
-        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable');
-        $this->withToken($token)->postJson('/api/v1/user/two-factor/confirm', ['code' => $this->currentOtp($user)]);
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable', ['current_password' => 'password']);
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/confirm', ['code' => $this->currentOtp($user), 'current_password' => 'password']);
 
         $response = $this->withToken($token)
-            ->getJson('/api/v1/user/two-factor/recovery-codes')
+            ->postJson('/api/v1/user/two-factor/recovery-codes', ['current_password' => 'password'])
             ->assertOk();
 
         $codes = $response->json('recovery_codes');
@@ -144,7 +144,7 @@ class TwoFactorApiTest extends TestCase
         $token = $this->deviceToken($user);
 
         $this->withToken($token)
-            ->getJson('/api/v1/user/two-factor/recovery-codes')
+            ->postJson('/api/v1/user/two-factor/recovery-codes', ['current_password' => 'password'])
             ->assertNotFound();
     }
 
@@ -153,15 +153,15 @@ class TwoFactorApiTest extends TestCase
         $user = User::factory()->create();
         $token = $this->deviceToken($user);
 
-        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable');
-        $this->withToken($token)->postJson('/api/v1/user/two-factor/confirm', ['code' => $this->currentOtp($user)]);
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable', ['current_password' => 'password']);
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/confirm', ['code' => $this->currentOtp($user), 'current_password' => 'password']);
 
         $firstCodes = $this->withToken($token)
-            ->getJson('/api/v1/user/two-factor/recovery-codes')
+            ->postJson('/api/v1/user/two-factor/recovery-codes', ['current_password' => 'password'])
             ->json('recovery_codes');
 
         $newCodes = $this->withToken($token)
-            ->postJson('/api/v1/user/two-factor/recovery-codes/regenerate')
+            ->postJson('/api/v1/user/two-factor/recovery-codes/regenerate', ['current_password' => 'password'])
             ->assertOk()
             ->json('recovery_codes');
 
@@ -176,11 +176,11 @@ class TwoFactorApiTest extends TestCase
         $user = User::factory()->create();
         $token = $this->deviceToken($user);
 
-        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable');
-        $this->withToken($token)->postJson('/api/v1/user/two-factor/confirm', ['code' => $this->currentOtp($user)]);
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable', ['current_password' => 'password']);
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/confirm', ['code' => $this->currentOtp($user), 'current_password' => 'password']);
 
         $this->withToken($token)
-            ->deleteJson('/api/v1/user/two-factor')
+            ->deleteJson('/api/v1/user/two-factor', ['current_password' => 'password'])
             ->assertOk()
             ->assertJson(['enabled' => false]);
 
@@ -192,6 +192,33 @@ class TwoFactorApiTest extends TestCase
     // ──────────────────────────────────────────────────────────────────────────
     // Password change
     // ──────────────────────────────────────────────────────────────────────────
+
+    public function test_two_factor_management_requires_the_account_password(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->deviceToken($user);
+        $route = '/api/v1/user/two-factor/enable';
+
+        $this->withToken($token)->postJson($route, ['current_password' => 'incorrect'])
+            ->assertUnprocessable()->assertJsonValidationErrors('current_password');
+        $this->assertNull($user->refresh()->two_factor_secret);
+
+        $this->withToken($token)->postJson($route, ['current_password' => 'password'])
+            ->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+    }
+
+    public function test_enrollment_qr_is_unavailable_after_confirmation(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->deviceToken($user);
+        $password = ['current_password' => 'password'];
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/enable', $password)->assertOk();
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/confirm', [
+            'code' => $this->currentOtp($user),
+        ] + $password)->assertOk();
+
+        $this->withToken($token)->postJson('/api/v1/user/two-factor/qr', $password)->assertNotFound();
+    }
 
     public function test_password_change_succeeds_with_correct_current_password(): void
     {
@@ -246,12 +273,12 @@ class TwoFactorApiTest extends TestCase
 
     public function test_all_endpoints_require_bearer_token(): void
     {
-        $this->postJson('/api/v1/user/two-factor/enable')->assertUnauthorized();
-        $this->getJson('/api/v1/user/two-factor/qr')->assertUnauthorized();
+        $this->postJson('/api/v1/user/two-factor/enable', ['current_password' => 'password'])->assertUnauthorized();
+        $this->postJson('/api/v1/user/two-factor/qr', ['current_password' => 'password'])->assertUnauthorized();
         $this->postJson('/api/v1/user/two-factor/confirm', ['code' => '123456'])->assertUnauthorized();
-        $this->getJson('/api/v1/user/two-factor/recovery-codes')->assertUnauthorized();
-        $this->postJson('/api/v1/user/two-factor/recovery-codes/regenerate')->assertUnauthorized();
-        $this->deleteJson('/api/v1/user/two-factor')->assertUnauthorized();
+        $this->postJson('/api/v1/user/two-factor/recovery-codes', ['current_password' => 'password'])->assertUnauthorized();
+        $this->postJson('/api/v1/user/two-factor/recovery-codes/regenerate', ['current_password' => 'password'])->assertUnauthorized();
+        $this->deleteJson('/api/v1/user/two-factor', ['current_password' => 'password'])->assertUnauthorized();
         $this->putJson('/api/v1/user/password', [])->assertUnauthorized();
         $this->postJson('/api/v1/user/email/verify/resend')->assertUnauthorized();
     }

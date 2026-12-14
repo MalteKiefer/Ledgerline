@@ -56,6 +56,7 @@ use App\Http\Controllers\ThemeController;
 use App\Http\Controllers\TwoFactorDirectoryController;
 use App\Http\Controllers\UserKeyController;
 use App\Http\Controllers\VaultController;
+use App\Http\Middleware\RequireCurrentPassword;
 use Illuminate\Support\Facades\Route;
 
 // The root simply forwards to the dashboard; unauthenticated visitors are then
@@ -104,7 +105,7 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/profile/sessions', [ProfileController::class, 'sessions'])->name('profile.sessions');
     Route::get('/profile/encryption', [ProfileController::class, 'encryption'])->name('profile.encryption');
     Route::get('/profile/mail-keys', [ProfileController::class, 'mailKeys'])->middleware('module:mail')->name('profile.mail-keys');
-    Route::get('/profile/security', [ProfileController::class, 'security'])->name('profile.security');
+    Route::get('/profile/security', [ProfileController::class, 'security'])->middleware(['password.confirm', 'cache.headers:no_store'])->name('profile.security');
     Route::get('/profile/appearance', [ProfileController::class, 'appearance'])->name('profile.appearance');
     Route::get('/profile/calendar', [ProfileController::class, 'calendar'])->middleware('module:calendar')->name('profile.calendar');
     Route::get('/profile/export', [ProfileController::class, 'exportPage'])->name('profile.export');
@@ -116,7 +117,7 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/account/export', [AccountController::class, 'export'])->middleware('throttle:6,1')->name('account.export');
     Route::delete('/account/other-devices', [AccountController::class, 'revokeOtherDevices'])->middleware('throttle:5,1,device-loss:')->name('account.devices.revoke-others');
     Route::delete('/account/sessions/{id}', [AccountController::class, 'revokeSession'])->name('account.sessions.revoke');
-    Route::delete('/account', [AccountController::class, 'destroy'])->name('account.destroy');
+    Route::delete('/account', [AccountController::class, 'destroy'])->middleware(['throttle:10,1,account-delete:', RequireCurrentPassword::class])->name('account.destroy');
 
     // QR device pairing: the signed-in owner authorises a new mobile device by
     // approving the code it scanned from the profile page (see routes/api.php).
@@ -164,14 +165,14 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/settings/security-log', [SecurityLogController::class, 'index'])->name('settings.security-log');
 
         // User management: list, create, edit role + per-user limits, reset, delete.
-        Route::get('/settings/users', [SettingsUsersController::class, 'index'])->name('settings.users');
-        Route::post('/settings/users', [SettingsUsersController::class, 'store'])->name('settings.users.store');
-        Route::put('/settings/users/{user}', [SettingsUsersController::class, 'update'])->name('settings.users.update');
-        Route::post('/settings/users/{user}/reset-password', [SettingsUsersController::class, 'resetPassword'])->middleware('throttle:10,1')->name('settings.users.reset');
-        Route::post('/settings/users/{user}/reset-2fa', [SettingsUsersController::class, 'resetTwoFactor'])->name('settings.users.reset2fa');
-        Route::post('/settings/users/{user}/invite-link', [InviteLinkController::class, 'create'])->middleware('throttle:20,1')->name('settings.users.invite');
+        Route::get('/settings/users', [SettingsUsersController::class, 'index'])->middleware('password.confirm')->name('settings.users');
+        Route::post('/settings/users', [SettingsUsersController::class, 'store'])->middleware('password.confirm')->name('settings.users.store');
+        Route::put('/settings/users/{user}', [SettingsUsersController::class, 'update'])->middleware('password.confirm')->name('settings.users.update');
+        Route::post('/settings/users/{user}/reset-password', [SettingsUsersController::class, 'resetPassword'])->middleware(['throttle:10,1', 'password.confirm'])->name('settings.users.reset');
+        Route::post('/settings/users/{user}/reset-2fa', [SettingsUsersController::class, 'resetTwoFactor'])->middleware('password.confirm')->name('settings.users.reset2fa');
+        Route::post('/settings/users/{user}/invite-link', [InviteLinkController::class, 'create'])->middleware(['throttle:20,1', 'password.confirm'])->name('settings.users.invite');
         Route::get('/settings/users/{user}/avatar', ClientOnlyController::class)->name('settings.users.avatar');
-        Route::delete('/settings/users/{user}', [SettingsUsersController::class, 'destroy'])->name('settings.users.destroy');
+        Route::delete('/settings/users/{user}', [SettingsUsersController::class, 'destroy'])->middleware('password.confirm')->name('settings.users.destroy');
         Route::post('/settings/registration', [SettingsUsersController::class, 'registration'])->name('settings.registration');
 
         // Group management: reusable limit templates + shareable flag.
@@ -219,7 +220,7 @@ Route::middleware('auth')->group(function (): void {
     // and KDF params — never the passphrase, recovery code or vault key.
     Route::get('/vault', [VaultController::class, 'show'])->name('vault.show');
     Route::post('/vault', [VaultController::class, 'store'])->middleware('throttle:60,1,vault-write:')->name('vault.store');
-    Route::put('/vault', [VaultController::class, 'rotate'])->middleware('throttle:60,1,vault-write:')->name('vault.rotate');
+    Route::put('/vault', [VaultController::class, 'rotate'])->middleware(['throttle:10,1,vault-rotate:', RequireCurrentPassword::class])->name('vault.rotate');
 
     // Files: the whole directory tree (names, folders, tags, notes, trash flags,
     // version history) lives in the sealed opaque store; the server only handles

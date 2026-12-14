@@ -117,6 +117,7 @@ class UsersApiTest extends TestCase
         $token = $this->adminToken();
 
         $resp = $this->postJson('/api/v1/users', [
+            'current_password' => 'password',
             'name' => 'Bob', 'email' => 'bob@example.com',
             'role' => 'user', 'password' => 'correct-horse-battery',
             'files_quota_mb' => 1000,
@@ -134,6 +135,7 @@ class UsersApiTest extends TestCase
         $token = $this->adminToken();
 
         $this->postJson('/api/v1/users', [
+            'current_password' => 'password',
             'name' => 'Admin2', 'email' => 'a2@example.com',
             'role' => 'admin', 'password' => 'correct-horse-battery',
         ], $this->auth($token))->assertCreated()->assertJsonPath('user.role', 'admin');
@@ -149,6 +151,7 @@ class UsersApiTest extends TestCase
         $group = Group::factory()->create();
 
         $this->postJson('/api/v1/users', [
+            'current_password' => 'password',
             'name' => 'Carol', 'email' => 'carol@example.com',
             'role' => 'user', 'password' => 'correct-horse-battery',
             'groups' => [$group->id],
@@ -164,6 +167,7 @@ class UsersApiTest extends TestCase
         $token = $this->adminToken();
 
         $this->postJson('/api/v1/users', [
+            'current_password' => 'password',
             'name' => 'Weak', 'email' => 'w@example.com',
             'role' => 'user', 'password' => 'short',
         ], $this->auth($token))->assertUnprocessable();
@@ -179,6 +183,7 @@ class UsersApiTest extends TestCase
         $user = User::factory()->create(['name' => 'Old']);
 
         $this->putJson('/api/v1/users/'.$user->id, [
+            'current_password' => 'password',
             'name' => 'New', 'email' => $user->email, 'role' => 'user',
         ], $this->auth($token))->assertOk()->assertJsonPath('user.name', 'New');
 
@@ -196,6 +201,7 @@ class UsersApiTest extends TestCase
         $user->memberGroups()->sync([$g1->id]);
 
         $this->putJson('/api/v1/users/'.$user->id, [
+            'current_password' => 'password',
             'name' => $user->name, 'email' => $user->email, 'role' => 'user',
             'groups' => [$g2->id],
         ], $this->auth($token))->assertOk();
@@ -212,6 +218,7 @@ class UsersApiTest extends TestCase
         $token = $adminUser->createToken('t', ['device'])->plainTextToken;
 
         $this->putJson('/api/v1/users/'.$adminUser->id, [
+            'current_password' => 'password',
             'name' => $adminUser->name, 'email' => $adminUser->email, 'role' => 'user',
         ], $this->auth($token))->assertUnprocessable()->assertJsonPath('errors.role.0', __('settings.users_last_admin'));
 
@@ -227,6 +234,7 @@ class UsersApiTest extends TestCase
         $token = $admin1->createToken('t', ['device'])->plainTextToken;
 
         $this->putJson('/api/v1/users/'.$admin1->id, [
+            'current_password' => 'password',
             'name' => $admin1->name, 'email' => $admin1->email, 'role' => 'user',
         ], $this->auth($token))->assertOk();
 
@@ -247,6 +255,7 @@ class UsersApiTest extends TestCase
         $target = User::factory()->create();
 
         $this->postJson('/api/v1/users', [
+            'current_password' => 'password',
             'name' => 'X', 'email' => 'x@example.com', 'role' => 'admin', 'password' => 'correct-horse-battery',
         ], $this->auth($userToken))->assertForbidden();
 
@@ -266,7 +275,7 @@ class UsersApiTest extends TestCase
         $token = $this->adminToken();
         $target = User::factory()->create();
 
-        $this->deleteJson('/api/v1/users/'.$target->id, [], $this->auth($token))->assertNoContent();
+        $this->deleteJson('/api/v1/users/'.$target->id, ['current_password' => 'password'], $this->auth($token))->assertNoContent();
         $this->assertNull(User::find($target->id));
     }
 
@@ -275,7 +284,7 @@ class UsersApiTest extends TestCase
         $admin = User::factory()->admin()->create();
         $token = $admin->createToken('t', ['device'])->plainTextToken;
 
-        $this->deleteJson('/api/v1/users/'.$admin->id, [], $this->auth($token))
+        $this->deleteJson('/api/v1/users/'.$admin->id, ['current_password' => 'password'], $this->auth($token))
             ->assertUnprocessable()
             ->assertJsonPath('errors.delete.0', __('settings.users_no_self_delete'));
 
@@ -293,7 +302,7 @@ class UsersApiTest extends TestCase
         // The sole remaining admin cannot be deleted. (Deleting herself trips the
         // self-delete guard first, which fires before the last-admin guard — either
         // way the sole admin is protected; deletion is refused (422) and she survives.)
-        $this->deleteJson('/api/v1/users/'.$admin->id, [], $this->auth($token))
+        $this->deleteJson('/api/v1/users/'.$admin->id, ['current_password' => 'password'], $this->auth($token))
             ->assertUnprocessable();
 
         $this->assertNotNull(User::find($admin->id));
@@ -310,7 +319,7 @@ class UsersApiTest extends TestCase
 
         AppSettings::current()->update(['mail_enabled' => false]);
 
-        $this->postJson('/api/v1/users/'.$target->id.'/reset-password', [], $this->auth($token))
+        $this->postJson('/api/v1/users/'.$target->id.'/reset-password', ['current_password' => 'password'], $this->auth($token))
             ->assertUnprocessable()
             ->assertJsonPath('errors.reset.0', __('settings.users_mail_off'));
     }
@@ -329,7 +338,7 @@ class UsersApiTest extends TestCase
             'two_factor_confirmed_at' => now(),
         ])->save();
 
-        $this->postJson('/api/v1/users/'.$target->id.'/reset-2fa', [], $this->auth($token))
+        $this->postJson('/api/v1/users/'.$target->id.'/reset-2fa', ['current_password' => 'password'], $this->auth($token))
             ->assertOk()
             ->assertJsonPath('message', '2fa_reset');
 
@@ -361,6 +370,7 @@ class UsersApiTest extends TestCase
         $target = User::factory()->create();
 
         $resp = $this->postJson('/api/v1/users/'.$target->id.'/invite-link', [
+            'current_password' => 'password',
             'ttl_hours' => 24,
         ], $this->auth($token))->assertOk();
 
@@ -378,6 +388,7 @@ class UsersApiTest extends TestCase
         $target = User::factory()->create();
 
         $this->postJson('/api/v1/users/'.$target->id.'/invite-link', [
+            'current_password' => 'password',
             'ttl_hours' => 5,  // not in TTL_HOURS = [1,24,168,720]
         ], $this->auth($token))->assertUnprocessable();
     }
