@@ -62,11 +62,11 @@ final class SecurityHeaders
         // Encrypted blob responses already carry a stricter sandbox policy.
         $hot = app()->environment('local') && Vite::isRunningHot();
         if (! $hot && ! $response->headers->has('Content-Security-Policy')) {
-            $appShell = $html && $response->isSuccessful() && $request->attributes->get('ledgerline.app-shell') === true;
+            $appShell = $html && $response->isSuccessful() ? $request->attributes->get('ledgerline.app-shell') : null;
             $publicShare = $html && $response->isSuccessful() && $request->routeIs('public.share.show');
             $response->headers->set(
                 'Content-Security-Policy',
-                implode('; ', $this->appPolicy($appShell, $publicShare, $appShell && $request->routeIs('explore', 'gallery.index')))
+                implode('; ', $this->appPolicy($appShell, $publicShare, $appShell !== null && $request->routeIs('explore', 'gallery.index')))
             );
         }
 
@@ -78,10 +78,12 @@ final class SecurityHeaders
      *
      * @return list<string>
      */
-    private function appPolicy(bool $appShell, bool $publicShare, bool $streetMaps): array
+    private function appPolicy(?string $shell, bool $publicShare, bool $streetMaps): array
     {
+        $appShell = $shell !== null;
         $script = match (true) {
-            $appShell => "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
+            $shell === 'strict' => "script-src 'self' 'wasm-unsafe-eval' ".ThemeBootstrap::cspHash(),
+            $shell === 'classic' => "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
             $publicShare => "script-src 'self' 'wasm-unsafe-eval'",
             default => "script-src 'self'",
         };

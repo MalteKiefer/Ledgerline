@@ -11,15 +11,17 @@ Record the exact Git commit, scope, independent cryptography reviewer, signed
 report location, unresolved issues and accountable approver. Cover browser
 delivery integrity, recovery, key wrapping, sharing and revocation. A missing
 review leaves approval pending. The application security owner must recheck
-the Alpine `unsafe-eval` exception for successful renders of the authenticated
-layout at each release. Credential pages, public share pages, redirects and
-JSON responses prohibit JavaScript string evaluation. Global HTTP middleware
-applies the strict default policy to API and routing errors. The shared vault
-panel reads error text and setup state from HTML escaped data attributes. Public share viewers
-permit WebAssembly compilation for client cryptography and blob frames for
-PDF previews. Compare the deployed application and isolated download headers
-against SecurityHeadersTest. Verify the approved inline script hash and the
-separate restrictive download policy.
+the Alpine `unsafe-eval` exception for authenticated views using the classic
+build at each release. Credential pages, public share pages, the encryption
+profile, redirects and JSON responses prohibit JavaScript string evaluation.
+Global HTTP middleware applies the strict default to API and routing errors.
+The shared vault panel reads error text and setup state from HTML-escaped
+data attributes. Public share viewers permit WebAssembly compilation for
+client cryptography and blob frames for PDF previews. The encryption profile
+permits WebAssembly for recovery and rotation and retains the theme bootstrap
+hash. Compare the deployed application and isolated download headers against
+SecurityHeadersTest. Verify the approved inline script hash and the separate
+restrictive download policy.
 
 The `main` and `develop` branch rules require a pull request, verified
 signatures, resolution of review threads and green GitHub Actions checks

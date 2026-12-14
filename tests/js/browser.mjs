@@ -124,6 +124,7 @@ try {
         assert(res.ok() && new URL(res.url()).pathname === path, 'Unexpected response for ' + path);
         await page.waitForFunction(() => window.Alpine?.store('vault')?.ready);
         check();
+        return res;
     };
     // Invite acceptance signs in another user. Keep its cookies and storage isolated.
     const authContext = await browser.newContext({baseURL, serviceWorkers: 'block'});
@@ -502,6 +503,16 @@ try {
     assert(!await page.evaluate(() => !!window.LLNotesStore.data));
     check();
     await second.close();
+    await page.addInitScript(() => {
+        window.encryptionCspViolations = [];
+        document.addEventListener('securitypolicyviolation', event => {
+            window.encryptionCspViolations.push([event.effectiveDirective, event.blockedURI]);
+        });
+    });
+    const strictEncryption = await visit('/profile/encryption');
+    const encryptionPolicy = await strictEncryption.headerValue('content-security-policy');
+    assert.match(encryptionPolicy, /(?:^|; )script-src 'self' 'wasm-unsafe-eval' 'sha256-/);
+    assert(!encryptionPolicy.includes("'unsafe-eval'"));
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('vault-recover')));
     await modal.locator('textarea[x-model=code]').fill(recovery);
     await modal.locator('button').last().click();
@@ -519,6 +530,7 @@ try {
     assert.notEqual(rotated, recovery);
     secrets.push(rotated);
     await modal.locator('button').last().click();
+    assert.deepEqual(await page.evaluate(() => window.encryptionCspViolations), []);
     await visit('/notes');
     await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);
     check();

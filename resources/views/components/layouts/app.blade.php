@@ -1,11 +1,17 @@
 @props(['title' => 'Ledgerline'])
-{{-- The response middleware grants the Alpine CSP exception only to this layout. --}}
-@php request()->attributes->set('ledgerline.app-shell', true); @endphp
+{{-- The response middleware reads the policy for the selected Alpine build. --}}
+@php
+    $strictCsp = request()->routeIs('profile.encryption');
+    request()->attributes->set('ledgerline.app-shell', $strictCsp ? 'strict' : 'classic');
+@endphp
 <!DOCTYPE html>
 @php $llCal = auth()->check() ? \App\Models\UserSetting::for(auth()->id()) : new \App\Models\UserSetting; @endphp
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full" data-theme="{{ $llCal->theme ?? 'system' }}">
 <head>
     <meta charset="utf-8">
+    @if ($strictCsp)
+        <meta name="alpine-csp" content="strict">
+    @endif
     {{-- Apply the dark class before first paint; hash-allowed in the CSP. --}}
     <script>{!! \App\Support\ThemeBootstrap::SCRIPT !!}</script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -78,15 +84,15 @@
             @endif
 
             @auth
-                <div x-data="{ disconnected: !navigator.onLine, sync: {} }" x-cloak
+                <div x-data="syncSummary" x-cloak
                      @offline.window="disconnected = true" @online.window="disconnected = false"
-                     @ll-sync-state.window="sync[$event.detail.scope] = $event.detail.status">
-                    <x-alert variant="error" role="alert" class="mb-4" x-show="Object.values(sync).includes('failed')">
+                     @ll-sync-state.window="updateSync($event.detail)">
+                    <x-alert variant="error" role="alert" class="mb-4" x-show="failed">
                         {{ __('common.offline_failed') }}
                     </x-alert>
-                    <x-alert variant="warning" role="status" class="mb-4" data-sync-pending
-                             x-show="!Object.values(sync).includes('failed') && (disconnected || Object.values(sync).includes('pending'))">
-                        <span x-text="Object.values(sync).includes('pending') ? @js(__('common.offline_pending')) : @js(__('common.offline'))"></span>
+                    <x-alert variant="warning" role="status" class="mb-4" data-sync-pending x-show="!failed && (disconnected || pending)">
+                        <span x-show="pending">{{ __('common.offline_pending') }}</span>
+                        <span x-show="!pending">{{ __('common.offline') }}</span>
                     </x-alert>
                 </div>
             @endauth
@@ -110,7 +116,7 @@
             <p x-show="$store.confirm.message" class="mt-2 text-sm text-gray-600 dark:text-gray-400" x-text="$store.confirm.message"></p>
             <template x-if="$store.confirm.isPrompt">
                 <input type="text" x-model="$store.confirm.input" :placeholder="$store.confirm.placeholder"
-                    x-effect="if ($store.confirm.open && $store.confirm.isPrompt) $nextTick(() => $el.focus())"
+                    x-effect="$store.confirm.focusPrompt($el)"
                     class="mt-3 w-full rounded-xl border-gray-200 bg-white py-2 px-3 text-sm shadow-sm focus:border-accent focus:ring-accent dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100">
             </template>
             <div class="mt-5 flex justify-end gap-2">
@@ -147,7 +153,7 @@
                 <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('contacts.crop_hint') }}</p>
                 <div class="mx-auto mt-3 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 select-none touch-none"
                      style="width:min(300px,100%);aspect-ratio:1;position:relative;cursor:grab"
-                     @pointerdown="startDrag($event); $event.target.setPointerCapture?.($event.pointerId)" @pointermove="onDrag($event)" @pointerup="endDrag()" @pointercancel="endDrag()">
+                     @pointerdown="startDrag($event)" @pointermove="onDrag($event)" @pointerup="endDrag()" @pointercancel="endDrag()">
                     <img :src="url" :style="'position:absolute;left:0;top:0;max-width:none;'+imgStyle()" draggable="false" alt="">
                     <div class="pointer-events-none absolute inset-0 rounded-full ring-1 ring-black/10"></div>
                 </div>

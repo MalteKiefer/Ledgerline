@@ -13,6 +13,8 @@
   limit responses, while preserving the encrypted download sandbox.
 * Move vault panel behavior to the JavaScript module and keep translated vault,
   navigation and prompt labels out of executable Alpine expressions.
+* Use the CSP build on the encryption profile and verify passphrase recovery
+  and rotation under its WebAssembly-only evaluation policy.
 
 * Bound raw blob batches by bytes and time, and emit only complete frames.
 * Aggregate backup history in the database and briefly cache storage gauges.

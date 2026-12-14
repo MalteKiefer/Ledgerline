@@ -1,5 +1,4 @@
 import './shared/secret-link';
-import Alpine from 'alpinejs';
 import dialog from './shared/dialog';
 import intersect from '@alpinejs/intersect';
 import { Vault, ShareCrypto } from './vault';
@@ -21,6 +20,10 @@ import notificationBell from './components/notification-bell';
 import dashboard from './components/dashboard';
 import pwStrength from './components/pw-strength';
 import tagSelect from './components/tag-select';
+
+const { default: Alpine } = await (document.querySelector('meta[name="alpine-csp"]')
+    ? import('@alpinejs/csp')
+    : import('alpinejs'));
 
 // After a redeploy, Vite regenerates every chunk hash and the old chunks are
 // gone. A still-open tab holding the previous bundle then 404s when it lazily
@@ -152,6 +155,9 @@ document.addEventListener('alpine:init', () => {
             this.input = opts.value || ''; this.placeholder = opts.placeholder || ''; this.okLabel = opts.ok || '';
             this.open = true;
             return new Promise((resolve) => { this._resolve = resolve; });
+        },
+        focusPrompt(element) {
+            if (this.open && this.isPrompt) Alpine.nextTick(() => element.focus());
         },
         yes() {
             const val = this.isPrompt ? this.input : true;
@@ -374,6 +380,13 @@ Alpine.data('companySettings', companySettings);
 Alpine.store('privateAvatar', privateAvatar());
 
 Alpine.data('notificationBell', notificationBell);
+Alpine.data('syncSummary', () => ({
+    disconnected: !navigator.onLine,
+    sync: Object.create(null),
+    get failed() { return Object.values(this.sync).includes('failed'); },
+    get pending() { return Object.values(this.sync).includes('pending'); },
+    updateSync({ scope, status }) { this.sync[scope] = status; },
+}));
 Alpine.data('vaultPanel', vaultPanel);
 
 /**

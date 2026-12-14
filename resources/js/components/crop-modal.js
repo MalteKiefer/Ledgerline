@@ -41,7 +41,10 @@ export default () => ({
         this.scale = Math.max(this.minScale, Math.min(this.minScale * this.maxScale, +v));
         this.tx = c - sx * this.scale; this.ty = c - sy * this.scale; this._clamp();
     },
-    startDrag(e) { this._drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, ratio: this.VP / e.currentTarget.getBoundingClientRect().width }; },
+    startDrag(e) {
+        this._drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, ratio: this.VP / e.currentTarget.getBoundingClientRect().width };
+        e.target?.setPointerCapture?.(e.pointerId);
+    },
     onDrag(e) { if (! this._drag) return; this.tx = this._drag.tx + (e.clientX - this._drag.x) * this._drag.ratio; this.ty = this._drag.ty + (e.clientY - this._drag.y) * this._drag.ratio; this._clamp(); },
     endDrag() { this._drag = null; },
     imgStyle() {
