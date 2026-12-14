@@ -212,11 +212,13 @@ Route::middleware('auth')->group(function (): void {
     // here; upload/process/blob/store live in the dedicated routes below.
     Route::get('/gallery', [GalleryController::class, 'index'])->middleware('module:gallery')->name('gallery.index');
 
+    // Separate key writes and bulk media traffic. Without a prefix Laravel
+    // charges every throttled route to the same authenticated user counter.
     // Zero-knowledge encryption vault (Files): the server only stores ciphertext
     // and KDF params — never the passphrase, recovery code or vault key.
     Route::get('/vault', [VaultController::class, 'show'])->name('vault.show');
-    Route::post('/vault', [VaultController::class, 'store'])->middleware('throttle:60,1')->name('vault.store');
-    Route::put('/vault', [VaultController::class, 'rotate'])->middleware('throttle:60,1')->name('vault.rotate');
+    Route::post('/vault', [VaultController::class, 'store'])->middleware('throttle:60,1,vault-write:')->name('vault.store');
+    Route::put('/vault', [VaultController::class, 'rotate'])->middleware('throttle:60,1,vault-write:')->name('vault.rotate');
 
     // Files: the whole directory tree (names, folders, tags, notes, trash flags,
     // version history) lives in the sealed opaque store; the server only handles
@@ -225,22 +227,22 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/files/usage', [FileController::class, 'usage'])->name('files.usage');
     // Store v3 (§4.2/A10b): sealed files index (own sharded store, out of the monolith).
     Route::get('/files/store', [FilesStoreController::class, 'show'])->middleware('module:files')->name('files.store.show');
-    Route::put('/files/store', [FilesStoreController::class, 'save'])->middleware(['throttle:600,1', 'module:files'])->name('files.store.save');
+    Route::put('/files/store', [FilesStoreController::class, 'save'])->middleware(['throttle:600,1,media-600:', 'module:files'])->name('files.store.save');
     // Reclaim blobs the (sealed) manifest no longer references — the client sends
     // its live blob set; owner-scoped, grace-gated pruning of the quota ledger.
-    Route::post('/files/blobs/reconcile', [FileController::class, 'reconcile'])->middleware('throttle:600,1')->name('files.blobs.reconcile');
+    Route::post('/files/blobs/reconcile', [FileController::class, 'reconcile'])->middleware('throttle:600,1,media-600:')->name('files.blobs.reconcile');
     // Throttled to blunt a large-body upload flood (disk-fill / worker-hold),
     // while staying generous enough for a normal batch upload.
     Route::post('/files/upload', [FileController::class, 'upload'])
-        ->middleware('throttle:1200,1')->name('files.upload');
-    Route::post('/files/upload/init', [FileController::class, 'chunkInit'])->middleware(['module:files', 'throttle:600,1'])->name('files.upload.init');
-    Route::post('/files/upload/part', [FileController::class, 'chunkPart'])->middleware(['module:files', 'throttle:6000,1'])->name('files.upload.part');
-    Route::post('/files/upload/complete', [FileController::class, 'chunkComplete'])->middleware(['module:files', 'throttle:600,1'])->name('files.upload.complete');
-    Route::post('/files/upload/abort', [FileController::class, 'chunkAbort'])->middleware(['module:files', 'throttle:600,1'])->name('files.upload.abort');
+        ->middleware('throttle:1200,1,media-1200:')->name('files.upload');
+    Route::post('/files/upload/init', [FileController::class, 'chunkInit'])->middleware(['module:files', 'throttle:600,1,media-600:'])->name('files.upload.init');
+    Route::post('/files/upload/part', [FileController::class, 'chunkPart'])->middleware(['module:files', 'throttle:6000,1,media-6000:'])->name('files.upload.part');
+    Route::post('/files/upload/complete', [FileController::class, 'chunkComplete'])->middleware(['module:files', 'throttle:600,1,media-600:'])->name('files.upload.complete');
+    Route::post('/files/upload/abort', [FileController::class, 'chunkAbort'])->middleware(['module:files', 'throttle:600,1,media-600:'])->name('files.upload.abort');
     // Encrypted bytes stream back verbatim; the browser decrypts them. Version
     // history is manifest-side, so a version download is just a raw blob fetch.
-    Route::get('/files/raw/{blob}', [FileController::class, 'raw'])->middleware('throttle:3000,1')->name('files.raw');
-    Route::post('/files/raw-batch', [FileController::class, 'rawBatch'])->middleware('throttle:3000,1')->name('files.raw-batch');
+    Route::get('/files/raw/{blob}', [FileController::class, 'raw'])->middleware('throttle:3000,1,media-3000:')->name('files.raw');
+    Route::post('/files/raw-batch', [FileController::class, 'rawBatch'])->middleware('throttle:3000,1,media-3000:')->name('files.raw-batch');
 
     // Notes sharded store (merge-safety spec §3b): sealed root + record-shard blobs.
     Route::get('/notes/store', [NotesStoreController::class, 'show'])->middleware('module:notes')->name('notes.store.show');
@@ -251,13 +253,13 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/notes/blobs/reconcile', [NoteBlobController::class, 'reconcile'])->middleware('throttle:600,1')->name('notes.blobs.reconcile');
 
     Route::get('/invoices/store', [InvoicesStoreController::class, 'show'])->middleware('module:finance')->name('invoices.store.show');
-    Route::put('/invoices/store', [InvoicesStoreController::class, 'save'])->middleware(['throttle:600,1', 'module:finance'])->name('invoices.store.save');
-    Route::post('/invoices/upload', [InvoiceBlobController::class, 'upload'])->middleware('throttle:1200,1')->name('invoices.upload');
-    Route::get('/invoices/raw/{blob}', [InvoiceBlobController::class, 'raw'])->middleware('throttle:3000,1')->name('invoices.raw');
-    Route::post('/invoices/raw-batch', [InvoiceBlobController::class, 'rawBatch'])->middleware('throttle:3000,1')->name('invoices.raw-batch');
+    Route::put('/invoices/store', [InvoicesStoreController::class, 'save'])->middleware(['throttle:600,1,media-600:', 'module:finance'])->name('invoices.store.save');
+    Route::post('/invoices/upload', [InvoiceBlobController::class, 'upload'])->middleware('throttle:1200,1,media-1200:')->name('invoices.upload');
+    Route::get('/invoices/raw/{blob}', [InvoiceBlobController::class, 'raw'])->middleware('throttle:3000,1,media-3000:')->name('invoices.raw');
+    Route::post('/invoices/raw-batch', [InvoiceBlobController::class, 'rawBatch'])->middleware('throttle:3000,1,media-3000:')->name('invoices.raw-batch');
     Route::post('/invoices/send', ClientOnlyController::class)->middleware(['throttle:30,1', 'module:finance'])->name('invoices.send');
     Route::post('/invoices/mail-test', ClientOnlyController::class)->middleware(['throttle:6,1', 'module:finance'])->name('invoices.mail-test');
-    Route::post('/invoices/blobs/reconcile', [InvoiceBlobController::class, 'reconcile'])->middleware('throttle:600,1')->name('invoices.blobs.reconcile');
+    Route::post('/invoices/blobs/reconcile', [InvoiceBlobController::class, 'reconcile'])->middleware('throttle:600,1,media-600:')->name('invoices.blobs.reconcile');
 
     // Client-sealed mail archive.
     Route::get('/mail/raw/{blob}', [MailBlobController::class, 'raw'])->middleware(['throttle:3000,1', 'module:mail'])->name('mail.raw');
@@ -278,7 +280,7 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/passwords/blobs/reconcile', [PasswordBlobController::class, 'reconcile'])->middleware('throttle:600,1')->name('passwords.blobs.reconcile');
     // Generous limit: emptying a large trash frees hundreds of blobs at once, and
     // each delete is owner-scoped, idempotent and cheap (unlink + ledger row).
-    Route::delete('/files/blob/{blob}', [FileController::class, 'deleteBlob'])->middleware('throttle:3000,1')->name('files.blob.destroy');
+    Route::delete('/files/blob/{blob}', [FileController::class, 'deleteBlob'])->middleware('throttle:3000,1,media-3000:')->name('files.blob.destroy');
 
     // Public share links for a file or a whole folder subtree. Like the gallery
     // shares, the client seals the manifest (file list + per-blob keys re-wrapped
@@ -309,7 +311,7 @@ Route::middleware('auth')->group(function (): void {
 
     // Opaque zero-knowledge gallery index (photo/album/people structure sealed).
     Route::get('/gallery/store', [GalleryStoreController::class, 'show'])->middleware('module:gallery')->name('gallery.store.show');
-    Route::put('/gallery/store', [GalleryStoreController::class, 'save'])->middleware(['throttle:1200,1', 'module:gallery'])->name('gallery.store.save');
+    Route::put('/gallery/store', [GalleryStoreController::class, 'save'])->middleware(['throttle:1200,1,media-1200:', 'module:gallery'])->name('gallery.store.save');
     // Public share links for an album: the client seals the share manifest (photo
     // list + per-blob keys re-wrapped under the link's fragment key) before it
     // arrives, so these only ever carry ciphertext + coarse access controls.
@@ -323,17 +325,17 @@ Route::middleware('auth')->group(function (): void {
 
     // Opaque zero-knowledge gallery content blobs (ciphertext bytes only).
     Route::get('/gallery/usage', [GalleryBlobController::class, 'usage'])->name('gallery.usage');
-    Route::post('/gallery/blobs/reconcile', [GalleryBlobController::class, 'reconcile'])->middleware('throttle:600,1')->name('gallery.blobs.reconcile');
-    Route::post('/gallery/upload', [GalleryBlobController::class, 'upload'])->middleware('throttle:1200,1')->name('gallery.upload');
-    Route::post('/gallery/upload/init', [GalleryBlobController::class, 'chunkInit'])->middleware(['module:gallery', 'throttle:600,1'])->name('gallery.upload.init');
-    Route::post('/gallery/upload/part', [GalleryBlobController::class, 'chunkPart'])->middleware(['module:gallery', 'throttle:6000,1'])->name('gallery.upload.part');
-    Route::post('/gallery/upload/complete', [GalleryBlobController::class, 'chunkComplete'])->middleware(['module:gallery', 'throttle:600,1'])->name('gallery.upload.complete');
-    Route::post('/gallery/upload/abort', [GalleryBlobController::class, 'chunkAbort'])->middleware(['module:gallery', 'throttle:600,1'])->name('gallery.upload.abort');
-    Route::get('/gallery/raw/{blob}', [GalleryBlobController::class, 'raw'])->middleware('throttle:3000,1')->name('gallery.raw');
-    Route::post('/gallery/raw-batch', [GalleryBlobController::class, 'rawBatch'])->middleware('throttle:3000,1')->name('gallery.raw-batch');
+    Route::post('/gallery/blobs/reconcile', [GalleryBlobController::class, 'reconcile'])->middleware('throttle:600,1,media-600:')->name('gallery.blobs.reconcile');
+    Route::post('/gallery/upload', [GalleryBlobController::class, 'upload'])->middleware('throttle:1200,1,media-1200:')->name('gallery.upload');
+    Route::post('/gallery/upload/init', [GalleryBlobController::class, 'chunkInit'])->middleware(['module:gallery', 'throttle:600,1,media-600:'])->name('gallery.upload.init');
+    Route::post('/gallery/upload/part', [GalleryBlobController::class, 'chunkPart'])->middleware(['module:gallery', 'throttle:6000,1,media-6000:'])->name('gallery.upload.part');
+    Route::post('/gallery/upload/complete', [GalleryBlobController::class, 'chunkComplete'])->middleware(['module:gallery', 'throttle:600,1,media-600:'])->name('gallery.upload.complete');
+    Route::post('/gallery/upload/abort', [GalleryBlobController::class, 'chunkAbort'])->middleware(['module:gallery', 'throttle:600,1,media-600:'])->name('gallery.upload.abort');
+    Route::get('/gallery/raw/{blob}', [GalleryBlobController::class, 'raw'])->middleware('throttle:3000,1,media-3000:')->name('gallery.raw');
+    Route::post('/gallery/raw-batch', [GalleryBlobController::class, 'rawBatch'])->middleware('throttle:3000,1,media-3000:')->name('gallery.raw-batch');
     // Generous limit: emptying a large trash frees hundreds of blobs at once, and
     // each delete is owner-scoped, idempotent and cheap (unlink + ledger row).
-    Route::delete('/gallery/blob/{blob}', [GalleryBlobController::class, 'deleteBlob'])->middleware('throttle:3000,1')->name('gallery.blob.destroy');
+    Route::delete('/gallery/blob/{blob}', [GalleryBlobController::class, 'deleteBlob'])->middleware('throttle:3000,1,media-3000:')->name('gallery.blob.destroy');
 
     // Notes live entirely in the zero-knowledge store now; only the page shell
     // remains here (all data flows through GET/PUT /store).

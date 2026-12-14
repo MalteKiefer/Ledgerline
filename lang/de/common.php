@@ -3,6 +3,13 @@
 declare(strict_types=1);
 
 return [
+    'paperless_export' => [
+        'label' => 'Für Paperless exportieren',
+        'confirm' => 'Eine unverschlüsselte Kopie speichern? Wähle den Ordner „consume“ von Paperless. Paperless kann das Dokument lesen und importieren.',
+        'fallback' => 'Dieser Browser unterstützt keine Ordnerauswahl. Eine unverschlüsselte Kopie herunterladen und selbst in den Ordner „consume“ von Paperless verschieben?',
+        'saved' => 'Kopie gespeichert.',
+        'failed' => 'Die Kopie konnte nicht gespeichert werden.',
+    ],
     'delete' => 'Löschen',
     'cancel' => 'Abbrechen',
     'sections' => 'Bereiche',

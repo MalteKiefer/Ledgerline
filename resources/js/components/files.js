@@ -11,6 +11,7 @@ import { parseTags, addTags, removeTagFrom, popTag } from '../shared/tag-chips';
 import { padBlob, padmeSize } from '../shared/padme';
 import { saveBlobAs, formatDate } from '../shared/dom';
 import { fileCategory, CATEGORY_ICON, categoryTint, fileTypeLabel, FOLDER_TINT, formatBytes } from '../shared/file-categories';
+import { exportToPaperless } from '../shared/paperless-export';
 import { extractDocText } from '../shared/doc-text';
 import { loadCodeMirror, cmModule } from '../shared/lazy-loaders';
 
@@ -125,6 +126,7 @@ export default (config = {}, labels = {}) => ({
                 this.closeViewer();
                 clearTimeout(this._searchTimer);
                 fileText = Object.create(null);
+                this._extractQ = [];
                 this._contentWarmed = false;
                 this.manifest = { v: 1, folders: [], files: [] };
                 this.query = this._q = this.tagDraft = this.tagsValue = this.renameValue = '';
@@ -1692,7 +1694,7 @@ export default (config = {}, labels = {}) => ({
     _textCapable(f) {
         const ext = ((f.name || '').split('.').pop() || '').toLowerCase();
         return /^text\//.test(f.mime || '') || f.mime === 'application/pdf' || /^image\//.test(f.mime || '')
-            || ['txt', 'md', 'markdown', 'csv', 'tsv', 'log', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'html', 'htm', 'js', 'ts', 'jsx', 'tsx', 'css', 'scss', 'py', 'sh', 'bash', 'c', 'h', 'cpp', 'hpp', 'cs', 'java', 'go', 'rs', 'php', 'rb', 'sql', 'pdf', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tif', 'tiff'].includes(ext);
+            || ['txt', 'md', 'markdown', 'csv', 'tsv', 'log', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'html', 'htm', 'js', 'ts', 'jsx', 'tsx', 'css', 'scss', 'py', 'sh', 'bash', 'c', 'h', 'cpp', 'hpp', 'cs', 'java', 'go', 'rs', 'php', 'rb', 'sql', 'pdf', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tif', 'tiff', 'avif'].includes(ext);
     },
     // Document text extraction (PDF text layer → OCR fallback; image → OCR; else decode)
     // lives in shared/doc-text.js and is shared with the finance receipts. ZK-safe (all
@@ -1704,17 +1706,28 @@ export default (config = {}, labels = {}) => ({
         const enc = await window.Vault.encryptFile(new File([bytes], 'text.txt', { type: 'text/plain' }));
         const cipher = new File([await padBlob(enc.blob)], 'blob.enc', { type: 'application/octet-stream' });
         const id = await this._uploadOne(cipher, {});
+        if (! id || ! enc.encFileKey) throw new Error('Missing sealed index reference');
         return { ref: id, key: enc.encFileKey };
     },
     async _extractInto(f) {
-        const index = fileText;
-        const buf = await fetchDecrypt(config.rawBase, f.blob, f.encFileKey);
-        const bytes = new Uint8Array(buf);
-        let indexed = false;
-        const text = await this._extractText(bytes, f.mime, f.name);
-        if (text && text.trim()) { const s = await this._storeText(text); f.textRef = s.ref; f.textKey = s.key; index[f.id] = text.toLowerCase(); indexed = true; }
-        if (! indexed) f.textSkip = true; // nothing extractable — don't retry
-        return indexed;
+        const index = fileText, blob = f.blob;
+        const isCurrent = () => index === fileText && this.state === 'ready' && ! f.trashed && f.blob === blob;
+        const buf = await fetchDecrypt(config.rawBase, blob, f.encFileKey);
+        if (! isCurrent()) throw new Error('File changed');
+        const text = await this._extractText(new Uint8Array(buf), f.mime, f.name);
+        if (! isCurrent() || typeof text !== 'string') throw new Error('Indexing interrupted');
+        if (! text.trim()) {
+            if (! f.textRef) f.textSkip = true;
+            return false;
+        }
+        // Keep a previous index until its replacement has been sealed and stored.
+        const stored = await this._storeText(text);
+        if (! isCurrent()) throw new Error('File changed');
+        f.textRef = stored.ref;
+        f.textKey = stored.key;
+        f.textSkip = false;
+        index[f.id] = text.toLowerCase();
+        return true;
     },
     unextractedCount() {
         return (this.manifest.files || []).filter((f) => ! f.trashed && ! f.textRef && ! f.textSkip && this._textCapable(f)).length;
@@ -1726,7 +1739,6 @@ export default (config = {}, labels = {}) => ({
         this._extracting = true;
         this.extractProgress = { done: 0, total: 1 };
         try {
-            delete f.textRef; delete f.textKey; f.textSkip = false; delete fileText[f.id];
             const ok = await this._extractInto(f);
             window.LLFilesStore.touch();
             window.llToast?.(ok ? (labels.extractOne || 'File indexed for search.') : (labels.extractEmptyOne || 'No readable text found in this file.'));
@@ -1744,14 +1756,17 @@ export default (config = {}, labels = {}) => ({
         if (! await this.$store.confirm.ask((labels.extractConfirm || 'Index :n files for content search?').replace(':n', todo.length))) return;
         this._extracting = true; this.extractProgress = { done: 0, total: todo.length };
         try {
-            let since = 0;
+            let since = 0, failed = 0;
             for (const f of todo) {
-                try { await this._extractInto(f); } catch (e) { /* leave for a later run */ }
+                try { await this._extractInto(f); } catch { failed++; }
+                if (this.state !== 'ready') return;
                 this.extractProgress = { done: this.extractProgress.done + 1, total: todo.length };
                 if (++since >= 5) { since = 0; window.LLFilesStore.touch(); }
             }
             window.LLFilesStore.touch();
-            window.llToast?.(labels.extractDone || 'Content indexing complete.');
+            window.llToast?.(failed
+                ? (labels.extractFailedOne || 'Could not index this file.') + ' (' + failed + '/' + todo.length + ')'
+                : (labels.extractDone || 'Content indexing complete.'));
         } finally { this._extracting = false; this.extractProgress = null; }
     },
     // Background: index a freshly uploaded file (fire-and-forget queue), and warm
@@ -1765,7 +1780,8 @@ export default (config = {}, labels = {}) => ({
             while ((this._extractQ || []).length) {
                 const f = this._extractQ.shift();
                 if (! f || f.trashed || f.textRef || f.textSkip || ! this._textCapable(f)) continue;
-                try { if (await this._extractInto(f)) window.LLFilesStore.touch(); } catch (e) { /* skip */ }
+                try { await this._extractInto(f); window.LLFilesStore.touch(); }
+                catch { /* Leave failures eligible for manual retry. */ }
             }
         } finally { this._extractQDraining = false; }
     },
@@ -1858,6 +1874,18 @@ export default (config = {}, labels = {}) => ({
         return fetchDecrypt(config.rawBase, row.blob, row.encFileKey);
     },
 
+    async exportDocument(row) {
+        if (row?.kind !== 'file' || row.sharedVaultId || this._isSharedContext() || ! row.blob) return;
+        const blob = row.blob;
+        return exportToPaperless({
+            file: row, labels: labels.paperless,
+            confirm: (message) => this.$store.confirm.ask(message),
+            unlocked: () => this.$store.vault.unlocked && row.blob === blob && ! row.sharedVaultId,
+            read: () => this.fetchPlain(row),
+            stream: (writable, signal) => this._writeDecrypted(row, writable, signal),
+        });
+    },
+
     async download(row) {
         this._touchOpened(row.id);
         // Large files: stream-decrypt straight to disk (constant memory) when the
@@ -1882,6 +1910,16 @@ export default (config = {}, labels = {}) => ({
     async _downloadStreaming(row) {
         const handle = await window.showSaveFilePicker({ suggestedName: row.name || 'download' });
         const writable = await handle.createWritable();
+        try {
+            await this._writeDecrypted(row, writable);
+            await writable.close();
+        } catch {
+            try { await writable.abort(); } catch { /* Already closed. */ }
+            this.error = labels.downloadFailed;
+        }
+    },
+
+    async _writeDecrypted(row, writable, signal) {
         this.dl = { active: true, done: 0, total: row.size || 1 };
         try {
             let dec;
@@ -1895,7 +1933,7 @@ export default (config = {}, labels = {}) => ({
                 dec = window.Vault.beginDecrypt(row.encFileKey);
                 rawUrl = `${config.rawBase}/${row.blob}`;
             }
-            const res = await fetch(rawUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+            const res = await fetch(rawUrl, { signal, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
             if (! res.ok) throw new Error('fetch failed');
             const reader = res.body.getReader();
 
@@ -1909,6 +1947,7 @@ export default (config = {}, labels = {}) => ({
 
             for (;;) {
                 const { value, done: streamDone } = await reader.read();
+                signal?.throwIfAborted();
                 received += value?.length ?? 0;
                 if (done) {
                     if (received > padmeSize(framed)) throw new Error('Invalid stream padding');
@@ -1937,18 +1976,16 @@ export default (config = {}, labels = {}) => ({
                     if (buf.length < msgLen) { break; }
                     const { message, final } = dec.pull(buf.subarray(0, msgLen));
                     buf = buf.subarray(msgLen); msgLen = -1;
+                    signal?.throwIfAborted();
                     if (message.length) { await writable.write(message); this.dl.done += message.length; }
                     if (final) { done = true; break; }
                 }
                 if (streamDone) { break; }
             }
             if (!done || (received !== framed && received !== padmeSize(framed))) throw new Error('Incomplete file');
-            await writable.close();
-        } catch (e) {
-            try { await writable.abort(); } catch (_) { /* ignore */ }
-            this.error = labels.downloadFailed;
+        } finally {
+            this.dl.active = false;
         }
-        this.dl.active = false;
     },
 
     isPdf(row) {

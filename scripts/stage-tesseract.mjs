@@ -1,64 +1,34 @@
-// Stage the tesseract.js assets into public/tesseract so OCR runs fully
-// self-hosted (same-origin worker + WASM core + language data). Our CSP is
-// worker-src/connect-src 'self' and we ship no external CDN, so nothing here may
-// be fetched from a third party at runtime. Run at build time (see Dockerfile).
-import { mkdir, copyFile, readdir, writeFile } from 'node:fs/promises';
+// Build exclusively from dependencies whose integrity npm ci checked against
+// package-lock.json. No CDN fallback during the build or document processing.
+import { createHash } from 'node:crypto';
+import { copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { gunzipSync } from 'node:zlib';
 
-const OUT = 'public/tesseract';
-const CORE_SRC = 'node_modules/tesseract.js-core';
-const LANGS = ['eng', 'deu'];
-// tessdata_fast: small, fast, good enough for document/photo OCR. Several mirrors
-// so a flaky/rate-limited source (github.com/raw returns intermittent 503) doesn't
-// break the build; jsDelivr + raw.githubusercontent are more reliable than the
-// github.com redirect layer.
-const LANG_MIRRORS = [
-  (lang) => `https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main/${lang}.traineddata`,
-  (lang) => `https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/${lang}.traineddata`,
-  (lang) => `https://github.com/tesseract-ocr/tessdata_fast/raw/main/${lang}.traineddata`,
-];
+const root = 'public/tesseract';
+const models = {
+    deu: 'a1b72cc25753eac167edfef5af4448a8dc34973503a2265c34c84520f896eb03',
+    eng: '5dc5d8d640a212c9d6184921ba103b186f50e0fed9ee716c53e6b312b400d747',
+};
+await mkdir(root + '/core', { recursive: true });
+await mkdir(root + '/lang', { recursive: true });
+await copyFile('node_modules/tesseract.js/dist/worker.min.js', root + '/worker.min.js');
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// A classic worker runs from the app origin even during Vite development.
+const worker = await readFile('resources/js/shared/ocr-worker.js', 'utf8');
+await writeFile(root + '/worker.js', 'self.ocrModels = ' + JSON.stringify(models) + ';\n' + worker);
 
-async function fetchTraineddata(lang) {
-  let lastErr = '';
-  for (let attempt = 0; attempt < 3; attempt++) {
-    for (const mirror of LANG_MIRRORS) {
-      const url = mirror(lang);
-      try {
-        const res = await fetch(url);
-        if (res.ok) {
-          const buf = Buffer.from(await res.arrayBuffer());
-          if (buf.length > 100000) return buf; // sanity: traineddata is MBs, not an error page
-          lastErr = `${url} → ${buf.length} bytes (too small)`;
-        } else {
-          lastErr = `${url} → ${res.status}`;
-        }
-      } catch (e) {
-        lastErr = `${url} → ${e.message}`;
-      }
-    }
-    await sleep(1500 * (attempt + 1));
-  }
-  throw new Error(`tessdata ${lang} download failed after retries: ${lastErr}`);
+// Tesseract 7 uses the self-contained LSTM .wasm.js selected by the browser.
+for (const variant of ['', '-simd', '-relaxedsimd']) {
+    const file = 'tesseract-core' + variant + '-lstm.wasm.js';
+    await copyFile('node_modules/tesseract.js-core/' + file, root + '/core/' + file);
+}
+for (const [lang, hash] of Object.entries(models)) {
+    const model = gunzipSync(await readFile(`node_modules/@tesseract.js-data/${lang}/4.0.0_best_int/${lang}.traineddata.gz`));
+    if (createHash('sha256').update(model).digest('hex') !== hash) throw new Error('Unexpected OCR model for ' + lang);
+    await writeFile(root + '/lang/' + lang + '.traineddata', model);
 }
 
-await mkdir(`${OUT}/core`, { recursive: true });
-await mkdir(`${OUT}/lang`, { recursive: true });
-
-// Worker script (same-origin so worker-src 'self' allows it; we set
-// workerBlobURL:false in the app so no blob: worker is created).
-await copyFile('node_modules/tesseract.js/dist/worker.min.js', `${OUT}/worker.min.js`);
-
-// WASM core: only the LSTM variants (we run engine oem 1); tesseract still
-// picks SIMD / relaxed-SIMD / plain among them at runtime. Dropping the legacy
-// non-LSTM cores roughly halves the payload.
-for (const f of await readdir(CORE_SRC)) {
-  if (/\.(wasm|js)$/.test(f) && f.includes('lstm')) await copyFile(`${CORE_SRC}/${f}`, `${OUT}/core/${f}`);
+// PDF.js also needs local character maps, fonts, image codecs and ICC profiles.
+for (const dir of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+    await cp('node_modules/pdfjs-dist/' + dir, root + '/pdfjs/' + dir, { recursive: true });
 }
-
-// Language data (raw .traineddata; the app loads it with gzip:false).
-for (const lang of LANGS) {
-  await writeFile(`${OUT}/lang/${lang}.traineddata`, await fetchTraineddata(lang));
-}
-
-console.log('tesseract assets staged into', OUT);

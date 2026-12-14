@@ -27,3 +27,5 @@ db-snapshots/
 secrets/
 .env
 .env.*
+public/face-models/
+public/clip/

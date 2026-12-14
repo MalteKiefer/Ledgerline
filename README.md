@@ -54,9 +54,24 @@ code somewhere safe, separate from the server and its backups.
   recent notes from stores decrypted in the browser.
 - **Gallery** organizes photos and videos into albums and a timeline. The
   browser generates previews and perceptual hashes for media it can decode.
-  Tag people manually. Uploads do not trigger server image analysis.
+  Use People to scan existing pictures or enable face scans after uploads
+  in Jobs for the current page. The browser groups similar faces across
+  pictures, encrypts crops and descriptors and preserves manual assignments.
+  Check suggestions before naming people. Detection uses a video poster frame,
+  not every frame. Keep the gallery open and unlocked during processing.
+  Type a query and choose Search image content to rank local thumbnails with
+  [CLIP](https://huggingface.co/Xenova/clip-vit-base-patch32). English terms
+  work best. The first request loads about 185 MB from the app origin.
+  The browser keeps search vectors in memory until lock or navigation.
+  Devices without WebGPU can use WebAssembly.
 - **Files** provides folders, version history, quotas, internal folder sharing
-  and public links.
+  and public links. Files and finance receipts share browser text extraction.
+  PDF.js reads text on each page. Tesseract recognizes English and German
+  in images and scanned pages. Split PDFs exceeding 300 pages, 30 pages
+  requiring OCR or two million extracted characters. Check the result before
+  using recognized amounts. For Paperless, choose the local consume folder
+  in the save dialog or move the downloaded document there. This explicit
+  export creates a plaintext copy outside the vault.
 - **Notes, Todos and Bookmarks** keep content in separate encrypted stores.
   Markdown rendering and search run locally.
 - **Passwords** supports shared vaults, version history, passkeys, TOTP,
@@ -934,7 +949,7 @@ Keep separate keys, databases, cache instances and buckets for each environment.
 3. Set `APP_ENV=production`, `APP_DEBUG=false`, an HTTPS `APP_URL`,
    `SESSION_SECURE_COOKIE=true`, `SESSION_ENCRYPT=true` and a random `APP_KEY`.
    Confirm HTTPS and client IP detection behind the provider proxy.
-   Attach private Valkey for sessions with `SESSION_DRIVER=redis` and
+   Use `SESSION_DRIVER=database` or attach private Valkey with `SESSION_DRIVER=redis` and
    `REDIS_CLIENT=predis`. Use `QUEUE_CONNECTION=database`, `CACHE_STORE=database`,
    `DB_QUEUE_RETRY_AFTER=3900` and `BACKUP_QUEUE=backups`. This keeps job
    reservations and scheduler locks in PostgreSQL. With a Valkey lock, a long
@@ -969,7 +984,14 @@ this change. The privacy restrictions in the module descriptions also apply on C
 
 ### Local deployment checks
 
-Run `npm run build` with Vite stopped, then `npm run test:browser` with Chrome
+The build stages models, PDF tools and OCR data under `public/`. It verifies
+CLIP downloads from Hugging Face and license files from GitHub by SHA256.
+Deploy `public/clip`, `public/face-models`, `public/tesseract` and `public/build`
+together. No inference service is required. Run `npm run stage:models` before
+using the development server on a fresh checkout.
+
+Run `npm run build` with Vite stopped, then `npm run test:ocr`, `npm run test:clip`
+and `npm run test:browser` with Chrome
 installed. The test starts an isolated app and creates a temporary SQLite database.
 For S3 tests, start a disposable local emulator with private buckets `ll-browser`
 and `ll-uploads`, region `us-east-1` and test credentials `testing` for both fields.

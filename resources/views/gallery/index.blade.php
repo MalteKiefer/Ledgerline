@@ -182,7 +182,17 @@
             <x-icon name="arrow-path" x-show="searching" x-cloak class="absolute right-9 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-gray-400" />
           </div>
 
-          <template x-if="isSearching && ! displayGroups.length && ! searching">
+          <div x-cloak x-show="query.trim() && libraryPhotos.length" class="mb-4 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+            <button type="button" class="rounded-lg border border-current px-3 py-1.5 font-medium text-accent" @click="searching ? cancelSearch() : searchClip()">
+              <span x-show="!searching">{{ __('gallery.clip_search') }}</span>
+              <span x-show="searching">{{ __('common.cancel') }} <span x-text="clipProgress"></span></span>
+            </button>
+            <span x-show="!clipFailed && !clipSkipped">{{ __('gallery.clip_hint') }}</span>
+            <span role="alert" x-show="clipFailed">{{ __('gallery.clip_error') }}</span>
+            <span role="status" x-show="clipSkipped">{{ __('gallery.clip_skipped') }} <span x-text="clipSkipped"></span></span>
+          </div>
+
+          <template x-if="isSearching && ! displayGroups.length && ! searching && !clipFailed">
             <x-empty-state class="mt-10">{{ __('gallery.no_results') }}</x-empty-state>
           </template>
           <template x-if="! isSearching && ! libraryPhotos.length && ! progress.active && ! uploading">
@@ -267,6 +277,14 @@
                   <button type="button" x-show="!peopleScanning && !progress.active" @click="scanFaces()" class="text-xs font-medium text-gray-700 dark:text-gray-300 underline">{{ __('gallery.jobs_run') }}</button>
                 </div>
               </div>
+              <label class="mt-3 flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                <input type="checkbox" class="rounded border-gray-300 text-accent" x-model="autoFaces">
+                {{ __('gallery.face_auto') }}
+              </label>
+              <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.face_local') }}</p>
+              <button type="button" class="mt-2 text-xs text-accent underline" x-show="peopleScanning" @click="cancelFaces()">{{ __('gallery.cancel') }}</button>
+              <p x-show="facesFailed" role="alert" class="mt-2 text-sm text-red-600">{{ __('gallery.face_scan_error') }}</p>
+              <p x-show="facesSkipped" class="mt-2 text-xs text-amber-700 dark:text-amber-300">{{ __('gallery.face_skipped') }} <span x-text="facesSkipped"></span></p>
               <div x-show="peopleScanning" class="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${peopleProgress.total ? (peopleProgress.done / peopleProgress.total * 100) : 0}%`"></div></div>
             </div>
             {{-- Duplicates --}}
@@ -470,6 +488,10 @@
             </div>
           </div>
 
+          <p class="mb-3 text-sm text-gray-500 dark:text-gray-400">{{ __('gallery.face_local') }}</p>
+          <p x-show="facesFailed" role="alert" class="mb-3 text-sm text-red-600">{{ __('gallery.face_scan_error') }}</p>
+          <p x-show="facesSkipped" class="mb-3 text-xs text-amber-700 dark:text-amber-300">{{ __('gallery.face_skipped') }} <span x-text="facesSkipped"></span></p>
+
           {{-- Toolbar: only when results exist --}}
           <div x-show="people.length && ! peopleScanning" class="mb-5 flex items-center justify-between gap-3">
             <div class="min-w-0">
@@ -490,6 +512,7 @@
           <div x-show="peopleScanning" x-cloak class="mx-auto mt-8 flex max-w-sm flex-col items-center rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-10 text-center shadow-sm">
             <x-icon name="arrow-path" class="h-8 w-8 animate-spin text-gray-400" />
             <p class="mt-4 text-sm font-medium text-gray-700 dark:text-gray-200" x-text="'{{ __('gallery.scanning') }}'"></p>
+            <button type="button" x-show="peopleScanning" class="mt-2 text-sm text-accent underline" @click="cancelFaces()">{{ __('gallery.cancel') }}</button>
             <template x-if="peopleScanning">
               <div class="w-full">
                 <div class="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800"><div class="h-full rounded-full bg-gray-800 dark:bg-gray-200 transition-all duration-300" :style="`width: ${peopleProgress.total ? (peopleProgress.done / peopleProgress.total * 100) : 8}%`"></div></div>

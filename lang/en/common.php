@@ -3,6 +3,13 @@
 declare(strict_types=1);
 
 return [
+    'paperless_export' => [
+        'label' => 'Export for Paperless',
+        'confirm' => 'Save an unencrypted copy? Select your Paperless consume folder. Paperless can read and import this document.',
+        'fallback' => 'This browser cannot choose the destination. Download an unencrypted copy and move it to your Paperless consume folder yourself?',
+        'saved' => 'Copy saved.',
+        'failed' => 'Could not save the copy.',
+    ],
     'delete' => 'Delete',
     'cancel' => 'Cancel',
     'sections' => 'Sections',

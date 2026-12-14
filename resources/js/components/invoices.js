@@ -18,7 +18,8 @@ import { autoPick, suggestBookings } from '../shared/receipt-match';
 import { projectTree as buildProjectTree, rolledTotal as projectRolled, ownTotal as projectOwn, projectReceipts as receiptsForProject } from '../shared/finance-projects';
 import { vatReturn, revenueByCustomer, monthlyRevenue, yearKpis, activeYears, accountVatSummary, euerReport } from '../shared/finance-stats';
 import { matchInvoice } from '../shared/invoice-match';
-import { extractDocText } from '../shared/doc-text';
+import { exportToPaperless } from '../shared/paperless-export';
+import { extractDocText, renderPdfPage, withLocalPdf } from '../shared/doc-text';
 import { analyzeReceiptText } from '../shared/receipt-ocr';
 import { normMerchant, matchPartner, learnedCategoryFor } from '../shared/merchant-learn';
 import { buildReceiptName } from '../shared/receipt-name';
@@ -31,7 +32,7 @@ export default (config = {}, labels = {}) => ({
     ...zkModule({ store: 'invoices', instance: () => window.LLInvoicesStore, afterLoad: async (self, ms) => {
         if (! await bootStore(self.$store, 'company') || ! self.$store.vault.unlocked) throw new Error('Vault locked');
         self.company = companyProfile(window.LLModuleStore.company.data.profile);
-        self._migratePartnerContacts(); self._migrateCategoryIds(); self._seedCategoryStyles(); self._migrateReceiptCategories(); ms._afterRebase = () => self._reresolveOpenRefs(); }, map: { invoices: 'invoices', paymentMethods: 'paymentMethods', transactions: 'transactions', partners: 'partners', financeCategories: 'financeCategories', projects: 'projects' }, onLock: (self) => { window.LLModuleStore.company.reset(); self.company = companyProfile(); self.closeMailInvoice(); self.closeReceiptPreview(); self.closeAssignPreview(); self.closeReceiptDoc(); self._printing = null; self._revokeInvoicePdf?.(); self.view = 'list'; self.current = null; self.payEditing = null; self.payView = 'list'; self.payAccount = null; self.stmt = null; self.openProjectId = null; self.projectEditing = null; self.expenseEditing = null; self.receiptPicker = false; self.partnersView = 'list'; self.openPartnerId = null; self.partnerEditMode = false; self.eigenbeleg = null; self._egTx = null; self.showInvTrash = false; self.showReceiptTrash = false; self.catEditing = null; self.customerPicker = false; } }),
+        self._migratePartnerContacts(); self._migrateCategoryIds(); self._seedCategoryStyles(); self._migrateReceiptCategories(); ms._afterRebase = () => self._reresolveOpenRefs(); }, map: { invoices: 'invoices', paymentMethods: 'paymentMethods', transactions: 'transactions', partners: 'partners', financeCategories: 'financeCategories', projects: 'projects' }, onLock: (self) => { window.LLModuleStore.company.reset(); self.company = companyProfile(); self.closeMailInvoice(); self.closeReceiptPreview(); self.closeAssignPreview(); self.receiptAssign = []; self._closeImport(); self.closeReceiptDoc(); self._printing = null; self._revokeInvoicePdf?.(); self.view = 'list'; self.current = null; self.payEditing = null; self.payView = 'list'; self.payAccount = null; self.stmt = null; self.openProjectId = null; self.projectEditing = null; self.expenseEditing = null; self.receiptPicker = false; self.partnersView = 'list'; self.openPartnerId = null; self.partnerEditMode = false; self.eigenbeleg = null; self._egTx = null; self.showInvTrash = false; self.showReceiptTrash = false; self.catEditing = null; self.customerPicker = false; } }),
 
     company: companyProfile(),
     _labelsByLang: config.labelsByLang || {},
@@ -430,7 +431,7 @@ export default (config = {}, labels = {}) => ({
         this.autoUploadBusy = true;
         await this._ensureContactsLoaded(); // so we can match existing contacts before creating a partner
         const seen = this._existingReceiptSigs();
-        let attached = 0, dupes = 0;
+        let attached = 0, dupes = 0, failed = 0;
         for (const file of files) {
             try {
                 const bytes = new Uint8Array(await file.arrayBuffer());
@@ -438,11 +439,16 @@ export default (config = {}, labels = {}) => ({
                 const sig = await fileSig(bytes.slice(0));
                 if (sig && seen.has(sig)) { dupes++; continue; }
                 const up = await this._uploadFile(bytes, file.name, file.type || 'application/octet-stream');
-                if (! up) continue;
+                if (! up) { failed++; continue; }
                 if (sig) { up.sig = sig; seen.add(sig); }
                 up.id = window.LLInvoicesStore.newId();
                 // Recognise (text + total + category/tags) up front.
-                const text = await extractDocText(bytes.slice(0), up.mime, up.name);
+                // A failed scan must not discard a receipt that was already
+                // uploaded. Leave it available for explicit manual assignment.
+                let text;
+                try { text = await extractDocText(bytes, up.mime, up.name); }
+                catch { failed++; }
+                if (! this.$store.vault.unlocked) break;
                 let total = null;
                 if (text && text.replace(/\s+/g, '').length >= 8) {
                     up.ocr = text.slice(0, 200000);
@@ -456,9 +462,11 @@ export default (config = {}, labels = {}) => ({
                 const pick = autoPick(rcpt, this.transactions, 3);
                 if (pick) { pick.receipts = pick.receipts || []; pick.receipts.push(up); this._autoPartner(up, pick); this._renameReceipt(up, pick); this._applyReceiptVat(up, pick); attached++; }
                 else { this._renameReceipt(up, null); this.receiptAssign.push({ up, total, cands: suggestBookings(rcpt, this.transactions, { rates: config.fxRates, limit: 12 }).map((s) => s.t) }); }
-            } catch (e) { /* skip */ }
+            } catch { failed++; }
         }
         this.autoUploadBusy = false;
+        if (! this.$store.vault.unlocked) return;
+        if (failed) window.llToast?.((labels.stmt_read_failed || 'Could not read the file.') + ' (' + failed + '/' + files.length + ')');
         this._save(); this.reconcileBlobs();
         if (this.receiptAssign.length) this._loadAssignPreview();
         if (attached) window.llToast?.((labels.receipt_auto_attached || ':n receipts matched by amount.').replace(':n', attached));
@@ -640,17 +648,23 @@ export default (config = {}, labels = {}) => ({
             const plain = window.Vault.decryptFile(buf, r.key);
             const bytes = plain instanceof Uint8Array ? plain : new Uint8Array(plain);
             const text = await extractDocText(bytes, r.mime, r.name);
-            if (text && text.replace(/\s+/g, '').length >= 8) {
-                r.ocr = text.slice(0, 200000);
-                this._applyAnalysis(r, analyzeReceiptText(text));
+            if (! this.$store.vault.unlocked) return false;
+            if (! text || text.replace(/\s+/g, '').length < 8) {
+                if (save) window.llToast?.(labels.stmt_read_failed || 'Could not read the file.');
+                return false;
             }
+            r.ocr = text.slice(0, 200000);
+            this._applyAnalysis(r, analyzeReceiptText(text));
             await this._ensureContactsLoaded();
             this._autoPartner(r, doc.tx);
             this._renameReceipt(r, doc.tx);
             this._applyReceiptVat(r, doc.tx);
             if (save) { this._save(); if (this.receiptDoc === doc) this.tagsValue = (r.tags || []).join(', '); }
             return true;
-        } catch (e) { return false; }
+        } catch {
+            if (save) window.llToast?.(labels.stmt_read_failed || 'Could not read the file.');
+            return false;
+        }
     },
     // Bulk: (re-)recognise every non-invoice receipt that has no OCR text yet.
     reanalyzeTotal: 0,
@@ -665,12 +679,16 @@ export default (config = {}, labels = {}) => ({
         this.reanalyzeTotal = docs.length; this.reanalyzeProgress = 0;
         let n = 0;
         for (const doc of docs) {
+            if (! this.$store.vault.unlocked) break;
             if (await this.reanalyzeReceipt(doc, false)) n++;
             this.reanalyzeProgress++;
         }
         this.reanalyzeBusy = false;
+        if (! this.$store.vault.unlocked) return;
         if (n) this._save();
-        window.llToast?.((labels.reanalyze_done || ':n receipts recognised.').replace(':n', n));
+        window.llToast?.(n === docs.length
+            ? (labels.reanalyze_done || ':n receipts recognised.').replace(':n', n)
+            : (labels.stmt_read_failed || 'Could not read the file.') + ' (' + (docs.length - n) + '/' + docs.length + ')');
     },
     get unrecognisedReceipts() { return this.allReceipts.filter((d) => d.r.kind !== 'invoice' && ! d.r.ocr).length; },
 
@@ -1035,7 +1053,7 @@ export default (config = {}, labels = {}) => ({
     async _ocrReceipt(bytes, r, tx) {
         try {
             const text = await extractDocText(bytes, r.mime, r.name);
-            if (! text || text.replace(/\s+/g, '').length < 8) return;
+            if (! this.$store.vault.unlocked || ! text || text.replace(/\s+/g, '').length < 8) return;
             r.ocr = text.slice(0, 200000);
             this._applyAnalysis(r, analyzeReceiptText(text));
             await this._ensureContactsLoaded();
@@ -1082,6 +1100,16 @@ export default (config = {}, labels = {}) => ({
     // Quick-look a receipt/invoice in a modal (decrypt client-side). App invoices with no
     // stored PDF open the invoice view instead.
     receiptPreview: null, // { url, mime, name }
+    async exportReceipt(r) {
+        if (! r?.blob || ! r.key) return;
+        const blob = r.blob;
+        return exportToPaperless({
+            file: r, labels: labels.paperless,
+            confirm: (message) => this.$store.confirm.ask(message),
+            unlocked: () => this.$store.vault.unlocked && r.blob === blob,
+            read: async () => window.Vault.decryptFile(await fetchBlobBuffer(`${config.rawBase}/${blob}`), r.key),
+        });
+    },
     async openReceipt(r) {
         if (r.kind === 'invoice' && ! r.blob) return this.openInvoiceById(r.invoiceId, r.invoiceNumber);
         try {
@@ -1549,21 +1577,25 @@ export default (config = {}, labels = {}) => ({
         try {
             const buf = await fetchBlobBuffer(`${config.rawBase}/${ref.blob}`);
             const bytes = window.Vault.decryptFile(buf, ref.key);
-            const pdfjs = await import('pdfjs-dist');
-            pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
-            const doc = await pdfjs.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise;
-            const pages = [];
-            for (let i = 1; i <= doc.numPages; i++) {
-                if (this.current !== inv) return; // navigated away mid-render
-                const page = await doc.getPage(i);
-                const vp = page.getViewport({ scale: 2 }); // crisp; displayed at container width
-                const canvas = document.createElement('canvas');
-                canvas.width = vp.width; canvas.height = vp.height;
-                await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-                pages.push(canvas.toDataURL('image/jpeg', 0.9));
+            await withLocalPdf(bytes, async (doc) => {
+                const pages = [];
+                for (let i = 1; i <= doc.numPages; i++) {
+                    if (this.current !== inv || ! this.$store.vault.unlocked) return;
+                    const page = await doc.getPage(i);
+                    try {
+                        pages.push(await renderPdfPage(page, (canvas) => canvas.toDataURL('image/jpeg', 0.9)));
+                    } finally {
+                        page.cleanup();
+                    }
+                }
+                if (this.current === inv && this.$store.vault.unlocked) this.invoicePdf = { pages };
+            });
+        } catch {
+            if (this.current === inv && this.$store.vault.unlocked) {
+                this.invoicePdf = null;
+                window.llToast?.(labels.stmt_read_failed || 'Could not read the file.');
             }
-            if (this.current === inv) this.invoicePdf = { pages };
-        } catch (e) { this.invoicePdf = null; }
+        }
     },
     _revokeInvoicePdf() { this.invoicePdf = null; },
     // Jump from an invoice's recipient to that business partner's page.
@@ -1777,41 +1809,12 @@ export default (config = {}, labels = {}) => ({
         const files = [...(fileList || [])].filter((f) => /\.pdf$/i.test(f.name));
         if (! files.length) return;
         this.importReview = { items: [], total: files.length, done: 0, failed: 0, running: true, idx: 0 };
-        let pdfjs;
-        try {
-            pdfjs = await import('pdfjs-dist');
-            pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
-        } catch (e) { this.importReview = null; window.llToast?.(labels.importFailed || 'PDF engine failed to load.'); return; }
         const defaultVat = this._defaultVat();
         for (const file of files) {
             try {
                 const bytes = new Uint8Array(await file.arrayBuffer());
-                const doc = await pdfjs.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise;
-                // Scrape the rendered PDF text (line-structure preserved via items' y-position)
-                // to PREFILL the six fields. The PDF itself is the record (shown inline in the
-                // review); the user confirms/fixes recipient/number/date/gross/rate/currency.
-                let text = '';
-                for (let i = 1; i <= doc.numPages; i++) {
-                    const page = await doc.getPage(i);
-                    const content = await page.getTextContent();
-                    let lastY = null, prev = null;
-                    for (const it of content.items) {
-                        const y = it.transform ? it.transform[5] : null;
-                        if (prev && lastY !== null && y !== null && Math.abs(y - lastY) > 3) {
-                            text += '\n'; // new line (paragraph / table row)
-                        } else if (prev && text && ! text.endsWith('\n')) {
-                            // Same line: only a REAL horizontal gap yields a space — pdf.js splits a
-                            // word into fragments ("W"+"artung"), so gluing every pair mangles words.
-                            const fs = it.height || Math.abs(it.transform[3]) || 10;
-                            const gap = it.transform[4] - (prev.transform[4] + prev.width);
-                            if (gap > fs * 0.28 || /\s$/.test(prev.str) || /^\s/.test(it.str)) text += ' ';
-                        }
-                        text += it.str;
-                        lastY = y;
-                        prev = it;
-                    }
-                    text += '\n';
-                }
+                const text = await extractDocText(bytes, 'application/pdf', file.name);
+                if (! this.$store.vault.unlocked || ! this.importReview) return;
                 const opts = { id: window.LLInvoicesStore.newId(), currency: this.company.currency || 'EUR', currentYear: new Date().getFullYear(), defaultVat };
                 const sellerBlob = [this.company.name, this.company.address].filter(Boolean).join(' ');
                 const draft = buildImportDraft(parseInvoiceFilename(file.name), parseInvoiceText(text, sellerBlob), opts);
@@ -1823,7 +1826,10 @@ export default (config = {}, labels = {}) => ({
                 draft._dupe = !! (draft.number && this.activeInvoices.some((i) => String(i.number || '').trim() === String(draft.number).trim()));
                 if (draft._dupe) draft.selected = false;
                 this.importReview.items.push(draft);
-            } catch (e) { this.importReview.failed++; }
+            } catch {
+                if (! this.importReview || ! this.$store.vault.unlocked) return;
+                this.importReview.failed++;
+            }
             this.importReview.done++;
         }
         this.importReview.running = false;
@@ -2165,6 +2171,7 @@ export default (config = {}, labels = {}) => ({
             for (const v of (inv.versions || [])) if (v.pdf?.blob) blobs.push(v.pdf.blob); // version PDFs
         }
         for (const tx of (this.transactions || [])) for (const r of (tx.receipts || [])) if (r.blob) blobs.push(r.blob);
+        for (const pending of this.receiptAssign) if (pending.up?.blob) blobs.push(pending.up.blob);
         for (const ref of window.LLInvoicesStore.shardRefs()) blobs.push(ref);
         postForm(config.reconcileUrl, { blobs: [...new Set(blobs)], allow_empty: 1 }).catch(() => {});
     },

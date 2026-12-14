@@ -1,4 +1,5 @@
 // End-to-end test of the production asset bundle. Never connects to a deployed site.
+import { checkProcessing } from './browser-processing.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -67,7 +68,7 @@ try {
     browser = await chromium.launch({channel: 'chrome', headless: true});
     const context = await browser.newContext({baseURL, serviceWorkers: 'block'});
     const page = await context.newPage();
-    page.setDefaultTimeout(12000);
+    page.setDefaultTimeout(30000);
     const errors = [];
     const secrets = [note, phrase];
     await context.route('**/*', route => {
@@ -146,6 +147,10 @@ try {
     assert((await photoSaved).ok());
     await visit('/gallery');
     await page.waitForFunction(text => window.LLGalleryStore.data?.photos.some(item => item.name === text + '.png' && item.originalRef), note);
+    if (process.env.LEDGERLINE_TEST_PHOTO) {
+        await checkProcessing(page, visit, process.env.LEDGERLINE_TEST_PHOTO, secrets);
+        check();
+    }
     for (const path of ['/dashboard','/files','/gallery','/passwords','/todos','/bookmarks','/contacts','/mail',
         '/finance','/health','/explore','/calendar','/profile/calendar','/profile/mail-keys','/profile/encryption','/settings/backup']) {
         console.log('Checking', path);
@@ -172,7 +177,11 @@ try {
     await modal.locator('[x-model=pass]').fill(replacement);
     await modal.locator('[x-model=pass2]').fill(replacement);
     await modal.locator('button').last().click();
-    const rotated = await modal.locator('pre').innerText();
+    const rotated = await modal.locator('pre').innerText().catch(async error => {
+        check();
+        const message = await modal.locator('[x-text=error]:visible').allTextContents();
+        throw new Error('Vault rotation failed ' + message.join(' '), { cause: error });
+    });
     assert.notEqual(rotated, recovery);
     secrets.push(rotated);
     await modal.locator('button').last().click();

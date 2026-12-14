@@ -42,7 +42,13 @@ jobs:
       - run: npm run build
       - run: npm run build:ext
       - run: composer test
-      - run: npm run test:browser
+      - run: npm run test:ocr
+      - run: npm run test:clip
+      - name: Check encrypted gallery and document processing in Chrome
+        run: |
+          export LEDGERLINE_TEST_PHOTO="$RUNNER_TEMP/astronaut.png"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/astronaut.png -o "$LEDGERLINE_TEST_PHOTO"
+          npm run test:browser
       - name: Restore encrypted PostgreSQL archives and unlock all blob stores
         run: |
           if [ ! -x /usr/lib/postgresql/18/bin/pg_dump ]; then

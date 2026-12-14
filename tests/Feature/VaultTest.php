@@ -27,6 +27,21 @@ class VaultTest extends TestCase
         ];
     }
 
+    public function test_bulk_traffic_cannot_consume_the_vault_write_limit(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+        // Gallery reads must not count towards key rotation.
+        for ($i = 0; $i < 60; $i++) {
+            $this->getJson(route('gallery.raw', ['blob' => 'b0d33644-f3bf-46d3-8989-54c965739e07']))->assertNotFound();
+        }
+        $this->postJson(route('vault.store'), $this->payload())->assertCreated();
+        $this->putJson(route('vault.rotate'), $this->payload() + ['expected_version' => 0])->assertOk();
+        for ($i = 2; $i < 60; $i++) {
+            $this->postJson(route('vault.store'), $this->payload())->assertStatus(409);
+        }
+        $this->putJson(route('vault.rotate'), $this->payload() + ['expected_version' => 1])->assertTooManyRequests();
+    }
+
     public function test_show_reports_unconfigured_then_configured(): void
     {
         $u = User::factory()->create();

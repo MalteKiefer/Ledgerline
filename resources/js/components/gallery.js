@@ -1,3 +1,6 @@
+import { FACE_MODEL, loadFaceModels, detectLocalFaces, attachFaces } from '../shared/local-faces';
+import { clusterFaces } from '../shared/face-groups';
+import { createClipSearch } from '../shared/clip-search';
 import { needsMultipart, uploadEncryptedParts } from '../shared/multipart-upload';
 import { addCoordinateGrid, localCoordinates } from '../shared/offline-map';
 import { shareKeys, sealLabel } from '../shared/share-password';
@@ -27,6 +30,9 @@ export default (config = {}, labels = {}) => {
 // — proxying thousands of 512-float vectors and reading them through get-traps
 // during the O(n²) duplicate/face passes freezes the tab even for a few dozen
 // photos. These live in the factory closure, one set per component instance.
+const clipSearch = createClipSearch();
+let searchGeneration = 0;
+let faceGeneration = 0, cancelGrouping;
 const metaCache = {};   // photoId -> decrypted { exif, embedding, phash, faces, ... }
 return {
     state: 'boot', // boot | locked | ready | error
@@ -63,6 +69,9 @@ return {
                 this._memo = {};
                 this.index = { v: 1, photos: [], albums: [], people: [] };
                 this.clearSearch();
+                clipSearch.clear();
+                this.cancelFaces();
+                this.autoFaces = false;
                 window.LLGalleryStore.reset();
             }
         });
@@ -465,7 +474,7 @@ return {
     // → detect duplicates. `withScans=false` (on plain page load) skips the heavy
     // face/duplicate passes and only catches up unprocessed thumbnails.
     _pipelineRunning: false,
-    async runPipeline(withScans = true) {
+    async runPipeline(withScans = true, includeFaces = this.autoFaces) {
         if (this._pipelineRunning || this.state !== 'ready') return;
         this._pipelineRunning = true;
         try {
@@ -475,13 +484,14 @@ return {
                 await this.retryFailed(true);
             }
             if (withScans && this.state === 'ready' && ! this.dupScanning && ! this.peopleScanning) {
-                await this.scanDuplicates();
+                if (includeFaces) await this.scanFaces();
+                if (this.state === 'ready') await this.scanDuplicates();
             }
         } finally {
             this._pipelineRunning = false;
         }
     },
-    runAllJobs() { return this.runPipeline(); },
+    runAllJobs() { return this.runPipeline(true, true); },
     _procErrorText(e) {
         const m = (e && e.message) || '';
         if (m === 'network') return labels.uploadErrNetwork || 'Network error';
@@ -686,7 +696,7 @@ return {
     async smartRescan() {
         const prev = this.scanLimit;
         this.scanLimit = 0;
-        try { await this.scanFaces(); } finally { this.scanLimit = prev; }
+        try { await this.scanFaces(true); } finally { this.scanLimit = prev; }
     },
     // Diagnostics for the People panel: how many faces were actually detected and
     // in how many photos — makes it obvious whether detection (vs clustering) is
@@ -1165,12 +1175,46 @@ return {
     searching: false,
     _searchTimer: null,
     get isSearching() { return this.searchResults !== null; },
-    runSearch() {
+    clipProgress: '',
+    clipFailed: false,
+    clipSkipped: 0,
+    cancelSearch() {
         clearTimeout(this._searchTimer);
+        searchGeneration++;
+        clipSearch.cancel();
+        this.searching = false;
+        this.clipProgress = '';
+        this.clipFailed = false;
+        this.clipSkipped = 0;
+    },
+    async searchClip() {
+        const query = this.query.trim();
+        if (!query || this.state !== 'ready') return;
+        this.cancelSearch();
+        const generation = searchGeneration;
+        this.searching = true;
+        try {
+            const { results, skipped } = await clipSearch.search(query, this.libraryPhotos,
+                photo => this._decryptBlob(photo.thumbRef, photo.thumbKey),
+                (done, total) => { if (generation === searchGeneration) this.clipProgress = done + '/' + total; });
+            if (generation !== searchGeneration) return;
+            this.searchResults = results;
+            this.clipSkipped = skipped;
+        } catch (error) {
+            if (generation === searchGeneration && error.name !== 'AbortError') this.clipFailed = true;
+        } finally {
+            if (generation === searchGeneration) {
+                this.clipProgress = '';
+                this.searching = false;
+            }
+        }
+    },
+    runSearch() {
+        this.cancelSearch();
         if (! this.query.trim()) { this.searchResults = null; return; }
         this._searchTimer = setTimeout(() => this._doSearch(), 350);
     },
-    clearSearch() { this.query = ''; this.searchResults = null; },
+    clearSearch() { this.cancelSearch(); this.query = ''; this.searchResults = null; },
     async _doSearch() {
         const q = this.query.trim();
         if (! q) { this.searchResults = null; return; }
@@ -1205,17 +1249,13 @@ return {
         let done = 0;
         for (const p of todo) {
             try {
-                const b = await this._decryptBlob(p.metaRef, p.metaKey);
-                metaCache[p.id] = JSON.parse(new TextDecoder().decode(b));
+                const ref = p.metaRef;
+                const b = await this._decryptBlob(ref, p.metaKey);
+                if (this.state !== 'ready') return;
+                if (p.metaRef === ref) metaCache[p.id] = JSON.parse(new TextDecoder().decode(b));
             } catch (e) { metaCache[p.id] = null; }
             if (onProgress) onProgress(++done, todo.length);
         }
-    },
-    cosine(a, b) {
-        let dot = 0, na = 0, nb = 0;
-        const n = Math.min(a.length, b.length);
-        for (let i = 0; i < n; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
-        return (na && nb) ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
     },
     // Library shown as day groups, or a single flat group of search hits.
     get displayGroups() {
@@ -1510,7 +1550,10 @@ return {
     /* ---- People (client-side face clustering over sealed embeddings) ---- */
     faceThumbs: {},
     activePerson: null,
+    autoFaces: false,
     peopleScanning: false,
+    facesFailed: false,
+    facesSkipped: 0,
     peopleProgress: { done: 0, total: 0 },
     // Hide clusters that have no live photos left (all trashed/purged) so a wiped
     // library doesn't leave ghost people behind.
@@ -1674,6 +1717,7 @@ return {
     async _analyzeManualFace(boxPx) {
         const img = this.$refs.vimg, p = this.viewer.photo;
         if (! img || ! p) return;
+        const ref = p.metaRef;
         this.faceTag.busy = true;
         try {
             const sx = img.naturalWidth / img.clientWidth, sy = img.naturalHeight / img.clientHeight;
@@ -1687,17 +1731,28 @@ return {
             const meta = metaCache[p.id] || (p.metaRef
                 ? JSON.parse(new TextDecoder().decode(await this._decryptBlob(p.metaRef, p.metaKey)))
                 : { faces: [] });
-            if (! Array.isArray(meta.faces)) meta.faces = [];
+            const faces = [...(meta.faces || [])];
             const cropBytes = new Uint8Array(await blob.arrayBuffer());
             const cr = await this._encStore(cropBytes, 'crop.enc');
             const face = { box: [nx / img.naturalWidth, ny / img.naturalHeight, nw / img.naturalWidth, nh / img.naturalHeight], cropRef: cr.id, cropKey: cr.key, manual: true };
-            const idx = meta.faces.push(face) - 1;
-            const mr = await this._encStore(new TextEncoder().encode(JSON.stringify(meta)), 'meta.enc');
+            // Keep the manual tag even when no detector can recognize the crop.
+            try {
+                const detections = await detectLocalFaces(cropBytes);
+                if (detections.length === 1) {
+                    face.embedding = detections[0].embedding;
+                    face.faceModel = FACE_MODEL;
+                }
+            } catch { /* manual-only fallback */ }
+            const idx = faces.push(face) - 1;
+            const next = { ...meta, faces };
+            if (this.state !== 'ready' || p.metaRef !== ref) throw new Error('Photo changed');
+            const mr = await this._encStore(new TextEncoder().encode(JSON.stringify(next)), 'meta.enc');
+            if (this.state !== 'ready' || p.metaRef !== ref) throw new Error('Photo changed');
             p.metaRef = mr.id; p.metaKey = mr.key;
-            metaCache[p.id] = meta;
-            p.hasFaces = meta.faces.length;
-            p.faceCropRefs = meta.faces.map((f) => f.cropRef).filter(Boolean);
-            this.viewer.meta = meta;
+            metaCache[p.id] = next;
+            p.hasFaces = faces.length;
+            p.faceCropRefs = faces.map((f) => f.cropRef).filter(Boolean);
+            this.viewer.meta = next;
             this._save();
             this._manualFace = { photoId: p.id, idx, cropRef: cr.id, cropKey: cr.key };
             this.faceTag.box = null; this.faceTag.active = false;
@@ -1765,118 +1820,133 @@ return {
         const i = (pp.faces || []).findIndex((f) => f.photoId === photo.id);
         if (i > 0) { const [f] = pp.faces.splice(i, 1); pp.faces.unshift(f); this._save(); }
     },
-    async scanFaces() {
+    cancelFaces() {
+        faceGeneration++;
+        cancelGrouping?.();
+        this.peopleScanning = false;
+    },
+
+    async scanFaces(force = false) {
+        if (this.peopleScanning || this.state !== 'ready' || window.LLGalleryStore.degraded) return;
+        const generation = ++faceGeneration;
+        const active = () => generation === faceGeneration && this.state === 'ready' && !window.LLGalleryStore.degraded;
+        const targets = this._scanTargets();
         this.peopleScanning = true;
+        this.facesSkipped = 0;
+        this.facesFailed = false;
+        this.peopleProgress = { done: 0, total: targets.length };
         try {
-            const targets = this._scanTargets();
-            const incremental = this.scanLimit > 0;
-            await this._ensureMeta(targets, (d, t) => { this.peopleProgress = { done: d, total: t }; });
-            // Collect every detected face carrying an embedding + a crop blob.
+            let loaded = false, changed = 0;
             const faces = [];
             for (const p of targets) {
-                const m = metaCache[p.id];
-                if (! m || ! Array.isArray(m.faces)) continue;
-                m.faces.forEach((f, idx) => {
-                    if (Array.isArray(f.embedding) && f.cropRef) {
-                        faces.push({ emb: Array.from(f.embedding), meta: { photoId: p.id, idx, cropRef: f.cropRef, cropKey: f.cropKey } });
+                if (!active()) return;
+                const ref = p.metaRef;
+                await this._ensureMeta([p]);
+                if (!active()) return;
+                const previous = metaCache[p.id];
+                // A failed decryption must never replace annotations with an empty object.
+                if ((ref && !previous) || ref !== p.metaRef || p.trashed) {
+                    this.facesSkipped++;
+                    this.peopleProgress.done++;
+                    continue;
+                }
+                let meta = previous || { faces: [] };
+                if (force || meta.faceModel !== FACE_MODEL) {
+                    if (!loaded) { await loadFaceModels(); loaded = true; }
+                    if (!active()) return;
+                    try {
+                        // Use the local preview, including the poster frame of a video.
+                        // Older images may have an original only.
+                        const source = p.mediumRef ? [p.mediumRef, p.mediumKey]
+                            : p.media_type === 'video' ? [p.thumbRef, p.thumbKey] : [p.originalRef, p.originalKey];
+                        if (!source[0] || !source[1]) throw new Error('Missing local image');
+                        const bytes = await this._decryptBlob(...source);
+                        if (!active()) return;
+                        const detections = await detectLocalFaces(bytes);
+                        if (!active()) return;
+                        const next = await attachFaces(meta, detections, crop => {
+                            if (!active()) throw new Error('Cancelled');
+                            return this._encStore(crop, 'crop.enc');
+                        });
+                        if (!active()) return;
+                        if (ref !== p.metaRef || p.trashed) throw new Error('Photo changed');
+                        const stored = await this._encStore(new TextEncoder().encode(JSON.stringify(next)), 'meta.enc');
+                        if (!active()) return;
+                        if (ref !== p.metaRef || p.trashed) throw new Error('Photo changed');
+                        p.metaRef = stored.id;
+                        p.metaKey = stored.key;
+                        p.hasFaces = next.faces.length;
+                        p.faceCropRefs = next.faces.map(f => f.cropRef).filter(Boolean);
+                        metaCache[p.id] = meta = next;
+                        if (this.viewer.photo?.id === p.id) this.viewer.meta = next;
+                        this._save();
+                        changed++;
+                    } catch {
+                        if (!active()) return;
+                        this.facesSkipped++;
                     }
+                }
+                (meta.faces || []).forEach((face, idx) => {
+                    if (face.faceModel !== FACE_MODEL || !face.cropRef || !face.cropKey) return;
+                    faces.push({ emb: Array.from(face.embedding || []), meta: {
+                        photoId: p.id, idx, cropRef: face.cropRef, cropKey: face.cropKey, manual: !!face.manual,
+                    } });
                 });
+                this.peopleProgress.done++;
+                if (changed >= 8) {
+                    if (!await window.LLGalleryStore.flush()) throw new Error('Save failed');
+                    changed = 0;
+                }
+                // Yield between inferences, including on the CPU backend.
+                if (loaded) await new Promise(resolve => setTimeout(resolve, 0));
             }
-            // Unwrap Alpine's reactive proxies into plain arrays/objects — the Web
-            // Worker's structured clone can't serialise a Proxy (DataCloneError).
-            const seedShape = (pp) => ({ id: pp.id, name: pp.name || '', hidden: ! ! pp.hidden, pinned: ! ! pp.pinned, centroid: Array.from(pp.centroid || []), members: (pp.faces || []).map((f) => ({ photoId: f.photoId, idx: f.idx, cropRef: f.cropRef, cropKey: f.cropKey, manual: ! ! f.manual })) });
-            // A scoped (incremental) scan seeds from the existing people so new
-            // faces merge into them; a full scan starts empty and carries names
-            // over by matching the previous scan's centroids. Manually trained
-            // (pinned) people ALWAYS seed — even a full scan — so a hand-drawn face
-            // anchors its person and pulls matching faces in from other photos.
-            const withCentroid = (this.index.people || []).filter((pp) => Array.isArray(pp.centroid) && pp.centroid.length);
-            const base = incremental ? withCentroid : withCentroid.filter((pp) => pp.pinned);
-            const seedIds = new Set();
-            const seeds = [];
-            for (const pp of base) { if (! seedIds.has(pp.id)) { seedIds.add(pp.id); seeds.push(seedShape(pp)); } }
-            const prev = incremental ? [] : (this.index.people || []).filter((pp) => pp.centroid).map((pp) => ({ name: pp.name || '', hidden: ! ! pp.hidden, centroid: Array.from(pp.centroid || []) }));
-
-            // Cluster off the main thread (falls back to an inline pass). New
-            // clusters come back with id=null; assign store ids here.
-            let built = await this._computeFaceClusters({ faces, seeds, prev, incremental });
-            built = built.map((b) => (b.id ? b : { ...b, id: window.LLGalleryStore.newId() }));
-
-            // Preserve people the scan couldn't rebuild: incremental keeps any that
-            // weren't seeded; every scan keeps pinned (manually trained) people so a
-            // hand-tagged person is never dropped.
-            const builtIds = new Set(built.map((b) => b.id));
-            for (const pp of (this.index.people || [])) {
-                if (builtIds.has(pp.id)) continue;
-                if (pp.pinned || (incremental && (pp.faces || []).length >= 2)) built.push(pp);
+            if (!active()) return;
+            if (faces.length) {
+                const people = this.index.people || [];
+                const seeds = people.map(pp => ({
+                    id: pp.id,
+                    centroid: pp.faceModel === FACE_MODEL ? Array.from(pp.centroid || []) : [],
+                    members: (pp.faces || []).map(f => ({ ...f })),
+                }));
+                const revision = this._mut;
+                const built = await this._computeFaceClusters({ faces, seeds });
+                if (!active()) return;
+                if (revision !== this._mut) throw new Error('Gallery changed');
+                const existing = new Map(people.map(pp => [pp.id, pp]));
+                this.index.people = built.map(group => {
+                    const person = existing.get(group.id) || { id: window.LLGalleryStore.newId(), name: '', hidden: false };
+                    if (!group.centroid.length) return person;
+                    return { ...person, centroid: group.centroid, faceModel: FACE_MODEL, faces: group.faces };
+                });
+                this._save();
+                changed++;
             }
-            // Carry the pinned flag onto rebuilt clusters (worker returns plain data).
-            const pinnedIds = new Set((this.index.people || []).filter((pp) => pp.pinned).map((pp) => pp.id));
-            for (const b of built) if (pinnedIds.has(b.id)) b.pinned = true;
-            this.index.people = built;
-            this._save();
+            if (changed && !await window.LLGalleryStore.flush()) throw new Error('Save failed');
+        } catch {
+            if (active()) this.facesFailed = true;
         } finally {
-            this.peopleScanning = false;
+            if (generation === faceGeneration) this.peopleScanning = false;
         }
     },
-    // Resolve face clusters via the Web Worker, with a main-thread fallback.
+
     _computeFaceClusters(data) {
-        return new Promise((resolve) => {
+        return new Promise(resolve => {
             let worker;
+            const finish = result => { worker?.terminate(); cancelGrouping = null; resolve(result); };
+            const progress = (done, total) => { this.peopleProgress = { done, total }; };
+            const fallback = () => finish(clusterFaces(data, progress));
+            cancelGrouping = () => finish([]);
             try {
                 worker = new Worker(new URL('../scan.worker.js', import.meta.url), { type: 'module' });
-            } catch (e) {
-                resolve(this._faceClustersInline(data));
-                return;
-            }
-            worker.onmessage = (e) => {
-                if (e.data.progress != null) { this.peopleProgress = { done: e.data.progress, total: e.data.total }; return; }
-                worker.terminate();
-                if (e.data.error) { this._faceClustersInline(data).then(resolve); return; }
-                resolve(e.data.built || []);
-            };
-            worker.onerror = () => { worker.terminate(); this._faceClustersInline(data).then(resolve); };
-            // postMessage can throw synchronously (e.g. DataCloneError on a value
-            // structured-clone can't serialise) — fall back to the inline pass.
-            try { worker.postMessage({ type: 'faces', ...data }); }
-            catch (e) { worker.terminate(); this._faceClustersInline(data).then(resolve); }
+                worker.onmessage = ({ data: result }) => {
+                    if (result.progress != null) progress(result.progress, result.total);
+                    else if (result.error) fallback();
+                    else finish(result.built);
+                };
+                worker.onerror = fallback;
+                worker.postMessage({ type: 'faces', ...data });
+            } catch { fallback(); }
         });
-    },
-    async _faceClustersInline({ faces, seeds, prev, incremental }) {
-        const clusters = [];
-        const placed = new Set();
-        for (const s of seeds) {
-            clusters.push({ id: s.id, name: s.name || '', hidden: ! ! s.hidden, pinned: ! ! s.pinned, centroid: s.centroid.slice(), count: s.members.length, members: s.members });
-            for (const m of s.members) placed.add(m.photoId + ':' + m.idx);
-        }
-        let fi = 0;
-        for (const face of faces) {
-            if ((++fi & 127) === 0) { this.peopleProgress = { done: fi, total: faces.length }; await new Promise((r) => setTimeout(r)); }
-            const key = face.meta.photoId + ':' + face.meta.idx;
-            if (placed.has(key)) continue;
-            placed.add(key);
-            let best = null, bestSim = 0.5;
-            for (const c of clusters) { const s = this.cosine(face.emb, c.centroid); if (s > bestSim) { bestSim = s; best = c; } }
-            if (best) {
-                const n = best.count || best.members.length;
-                for (let i = 0; i < best.centroid.length; i++) best.centroid[i] = (best.centroid[i] * n + face.emb[i]) / (n + 1);
-                best.count = n + 1;
-                best.members.push(face.meta);
-            } else {
-                clusters.push({ id: null, name: '', hidden: false, centroid: face.emb.slice(), count: 1, members: [face.meta] });
-            }
-        }
-        return clusters.filter((c) => c.members.length >= 2 || c.pinned)
-            .sort((a, b) => b.members.length - a.members.length)
-            .map((c) => {
-                let name = c.name || '', hidden = ! ! c.hidden;
-                if (! incremental && ! c.pinned) {
-                    let bestSim = 0.6, match = null;
-                    for (const pp of prev) { if (! pp.centroid) continue; const s = this.cosine(c.centroid, pp.centroid); if (s > bestSim) { bestSim = s; match = pp; } }
-                    if (match) { name = match.name || ''; hidden = ! ! match.hidden; }
-                }
-                return { id: c.id, name, hidden, pinned: ! ! c.pinned, centroid: c.centroid, faces: c.members };
-            });
     },
     async renamePerson(pp) {
         const raw = await this.$store.confirm.prompt('', { value: pp.name || '', placeholder: labels.personName || '', ok: labels.save || '' });
@@ -1920,10 +1990,11 @@ return {
         const bFaces = other.faces || [];
         const na = aFaces.length, nb = bFaces.length;
         // Weighted-mean centroid (guard shape/absence so a legacy person still merges).
-        if (Array.isArray(target.centroid) && Array.isArray(other.centroid) && target.centroid.length === other.centroid.length && (na + nb) > 0) {
+        if (target.faceModel === other.faceModel && Array.isArray(target.centroid) && Array.isArray(other.centroid) && target.centroid.length === other.centroid.length && (na + nb) > 0) {
             target.centroid = target.centroid.map((v, i) => (v * na + other.centroid[i] * nb) / (na + nb));
         } else if (! Array.isArray(target.centroid) && Array.isArray(other.centroid)) {
             target.centroid = other.centroid.slice();
+            target.faceModel = other.faceModel;
         }
         const seen = new Set(aFaces.map((f) => f.photoId + ':' + f.idx));
         for (const f of bFaces) { const k = f.photoId + ':' + f.idx; if (! seen.has(k)) { seen.add(k); aFaces.push(f); } }
@@ -1986,23 +2057,26 @@ return {
     closeReassign() { this.reassignFor = null; },
 
     // The stored face embedding for a person-face descriptor, from the photo meta.
-    _faceEmb(f) { return metaCache[f.photoId]?.faces?.[f.idx]?.embedding || null; },
+    _faceEmb(f) {
+        const face = metaCache[f.photoId]?.faces?.[f.idx];
+        return face?.faceModel === FACE_MODEL ? face.embedding : null;
+    },
     // Update a person's running-mean centroid when a face leaves / joins. Call
     // BEFORE mutating pp.faces so the count reflects the pre-change size.
     _centroidRemove(pp, emb) {
         const n = (pp.faces || []).length;
-        if (! Array.isArray(emb) || ! Array.isArray(pp.centroid) || n <= 1) return;
+        if (pp.faceModel !== FACE_MODEL || ! Array.isArray(emb) || ! Array.isArray(pp.centroid) || n <= 1) return;
         for (let i = 0; i < pp.centroid.length && i < emb.length; i++) pp.centroid[i] = (pp.centroid[i] * n - emb[i]) / (n - 1);
     },
     _centroidAdd(pp, emb) {
         if (! Array.isArray(emb)) return;
-        if (! Array.isArray(pp.centroid)) { pp.centroid = emb.slice(); return; }
+        if (pp.faceModel !== FACE_MODEL || !pp.centroid?.length) { pp.centroid = emb.slice(); pp.faceModel = FACE_MODEL; return; }
         const n = (pp.faces || []).length;
         for (let i = 0; i < pp.centroid.length && i < emb.length; i++) pp.centroid[i] = (pp.centroid[i] * n + emb[i]) / (n + 1);
     },
     // Drop a person that fell below the 2-face cluster floor, leaving its view.
     _dropIfEmpty(pp) {
-        if ((pp.faces || []).length >= 2) return false;
+        if (pp.faces?.length && (pp.pinned || pp.name || pp.contactId || pp.faces.length >= 2)) return false;
         this.index.people = (this.index.people || []).filter((x) => x.id !== pp.id);
         if (this.activePerson === pp.id) { this.activePerson = null; this.view = 'people'; }
         return true;
@@ -2226,7 +2300,7 @@ return {
         }
         for (const pp of (this.index.people || [])) pp.faces = (pp.faces || []).filter((f) => f.photoId !== p.id);
         // A cluster that has lost all (or its last remaining) faces is gone for good.
-        this.index.people = (this.index.people || []).filter((pp) => (pp.faces || []).length >= 2);
+        this.index.people = (this.index.people || []).filter(pp => pp.faces?.length && (pp.pinned || pp.name || pp.contactId || pp.faces.length >= 2));
         delete metaCache[p.id];
         if (this.thumbs[p.id]) { URL.revokeObjectURL(this.thumbs[p.id]); delete this.thumbs[p.id]; }
         // Do NOT eager-delete the per-photo blobs here. If a concurrent device restored

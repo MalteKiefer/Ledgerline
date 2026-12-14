@@ -24,3 +24,6 @@ graphify-out
 db-snapshots
 secrets
 storage/phpstan
+public/face-models/
+public/clip/
+public/tesseract/

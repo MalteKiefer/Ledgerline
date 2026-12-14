@@ -15,6 +15,7 @@
         shareBase: '{{ url('/s') }}',
         token: '{{ csrf_token() }}',
      }, {
+        paperless: @js(__('common.paperless_export')),
         folderLabel: @js(__('files.folder')),
         filetypeLabels: @js(collect(trans('filetype'))->all()),
         uploadUnreadable: @js(__('files.upload_unreadable')),

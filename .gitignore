@@ -62,3 +62,5 @@ graphify-out/
 HANDOVER.md
 /extension/node_modules/
 /lang/php_*.json
+/public/face-models/
+/public/clip/

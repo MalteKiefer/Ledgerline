@@ -11,6 +11,7 @@
         reconcileUrl: '{{ url('/invoices/blobs/reconcile') }}',
         fxRates: @js($fxRates),
      }, {
+        paperless: @js(__('common.paperless_export')),
         deleteConfirm: @js(__('invoices.delete_confirm')),
         statusDraft: @js(__('invoices.status_draft')),
         statusFinal: @js(__('invoices.status_final')),
@@ -413,6 +414,9 @@
                       <div x-show="menu" x-cloak @click.outside="menu = false" class="absolute right-0 z-30 mt-1 w-52 overflow-hidden rounded-xl border border-black/[0.08] dark:border-white/10 bg-white dark:bg-[#1c1c1e] py-1 shadow-xl">
                         <button type="button" @click="menu = false; openReceipt(receiptDoc.r)" class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-accent/5 hover:text-accent">
                           <x-icon name="arrow-up-right" class="h-4 w-4" />{{ __('invoices.receipt_open_tab') }}
+                        </button>
+                        <button type="button" x-show="receiptDoc.r.blob" @click="menu = false; exportReceipt(receiptDoc.r)" class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-accent/5 hover:text-accent">
+                          <x-icon name="arrow-down-tray" class="h-4 w-4" />{{ __('common.paperless_export.label') }}
                         </button>
                         <button type="button" @click="menu = false; renameReceiptDoc()" class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-accent/5 hover:text-accent">
                           <x-icon name="pencil" class="h-4 w-4" />{{ __('invoices.receipt_rename') }}
