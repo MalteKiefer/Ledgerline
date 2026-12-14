@@ -78,8 +78,8 @@ window. Immediate revocation still ends all access.
 
 Public link updates require a matching revision. Preview-only album links contain
 encrypted previews and omit original references. Web and device API both validate
-the published allowlist and ownership. Visible previews can still be saved by
-their recipients.
+the published allowlist and ownership through the same ciphertext reader.
+Visible previews can still be saved by their recipients.
 
 ## Recovery
 

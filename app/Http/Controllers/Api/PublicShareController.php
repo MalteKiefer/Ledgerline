@@ -6,11 +6,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\PublicShare;
-use App\Support\BlobRegistry;
-use App\Support\BlobStore;
-use Illuminate\Database\Eloquent\Model;
+use App\Support\PublicShareBlob;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /** Serve ciphertext only. Legacy grants cannot unlock a server password. */
@@ -73,31 +70,7 @@ class PublicShareController extends Controller
         // Match the web viewer's access to the selected encrypted previews.
         abort_if(! $share->allow_download && $share->kind !== 'gallery_album', 403);
 
-        if (! Str::isUuid($ref)) {
-            abort(404);
-        }
-
-        if (! in_array($ref, $share->blob_refs ?? [], true)) {
-            abort(404);
-        }
-
-        [$prefix, $ledgerClass] = $this->blobSource($share);
-
-        if (! $ledgerClass::where('blob', $ref)->where('user_id', $share->user_id)->exists()) {
-            abort(404);
-        }
-
-        $disk = BlobStore::disk();
-        $path = $prefix.'/'.$ref;
-
-        if (! $disk->exists($path)) {
-            abort(404);
-        }
-
-        return BlobStore::immutableResponse(
-            $disk->response($path, 'file', ['Content-Type' => 'application/octet-stream'], 'attachment'),
-            $ref,
-        );
+        return PublicShareBlob::response($share, $ref);
     }
 
     private function resolve(string $token): ?PublicShare
@@ -107,13 +80,5 @@ class PublicShareController extends Controller
         }
 
         return PublicShare::where('token', $token)->first();
-    }
-
-    /** @return array{string, class-string<Model>} */
-    private function blobSource(PublicShare $share): array
-    {
-        $module = $share->kind === 'gallery_album' ? 'gallery' : 'files';
-
-        return [BlobRegistry::prefix($module), BlobRegistry::model($module)];
     }
 }
