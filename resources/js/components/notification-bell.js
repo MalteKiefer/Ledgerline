@@ -3,7 +3,7 @@ import { postForm } from '../shared/api';
 // Bell menu: local in-app notifications with an unread badge, plus browser /
 // desktop notifications (Web Notifications API) while the app is open. Polls the
 // server and mirrors newly-arrived items to a desktop notification.
-export default (labels = {}) => ({
+export default () => ({
     open: false,
     items: [],
     unread: 0,
@@ -109,7 +109,7 @@ export default (labels = {}) => ({
         if (! iso) return '';
         const d = new Date(iso);
         const diff = (Date.now() - d.getTime()) / 1000;
-        if (diff < 60) return labels.now || 'now';
+        if (diff < 60) return this.$root.dataset.now || 'now';
         if (diff < 3600) return Math.floor(diff / 60) + 'm';
         if (diff < 86400) return Math.floor(diff / 3600) + 'h';
         return d.toLocaleDateString();

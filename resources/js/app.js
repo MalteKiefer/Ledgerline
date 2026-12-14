@@ -4,6 +4,7 @@ import dialog from './shared/dialog';
 import intersect from '@alpinejs/intersect';
 import { Vault, ShareCrypto } from './vault';
 import privateAvatar from './components/private-avatar';
+import vaultPanel from './components/vault-panel';
 import { buildModuleStores } from './shared/module-store';
 import { makeShardedStore } from './shared/sharded-store';
 import health from './components/health';
@@ -373,6 +374,7 @@ Alpine.data('companySettings', companySettings);
 Alpine.store('privateAvatar', privateAvatar());
 
 Alpine.data('notificationBell', notificationBell);
+Alpine.data('vaultPanel', vaultPanel);
 
 /**
  * Mail archive settings (accounts + sync status only): IMAP account CRUD,

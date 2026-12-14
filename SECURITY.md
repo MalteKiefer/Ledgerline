@@ -13,7 +13,9 @@ delivery integrity, recovery, key wrapping, sharing and revocation. A missing
 review leaves approval pending. The application security owner must recheck
 the Alpine `unsafe-eval` exception for successful renders of the authenticated
 layout at each release. Credential pages, public share pages, redirects and
-JSON responses prohibit JavaScript string evaluation. Public share viewers
+JSON responses prohibit JavaScript string evaluation. Global HTTP middleware
+applies the strict default policy to API and routing errors. The shared vault
+panel reads error text and setup state from HTML escaped data attributes. Public share viewers
 permit WebAssembly compilation for client cryptography and blob frames for
 PDF previews. Compare the deployed application and isolated download headers
 against SecurityHeadersTest. Verify the approved inline script hash and the

@@ -33,8 +33,9 @@ $app = Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->prepend(SecurityHeaders::class);
         $middleware->web(
-            append: [SetLocale::class, SecurityHeaders::class, AuthenticateSession::class],
+            append: [SetLocale::class, AuthenticateSession::class],
             replace: [StartSession::class => PrivateSession::class],
         );
 

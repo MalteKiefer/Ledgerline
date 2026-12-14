@@ -61,8 +61,8 @@
 
     @auth
         <div class="flex items-center gap-3">
-            <div class="relative" x-data="notificationBell({ now: @js(__('common.now')) })" @click.outside="open = false">
-                <button type="button" @click="toggle()" class="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-600 dark:text-gray-400 hover:bg-accent/5" :aria-label="'{{ __('notifications.title') }}'" title="{{ __('notifications.title') }}">
+            <div class="relative" x-data="notificationBell" data-now="{{ __('common.now') }}" @click.outside="open = false">
+                <button type="button" @click="toggle()" class="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-600 dark:text-gray-400 hover:bg-accent/5" aria-label="{{ __('notifications.title') }}" title="{{ __('notifications.title') }}">
                     <x-icon name="bell" class="h-5 w-5" />
                     <span x-show="unread > 0" x-cloak x-text="unread > 99 ? '99+' : unread"
                         class="absolute right-1 top-1 min-w-[1.1rem] rounded-full bg-red-500 px-1 text-center text-[10px] font-semibold leading-4 text-white"></span>
@@ -73,8 +73,9 @@
             {{-- Vault lock toggle (system-wide): unlocked = click to lock; locked = click to open vault panel --}}
             <button type="button"
                 @click="$store.vault.unlocked ? $store.vault.lock() : $dispatch('vault-panel')"
-                :title="$store.vault.unlocked ? @js(__('vault.unlocked')) : @js(__('vault.unlock'))"
-                :aria-label="$store.vault.unlocked ? @js(__('vault.unlocked')) : @js(__('vault.unlock'))"
+                data-unlocked-title="{{ __('vault.unlocked') }}" data-unlock-title="{{ __('vault.unlock') }}"
+                :title="$store.vault.unlocked ? $el.dataset.unlockedTitle : $el.dataset.unlockTitle"
+                :aria-label="$store.vault.unlocked ? $el.dataset.unlockedTitle : $el.dataset.unlockTitle"
                 class="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-600 dark:text-gray-400 hover:bg-accent/5">
                 <span x-show="$store.vault.unlocked"><x-icon name="lock-open" class="h-5 w-5" /></span>
                 <span x-show="! $store.vault.unlocked"><x-icon name="lock-closed" class="h-5 w-5" /></span>

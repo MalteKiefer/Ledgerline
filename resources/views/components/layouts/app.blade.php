@@ -55,8 +55,8 @@
                 </div>
                 @auth
                     <div class="flex items-center gap-1">
-                        <div class="relative" x-data="notificationBell({ now: @js(__('common.now')) })" @click.outside="open = false">
-                            <button type="button" @click="toggle()" class="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-600 hover:bg-gray-50 dark:text-gray-400 dark:hover:bg-gray-800" :aria-label="'{{ __('notifications.title') }}'" title="{{ __('notifications.title') }}">
+                        <div class="relative" x-data="notificationBell" data-now="{{ __('common.now') }}" @click.outside="open = false">
+                            <button type="button" @click="toggle()" class="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-600 hover:bg-gray-50 dark:text-gray-400 dark:hover:bg-gray-800" aria-label="{{ __('notifications.title') }}" title="{{ __('notifications.title') }}">
                                 <x-icon name="bell" class="h-5 w-5" />
                                 <span x-show="unread > 0" x-cloak x-text="unread > 99 ? '99+' : unread"
                                     class="absolute right-1 top-1 min-w-[1.1rem] rounded-full bg-red-500 px-1 text-center text-[10px] font-semibold leading-4 text-white"></span>
@@ -107,7 +107,7 @@
             x-transition:enter="transition ease-out duration-150" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100"
             @keydown.enter.stop="$store.confirm.isPrompt && $store.confirm.input.trim() && $store.confirm.yes()">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('common.confirm_title') }}</h3>
-            <p x-show="$store.confirm.message" class="mt-2 text-sm text-gray-600 dark:text-gray-400" x-text="$store.confirm.message || '{{ __('common.confirm_message') }}'"></p>
+            <p x-show="$store.confirm.message" class="mt-2 text-sm text-gray-600 dark:text-gray-400" x-text="$store.confirm.message"></p>
             <template x-if="$store.confirm.isPrompt">
                 <input type="text" x-model="$store.confirm.input" :placeholder="$store.confirm.placeholder"
                     x-effect="if ($store.confirm.open && $store.confirm.isPrompt) $nextTick(() => $el.focus())"
@@ -118,7 +118,8 @@
                 <button type="button" @click="$store.confirm.yes()" :disabled="$store.confirm.isPrompt && ! $store.confirm.input.trim()"
                     :class="$store.confirm.isPrompt ? 'll-accent shadow-sm shadow-accent/30 hover:brightness-105' : 'bg-red-600 hover:bg-red-700'"
                     class="rounded-xl px-4 py-2 text-sm font-semibold text-white transition disabled:opacity-50">
-                    <span x-text="$store.confirm.okLabel || '{{ __('common.confirm') }}'"></span>
+                    <span x-show="$store.confirm.okLabel" x-text="$store.confirm.okLabel"></span>
+                    <span x-show="! $store.confirm.okLabel">{{ __('common.confirm') }}</span>
                 </button>
             </div>
         </div>
