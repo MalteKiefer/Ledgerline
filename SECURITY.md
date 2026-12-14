@@ -15,6 +15,31 @@ the Alpine unsafe-eval exception at each release. Compare the deployed
 application and isolated download headers against SecurityHeadersTest. Verify
 the approved inline script hash and the separate restrictive download policy.
 
+The `main` and `develop` branch rules require a pull request, verified
+signatures, resolution of review threads and green GitHub Actions checks
+(`test`, `audit`, `secrets` and `trivy`). They block branch deletion and
+force pushes. The branch checks establish the CI result for the candidate.
+The release approver records the production evidence separately.
+
+Keep one private evidence record per candidate:
+
+| Area | Evidence to record |
+| --- | --- |
+| Candidate | Full commit SHA, release or image digest, environment and deployment ID, CI run URLs, UTC timestamps |
+| Independent cryptography review | Reviewer and independence, signed report location and verification result, reviewed commit, scope, unresolved issues and dispositions |
+| Backup run | Synthetic dataset size, object count per source, scheduled start, verified completion, runtime, backup worker identity and both storage access checks |
+| Recovery targets | Approved recovery time objective and recovery point objective, approving owner and date |
+| Restore exercise | Verified generation ID and age, incident reference time, latest recovered committed write, time at which the restored service is available for writes, passphrase and recovery-code results on separate fresh clients |
+| Decision | Approver, date, exact candidate and remaining production blockers |
+
+Measure recovery time from the start of the exercise to readiness for writes.
+Measure recovery point loss from the exercise's incident reference time to the
+latest recovered committed write. Compare both against the approved targets.
+Include the oldest promised generation and exercise the real worker and
+storage classes. A green local restore and a successful Cloud service probe
+are useful supporting evidence. Record any missing approval or full exercise
+as pending, and keep the evidence free of secrets and personal data.
+
 ## Lost device
 
 Revoke sessions and tokens, remove device trust, reset account credentials

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Document protected branches and record independent review, scheduled backup
+  and recovery evidence against the exact release candidate.
+
 * Use the current PHPUnit option to keep isolated restore runs out of test history.
 
 * Wait for the calendar day grid to become visible before testing keyboard focus.
