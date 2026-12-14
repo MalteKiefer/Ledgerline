@@ -1,6 +1,7 @@
 // End-to-end test of the production asset bundle. Never connects to a deployed site.
 import { checkProcessing } from './browser-processing.mjs';
 import { checkPublicShares } from './browser-public-shares.mjs';
+import { checkAccountTransfer } from './browser-account-transfer.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -62,7 +63,9 @@ try {
         require 'vendor/autoload.php';
         $app = require 'bootstrap/app.php';
         $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-        App\Models\User::factory()->admin()->create(['email'=>'browser@example.test','password'=>getenv('BROWSER_TEST_PASSWORD')]);
+        foreach (['browser', 'transfer-source', 'transfer-destination'] as $name) {
+            App\Models\User::factory()->admin()->create(['email'=>$name.'@example.test','password'=>getenv('BROWSER_TEST_PASSWORD')]);
+        }
         $user = App\Models\User::factory()->create();
         $reset = Illuminate\Support\Facades\Password::createToken($user);
         $token = App\Models\InviteLink::newToken();
@@ -534,6 +537,13 @@ try {
     await visit('/notes');
     await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);
     check();
+    if (engine === 'chrome') {
+        await checkAccountTransfer({
+            browser, baseURL, password, secrets, guardContext,
+            strictCsp: process.env.LEDGERLINE_PROFILE_STRICT_CSP === '1',
+        });
+        check();
+    }
     for (const file of readdirSync(temp,{recursive:true,withFileTypes:true})) {
         if (!file.isFile()) continue;
         const contents = readFileSync(join(file.parentPath, file.name));
