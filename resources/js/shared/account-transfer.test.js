@@ -107,6 +107,11 @@ describe('private account transfer', () => {
         expect(await decrypt(faces[0].cropRef, faces[0].cropKey)).toBe('crop bytes');
         expect(() => Vault.unwrapContentKeyWith(photo.originalKey, previous)).toThrow();
         expect(payload.refs[0].ids).toEqual(expect.arrayContaining([photo.originalRef, photo.metaRef, faces[0].cropRef]));
+        for (const version of [gallery, ...gallery.history]) {
+            expect(version.refs).toEqual([{
+                module: 'gallery', ids: expect.arrayContaining([photo.originalRef, photo.metaRef, faces[0].cropRef]),
+            }]);
+        }
         expect(next).toBe(3);
     });
 

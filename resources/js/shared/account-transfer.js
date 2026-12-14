@@ -579,34 +579,44 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
 
         const manifest = [];
         const refs = new Map();
+        function addRef(target, module, id) {
+            if (module === 'mail') return;
+            if (!target.has(module)) target.set(module, new Set());
+            target.get(module).add(id);
+        }
+        const groups = target => [...target].map(([module, ids]) => ({ module, ids: [...ids] }));
         // Preflight authenticated every descriptor, including crop objects that
         // are referenced only from sealed gallery metadata.
-        for (const blob of blobs.values()) {
-            if (blob.module === 'mail') continue;
-            if (!refs.has(blob.module)) refs.set(blob.module, new Set());
-            refs.get(blob.module).add(blob.destination);
-        }
+        for (const blob of blobs.values()) addRef(refs, blob.module, blob.destination);
         for (const store of plan) {
             const history = [];
             for (const { record, bindings, secondary } of store.versions) {
+                const versionRefs = new Map();
                 for (const { node, ref, key: field, disk, id } of bindings) {
                     const blob = blobs.get(collectionKey(disk, id));
                     node[field] = destinationWrap(blob, key, vault);
                     node[ref] = blob.destination;
-                    if (blob.metadata) node.faceCropRefs = [...blob.cropRefs];
+                    addRef(versionRefs, disk, blob.destination);
+                    if (blob.metadata) {
+                        node.faceCropRefs = [...blob.cropRefs];
+                        for (const crop of blob.cropRefs) addRef(versionRefs, disk, crop);
+                    }
                 }
                 for (const { node, ref, disk, id } of secondary) {
                     node[ref] = blobs.get(collectionKey(disk, id)).destination;
+                    addRef(versionRefs, disk, node[ref]);
                 }
                 const staged = await prepareRoot(store.name, record.data, vault, guard, stageBlob);
-                history.push({ version: record.version, ciphertext: staged.ciphertext, saved_at: record.saved_at });
-                if (staged.refs.length) {
-                    if (!refs.has(store.name)) refs.set(store.name, new Set());
-                    for (const id of staged.refs) refs.get(store.name).add(id);
+                for (const id of staged.refs) {
+                    addRef(refs, store.name, id);
+                    addRef(versionRefs, store.name, id);
                 }
+                history.push({
+                    version: record.version, ciphertext: staged.ciphertext, saved_at: record.saved_at, refs: groups(versionRefs),
+                });
             }
-            const { version, ciphertext } = history.pop();
-            manifest.push({ store: store.name, version, ciphertext, history });
+            const { version, ciphertext, refs: currentRefs } = history.pop();
+            manifest.push({ store: store.name, version, ciphertext, refs: currentRefs, history });
         }
         guard();
         let saved;
@@ -616,7 +626,7 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
                 body: JSON.stringify({
                     roots: manifest,
                     mail: preparedMail.map(row => ({ ...row, id: blobs.get(collectionKey('mail', row.id)).destination })),
-                    refs: [...refs].map(([module, ids]) => ({ module, ids: [...ids] })),
+                    refs: groups(refs),
                 }),
             });
             if (response.ok) saved = await response.json();
