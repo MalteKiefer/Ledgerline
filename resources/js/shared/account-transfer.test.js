@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Vault, vaultCryptoPrimitives } from '../vault';
@@ -15,7 +16,7 @@ afterEach(() => {
 });
 
 describe('private account transfer', () => {
-    it.each(['download', 'stream'])('authenticates a %s archive, rekeys crops and publishes versioned roots', async mode => {
+    it.each(['download', 'stream', 'multipart'])('authenticates a %s archive, rekeys crops and publishes versioned roots', async mode => {
         vi.stubGlobal('crypto', webcrypto);
         vi.stubGlobal('document', { querySelector: () => null });
         const primitives = await vaultCryptoPrimitives();
@@ -25,7 +26,9 @@ describe('private account transfer', () => {
         const guard = vi.fn();
         const wrap = (bytes, name) => Vault.encryptContent(bytes, { name, mime: 'application/octet-stream' });
         const wrapText = (text, name) => wrap(new TextEncoder().encode(text), name);
-        const original = wrapText('photo bytes', 'photo.jpg');
+        const partSize = 8 * 1024 ** 2;
+        const photoBytes = mode === 'multipart' ? new Uint8Array(partSize + 1).fill(65) : new TextEncoder().encode('photo bytes');
+        const original = wrap(photoBytes, 'photo.jpg');
         const crop = wrapText('crop bytes', 'face.jpg');
         const metadata = wrapText(JSON.stringify({ faces: [{ cropRef: sourceCrop, cropKey: crop.encFileKey }] }), 'meta.enc');
         const data = {
@@ -51,14 +54,16 @@ describe('private account transfer', () => {
                     ciphertext: Vault.sealManifest({ scope: 'shard/gallery', data }),
                 }],
             },
-            mail: 0, owned_spaces: 0,
+            mail: 0, owned_spaces: 2,
         };
-        const empty = { roots: {}, history: {}, mail: 0, owned_spaces: 0 };
+        const empty = { roots: {}, history: {}, mail: 0, owned_spaces: 0, limits: { multipart: true } };
         const stored = new Map([
             [sourcePhoto, original.blob], [sourceMeta, metadata.blob], [sourceCrop, crop.blob],
         ]);
         let next = 0;
         let payload = null;
+        const parts = [];
+        const multipartId = '98765432-2000-4000-8000-012345678901';
         const runPath = '/account/transfer/12345678-1000-4000-8000-012345678999';
         vi.stubGlobal('fetch', vi.fn(async (path, request) => {
             if (path === '/account/transfer/begin') {
@@ -71,6 +76,22 @@ describe('private account transfer', () => {
             }
             if (path === runPath) return Response.json({ state: 'completed', stores: 1, mail: 0 });
             if (path === '/account/transfer') return Response.json(Vault.vk === previous ? source : empty);
+            if (path === runPath + '/multipart/gallery/begin') {
+                expect(JSON.parse(request.body).size).toBe(original.blob.size);
+                next++;
+                return Response.json({ id: multipartId, part_size: partSize });
+            }
+            if (path.startsWith(runPath + '/multipart/' + multipartId + '/parts/')) {
+                const part = Number(path.split('/').pop());
+                parts.push(request.body.get('chunk'));
+                return Response.json({ part, etag: 'part-' + part });
+            }
+            if (path === runPath + '/multipart/' + multipartId + '/complete') {
+                expect(JSON.parse(request.body).parts).toEqual([{ part: 1, etag: 'part-1' }, { part: 2, etag: 'part-2' }]);
+                expect(parts.map(part => part.size)).toEqual([partSize, original.blob.size - partSize]);
+                stored.set(multipartId, new Blob(parts));
+                return Response.json({ id: multipartId });
+            }
             if (path === runPath + '/objects/gallery') {
                 const id = '98765432-2000-4000-8000-01234567890' + ++next;
                 stored.set(id, request.body.get('file'));
@@ -82,12 +103,12 @@ describe('private account transfer', () => {
             throw new Error('Unsupported request ' + path);
         }));
         const writes = [];
-        const sink = mode === 'stream' ? { write(bytes) { writes.push(bytes); } } : null;
+        const sink = mode === 'download' ? null : { write(bytes) { writes.push(bytes); } };
         const exported = await exportAccountArchive(passphrase, guard, progress, Vault, sink);
         const archive = sink ? new Blob(writes) : exported;
-        expect(await archive.slice(0, 11).text()).toBe(mode === 'stream' ? 'LLACCOUNT2\n' : 'LLACCOUNT1\n');
+        expect(await archive.slice(0, 11).text()).toBe(sink ? 'LLACCOUNT2\n' : 'LLACCOUNT1\n');
         Vault.vk = destination;
-        const offset = mode === 'stream' ? 45 : archive.size - 1;
+        const offset = sink ? 45 : archive.size - 1;
         const corrupt = new Uint8Array(await archive.slice(offset, offset + 1).arrayBuffer());
         corrupt[0] ^= 1;
         const tampered = new Blob([archive.slice(0, offset), corrupt, archive.slice(offset + 1)]);
@@ -105,8 +126,9 @@ describe('private account transfer', () => {
             .toEqual(Vault.unwrapContentKeyWith(photo.originalKey, destination));
         expect(photo.share).toBeUndefined();
         expect(photo.originalRef).not.toBe(sourcePhoto);
-        const decrypt = async (id, key) => new TextDecoder().decode(Vault.decryptFileWith(await stored.get(id).arrayBuffer(), key, destination));
-        expect(await decrypt(photo.originalRef, photo.originalKey)).toBe('photo bytes');
+        const decryptBytes = async (id, key) => Vault.decryptFileWith(await stored.get(id).arrayBuffer(), key, destination);
+        const decrypt = async (id, key) => new TextDecoder().decode(await decryptBytes(id, key));
+        expect(Buffer.from(await decryptBytes(photo.originalRef, photo.originalKey)).equals(Buffer.from(photoBytes))).toBe(true);
         const { faces } = JSON.parse(await decrypt(photo.metaRef, photo.metaKey));
         expect(photo.faceCropRefs).toEqual([faces[0].cropRef]);
         expect(await decrypt(faces[0].cropRef, faces[0].cropKey)).toBe('crop bytes');
@@ -136,14 +158,4 @@ describe('private account transfer', () => {
         expect(stage).not.toHaveBeenCalled();
     });
 
-    it('stops before opening archives for accounts with owned shared spaces', async () => {
-        vi.stubGlobal('crypto', webcrypto);
-        vi.stubGlobal('window', { Vault });
-        vi.stubGlobal('fetch', vi.fn(async () => Response.json({
-            roots: {}, history: {}, mail: 0, owned_spaces: 2,
-        })));
-        await expect(exportAccountArchive(passphrase, vi.fn(), vi.fn())).rejects.toMatchObject({
-            cause: { ownedSpaces: 2 },
-        });
-    });
 });

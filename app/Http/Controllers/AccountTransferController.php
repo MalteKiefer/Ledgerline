@@ -22,6 +22,7 @@ use App\Models\StoreHistory;
 use App\Models\User;
 use App\Models\Vault;
 use App\Rules\SealedPayload;
+use App\Support\AccountTransferMultipart;
 use App\Support\BlobRegistry;
 use App\Support\BlobStore;
 use App\Support\BlobWriteLock;
@@ -50,7 +51,13 @@ final class AccountTransferController extends Controller
 {
     private const MAX_ROOT_BYTES = 16 * 1024 * 1024;
 
-    private const MAX_STAGE_BYTES = 384 * 1024 * 1024;
+    private const MAX_ARCHIVE_BYTES = 16 * 1024 ** 3;
+
+    private const MAX_STAGE_BYTES = 20 * 1024 ** 3;
+
+    private const MAX_DIRECT_BYTES = 128 * 1024 ** 2;
+
+    private const MAX_MULTIPART_BYTES = 2 * 1024 ** 3;
 
     private const MAX_OBJECTS = 5000;
 
@@ -113,6 +120,8 @@ final class AccountTransferController extends Controller
             }
         }
 
+        $multipart = AccountTransferMultipart::supported();
+
         return response()->json([
             'roots' => (object) $roots,
             'history' => (object) $history,
@@ -120,6 +129,11 @@ final class AccountTransferController extends Controller
             'owned_spaces' => SharedVault::query()->where('owner_id', $owner)->count(),
             'grants' => SharedVaultMember::query()->where('user_id', $owner)->count(),
             'links' => PublicShare::query()->where('user_id', $owner)->count(),
+            'limits' => [
+                'archive_bytes' => self::MAX_ARCHIVE_BYTES,
+                'object_bytes' => $multipart ? self::MAX_MULTIPART_BYTES : self::MAX_DIRECT_BYTES,
+                'multipart' => $multipart,
+            ],
         ])->header('Cache-Control', 'private, no-store');
     }
 
@@ -189,7 +203,7 @@ final class AccountTransferController extends Controller
     {
         $user = $this->requireUser($request);
         $this->authorizeStore($user, $module);
-        $limit = $module === 'mail' ? 32769 : 131072;
+        $limit = $module === 'mail' ? 32769 : self::MAX_DIRECT_BYTES / 1024;
         abort_if(array_diff(array_keys($request->all()), ['file']) !== [], 422);
         if ($module !== 'mail') {
             $configured = config($module.'.max_upload_mb');
@@ -208,19 +222,7 @@ final class AccountTransferController extends Controller
             abort_unless(SealedStream::valid($file), 422);
         }
 
-        $id = (string) Str::uuid();
-        DB::transaction(function () use ($request, $run, $module, $user, $id, $size): void {
-            $lockedUser = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
-            $record = $this->run($request, $run, true);
-            $this->requirePending($record);
-            $this->assertEmpty($user->id);
-            $objects = AccountTransferObject::query()->where('run_id', $record->id);
-            abort_if((clone $objects)->count() >= self::MAX_OBJECTS || (clone $objects)->sum('size') + $size > self::MAX_STAGE_BYTES, 413);
-            // The aggregate is an integer byte count within MAX_STAGE_BYTES.
-            $reservedBytes = (int) $objects->where('module', $module)->sum('size');
-            $this->assertQuota($lockedUser, $module, $reservedBytes + $size);
-            AccountTransferObject::create(['blob' => $id, 'run_id' => $run, 'module' => $module, 'size' => $size, 'ready' => false]);
-        });
+        $id = $this->reserveObject($request, $user, $run, $module, $size)->blob;
         // The committed reservation protects the unowned object from sweeps
         // while the actual write is in flight. No quota ledger records exist yet.
         DB::transaction(function () use ($request, $run, $module, $file, $id, $size): void {
@@ -232,6 +234,101 @@ final class AccountTransferController extends Controller
         });
 
         return response()->json(['id' => $id], 201)->header('Cache-Control', 'private, no-store');
+    }
+
+    public function multipartBegin(Request $request, string $run, string $module): JsonResponse
+    {
+        $user = $this->requireUser($request);
+        $this->authorizeStore($user, $module);
+        abort_unless(AccountTransferMultipart::supported(), 409);
+        $request->validate([
+            'size' => ['required', 'integer:strict', 'min:'.(1 + AccountTransferMultipart::PART_BYTES), 'max:'.self::MAX_MULTIPART_BYTES],
+        ]);
+        $reservation = $this->reserveObject($request, $user, $run, $module, $request->integer('size'));
+        DB::transaction(function () use ($request, $run, $reservation): void {
+            $this->requirePending($this->run($request, $run, true));
+            $reservation->forceFill(['multipart_upload_id' => AccountTransferMultipart::begin($reservation)])->saveOrFail();
+        });
+
+        return response()->json(['id' => $reservation->blob, 'part_size' => AccountTransferMultipart::PART_BYTES], 201)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function multipartPart(Request $request, string $run, string $blob, int $part): JsonResponse
+    {
+        $request->validate(['chunk' => ['required', 'file', 'max:'.(AccountTransferMultipart::PART_BYTES / 1024)]]);
+        $chunk = $request->file('chunk');
+        abort_unless($chunk instanceof UploadedFile && $chunk->getClientOriginalName() === 'chunk', 422);
+
+        $etag = DB::transaction(function () use ($request, $run, $blob, $part, $chunk): string {
+            $object = $this->multipartObject($request, $run, $blob);
+            abort_if($object->ready, 409);
+            $remaining = $object->size - ($part - 1) * AccountTransferMultipart::PART_BYTES;
+            abort_unless($part >= 1 && $remaining > 0 && $chunk->getSize() === min($remaining, AccountTransferMultipart::PART_BYTES)
+                && ($part !== 1 || SealedStream::valid($chunk, true)), 422);
+            $body = fopen($chunk->getPathname(), 'rb');
+            abort_if($body === false, 500);
+            try {
+                return AccountTransferMultipart::part($object, $part, $body);
+            } finally {
+                fclose($body);
+            }
+        });
+
+        return response()->json(['part' => $part, 'etag' => $etag])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function multipartComplete(Request $request, string $run, string $blob): JsonResponse
+    {
+        /** @var array{parts: list<array{part: int, etag: string}>} $data */
+        $data = $request->validate([
+            'parts' => ['required', 'array', 'list', 'max:'.(self::MAX_MULTIPART_BYTES / AccountTransferMultipart::PART_BYTES)],
+            'parts.*' => ['required', 'array:part,etag'],
+            'parts.*.part' => ['required', 'integer:strict', 'min:1'],
+            'parts.*.etag' => ['required', 'string', 'max:256'],
+        ]);
+        DB::transaction(function () use ($request, $run, $blob, $data): void {
+            $object = $this->multipartObject($request, $run, $blob);
+            $expected = (int) ceil($object->size / AccountTransferMultipart::PART_BYTES);
+            abort_unless(array_column($data['parts'], 'part') === range(1, $expected), 422);
+            if (! $object->ready) {
+                $parts = array_map(fn (array $part): array => ['PartNumber' => $part['part'], 'ETag' => $part['etag']], $data['parts']);
+                AccountTransferMultipart::complete($object, $parts);
+                $object->forceFill(['ready' => true])->saveOrFail();
+            }
+        });
+
+        return response()->json(['id' => $blob], 201)->header('Cache-Control', 'private, no-store');
+    }
+
+    private function multipartObject(Request $request, string $run, string $id): AccountTransferObject
+    {
+        $record = $this->run($request, $run, true);
+        $this->requirePending($record);
+        $object = AccountTransferObject::query()->where('run_id', $run)->whereKey($id)->whereNotNull('multipart_upload_id')->firstOrFail();
+        $this->authorizeStore($this->requireUser($request), $object->module);
+        $record->forceFill(['expires_at' => now()->addHour()])->saveOrFail();
+
+        return $object;
+    }
+
+    private function reserveObject(Request $request, User $user, string $run, string $module, int $size): AccountTransferObject
+    {
+        return DB::transaction(function () use ($request, $run, $module, $user, $size): AccountTransferObject {
+            $lockedUser = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $record = $this->run($request, $run, true);
+            $this->requirePending($record);
+            $this->assertEmpty($user->id);
+            $objects = AccountTransferObject::query()->where('run_id', $record->id);
+            abort_if((clone $objects)->count() >= self::MAX_OBJECTS || (clone $objects)->sum('size') + $size > self::MAX_STAGE_BYTES, 413);
+            $reservedBytes = (int) $objects->where('module', $module)->sum('size');
+            $this->assertQuota($lockedUser, $module, $reservedBytes + $size);
+            $record->forceFill(['expires_at' => now()->addHour()])->saveOrFail();
+
+            return AccountTransferObject::create([
+                'blob' => (string) Str::uuid(), 'run_id' => $run, 'module' => $module, 'size' => $size, 'ready' => false,
+            ]);
+        });
     }
 
     public function staged(Request $request, string $run, string $blob): StreamedResponse

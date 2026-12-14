@@ -10,7 +10,6 @@
         <section class="mt-5 ll-card" x-data="accountTransfer" data-ll-feature="accountTransfer"
             data-locked="{{ __('account.archive_unlock') }}"
             data-staging-pending="{{ __('account.archive_staging_pending') }}"
-            data-owned-spaces="{{ __('account.archive_owned_spaces') }}"
             data-mismatch="{{ __('account.archive_mismatch') }}"
             data-exported="{{ __('account.archive_exported') }}"
             data-imported="{{ __('account.archive_imported') }}"

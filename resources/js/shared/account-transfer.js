@@ -4,6 +4,7 @@ import { mailTag } from './mail-import';
 import { padBlob } from './padme';
 import { jsonHeaders } from './api';
 import { accountStreamHash, verifyAccountBlob } from './account-archive-stream';
+import { retryTransfer } from './multipart-upload';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -15,6 +16,7 @@ const maxBlob = 128 * 1024 * 1024;
 const maxBuffer = 256 * 1024 * 1024;
 const maxStream = 16 * 1024 ** 3;
 const maxStreamBlob = 2 * 1024 ** 3;
+const multipartPartSize = 8 * 1024 ** 2;
 const kdfMemory = 64 * 1024 * 1024;
 const kdfOps = 3;
 const maxMail = 2000;
@@ -69,6 +71,10 @@ function validatePassphrase(passphrase) {
 
 function positiveLimit(value, fallback, ceiling) {
     return Number.isSafeInteger(value) && value > 0 ? Math.min(value, ceiling) : fallback;
+}
+
+function mayUseMultipart(module, limits) {
+    return limits?.multipart === true && (module === 'files' || module === 'gallery');
 }
 
 async function download(path) {
@@ -223,9 +229,6 @@ export async function exportAccountArchive(passphrase, guard, progress, vault = 
     try {
         const snapshot = await download('/account/transfer');
         guard();
-        if (snapshot.owned_spaces) {
-            throw new Error('Owned shared spaces require a private copy', { cause: { ownedSpaces: snapshot.owned_spaces } });
-        }
         const messages = await loadMail(snapshot.mail, guard);
         const roots = [];
         const blobs = new Map();
@@ -259,7 +262,7 @@ export async function exportAccountArchive(passphrase, guard, progress, vault = 
                 credentials: 'same-origin', cache: 'no-store',
             });
             if (!response.ok) throw new Error('Account blob is unavailable');
-            const maximum = Math.min(blob.metadata ? maxBlob : objectLimit, limit - total);
+            const maximum = Math.min(blob.metadata || !mayUseMultipart(blob.module, snapshot.limits) ? maxBlob : objectLimit, limit - total);
             const parts = [];
             const verified = await verifyAccountBlob(response.body, blob, key, vault, guard, crypto, maximum, chunk =>
                 sink ? sink.write(chunk) : parts.push(chunk), blob.metadata);
@@ -281,7 +284,7 @@ export async function exportAccountArchive(passphrase, guard, progress, vault = 
         guard();
         const latest = await download('/account/transfer');
         if (!sameRootVersions(snapshot.roots, latest.roots)
-            || JSON.stringify(snapshot.history) !== JSON.stringify(latest.history) || latest.mail !== snapshot.mail || latest.owned_spaces
+            || JSON.stringify(snapshot.history) !== JSON.stringify(latest.history) || latest.mail !== snapshot.mail
             || JSON.stringify(await loadMail(latest.mail, guard)) !== JSON.stringify(messages)) {
             throw new Error('Account data changed during export');
         }
@@ -368,29 +371,62 @@ async function openArchive(file, passphrase, crypto) {
     }
 }
 
-async function uploadBlob(runPath, blob, guard, crypto) {
-    guard();
-    const data = new FormData();
-    data.append('file', blob.payload, 'blob.enc');
-    const url = runPath + '/objects/' + blob.module;
-    const response = await fetch(url, {
+async function postBlobPart(path, body) {
+    const form = body instanceof FormData;
+    const result = await fetch(path, {
         method: 'POST',
-        headers: {
+        headers: form ? {
             Accept: 'application/json',
             'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content ?? '',
-        },
-        body: data,
+        } : jsonHeaders(),
+        body: form ? body : JSON.stringify(body),
+        signal: AbortSignal.timeout(90000),
+    }).catch(error => {
+        throw new Error(error.name === 'TimeoutError' ? 'timeout' : 'network');
     });
-    if (!response.ok) throw new Error('Destination storage rejected an account blob');
-    const row = await response.json();
-    if (!row.id || !uuid.test(row.id)) throw new Error('Destination returned an invalid object ID');
-    const staged = await fetch(runPath + '/objects/' + row.id, {
+    if (!result.ok) throw Object.assign(new Error('Destination storage rejected an account blob'), { status: result.status });
+    return result.json();
+}
+
+async function uploadMultipart(runPath, module, payload, guard) {
+    guard();
+    const { id, part_size: partSize } = await postBlobPart(runPath + '/multipart/' + module + '/begin', { size: payload.size });
+    if (!uuid.test(id) || partSize !== multipartPartSize) throw new Error('Invalid multipart reservation');
+    const path = runPath + '/multipart/' + id;
+    const parts = [];
+    for (let offset = 0; offset < payload.size; offset += partSize) {
+        const part = parts.length + 1;
+        const data = new FormData();
+        data.append('chunk', payload.slice(offset, offset + partSize), 'chunk');
+        const row = await retryTransfer(() => postBlobPart(path + '/parts/' + part, data), guard);
+        if (row.part !== part || typeof row.etag !== 'string' || !row.etag || row.etag.length > 256) {
+            throw new Error('Invalid multipart receipt');
+        }
+        parts.push({ part, etag: row.etag });
+    }
+    const done = await retryTransfer(() => postBlobPart(path + '/complete', { parts }), guard);
+    if (done.id !== id) throw new Error('Invalid multipart completion');
+    return id;
+}
+
+async function uploadBlob(runPath, blob, guard, crypto, limits) {
+    guard();
+    let id;
+    if (mayUseMultipart(blob.module, limits) && blob.payload.size > multipartPartSize) {
+        id = await uploadMultipart(runPath, blob.module, blob.payload, guard);
+    } else {
+        const data = new FormData();
+        data.append('file', blob.payload, 'blob.enc');
+        ({ id } = await postBlobPart(runPath + '/objects/' + blob.module, data));
+    }
+    if (!uuid.test(id)) throw new Error('Destination returned an invalid object ID');
+    const staged = await fetch(runPath + '/objects/' + id, {
         credentials: 'same-origin', cache: 'no-store',
     });
     if (!staged.ok) throw new Error('Account blob is unavailable');
     const uploaded = await accountStreamHash(staged.body, blob.payload.size, guard, crypto);
     guard();
-    return { id: row.id, uploaded };
+    return { id, uploaded };
 }
 
 function checkTransferRecord(record) {
@@ -511,11 +547,12 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
         const plan = collectImportPlan(roots, blobs, used);
         guard();
         const target = await download('/account/transfer');
-        if (Object.keys(target.roots).length || target.mail || target.owned_spaces) throw new Error('Use an empty destination vault');
+        if (Object.keys(target.roots).length || target.mail) throw new Error('Use an empty destination vault');
         const total = [...blobs.values()].reduce((bytes, blob) => bytes + blob.size, 0);
         const targetLimit = positiveLimit(target.limits?.archive_bytes, maxBuffer, maxStream);
         const objectLimit = positiveLimit(target.limits?.object_bytes, maxBlob, maxStreamBlob);
-        if (total > targetLimit || [...blobs.values()].some(blob => blob.size > objectLimit)) {
+        if (total > targetLimit || [...blobs.values()].some(blob =>
+            blob.size > (mayUseMultipart(blob.module, target.limits) ? objectLimit : maxBlob))) {
             throw new Error('Account archive exceeds the destination limits');
         }
         for (const blob of blobs.values()) {
@@ -566,7 +603,7 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
 
         const stageBlob = async (module, payload) => {
             const expected = await accountStreamHash(payload.stream(), payload.size, guard, crypto);
-            const { id, uploaded } = await uploadBlob(runPath, { module, payload }, guard, crypto);
+            const { id, uploaded } = await uploadBlob(runPath, { module, payload }, guard, crypto, target.limits);
             if (uploaded.size !== payload.size || uploaded.hash !== expected.hash) {
                 throw new Error('Destination did not preserve an account shard');
             }
@@ -582,7 +619,7 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
                 blob.size = blob.payload.size;
                 blob.hash = (await accountStreamHash(blob.payload.stream(), blob.size, guard, crypto)).hash;
             }
-            const { id, uploaded } = await uploadBlob(runPath, blob, guard, crypto);
+            const { id, uploaded } = await uploadBlob(runPath, blob, guard, crypto, target.limits);
             if (uploaded.size !== blob.size || uploaded.hash !== blob.hash) {
                 throw new Error('Destination did not preserve an account blob');
             }

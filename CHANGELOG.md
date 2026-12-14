@@ -6,6 +6,9 @@
   page. Keep existing collaborator grants, invitations and ciphertext in place.
 * Stream encrypted account archives to a user-selected file when browser
   support is available. Continue accepting the existing archive format.
+* Transfer up to 16 GiB of encrypted objects with a direct archive. Stage
+  files and gallery objects in private multipart storage and extend active
+  transfer reservations without exposing incomplete objects.
 
 * Exclude temporary account transfer leases from database backup artifacts.
 * Reclaim expired transfer objects in bounded batches that can resume after

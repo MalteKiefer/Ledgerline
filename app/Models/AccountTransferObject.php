@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $module
  * @property int $size
  * @property bool $ready
+ * @property string|null $multipart_upload_id
  */
 final class AccountTransferObject extends Model
 {
@@ -23,10 +24,10 @@ final class AccountTransferObject extends Model
 
     protected $primaryKey = 'blob';
 
-    protected $fillable = ['blob', 'run_id', 'module', 'size', 'ready'];
+    protected $fillable = ['blob', 'run_id', 'module', 'size', 'ready', 'multipart_upload_id'];
 
     protected function casts(): array
     {
-        return ['ready' => 'boolean'];
+        return ['size' => 'integer', 'ready' => 'boolean'];
     }
 }

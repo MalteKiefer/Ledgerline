@@ -175,11 +175,15 @@ possible for prior authorized readers to retain earlier material and knowledge
 of its key. Grants from third-party owners remain controlled by those issuers.
 
 An account archive excludes Ledgerline sign-in credentials and device or
-integration authorizations. Reissue grants and public links using the new
-account. An owned shared space blocks export. Keep the source account to retain
-the shared space and its history. The workflow verifies at most 256 MiB of
-encrypted objects, up to 128 MiB per object, 2,000 archived emails and a
-16 MiB server root index. Larger accounts require a separate transfer path.
+integration authorizations. Shared-space ownership uses a separate account
+handoff. The browser download supports 256 MiB. Streaming archives can hold
+up to 16 GiB, with up to 2 GiB per file or gallery object when private
+S3-compatible multipart storage is available. Direct staging has a 128 MiB
+object ceiling and respects each module's upload limit. The current workflow
+also bounds transfers to 5,000 staged objects, 2,000 archived messages and a
+16 MiB server root index. Private multipart uploads reserve quota before
+creating an upload. Active writes renew the run lease. Incomplete uploads
+stay unowned.
 Download the archive to a trusted device and use a separate strong passphrase.
 The optional direct-to-disk export writes ciphertext incrementally to a
 browser-selected destination and seals its manifest at the end. Failed

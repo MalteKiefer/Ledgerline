@@ -73,10 +73,6 @@ export default () => ({
                 this.status = root.dataset.stagingPending;
                 return;
             }
-            if (direction === 'export' && Number.isSafeInteger(error.cause?.ownedSpaces)) {
-                this.status = root.dataset.ownedSpaces.replace(':count', error.cause.ownedSpaces);
-                return;
-            }
             // Report the workflow state without displaying archive content or
             // server data that could include recipient metadata.
             this.status = direction === 'export' ? root.dataset.exportFailed : root.dataset.importFailed;
