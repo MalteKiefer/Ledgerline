@@ -3,7 +3,7 @@
 
     <x-page-heading :title="__('mail.title')" :subtitle="__('mail.subheading')" />
 
-    <div class="mt-5" x-data="mailArchive({
+    <div class="mt-5" data-ll-feature="mailArchive" data-load-error="{{ __('common.page_feature_failed') }}" x-data="mailArchive({
             importUrl: '{{ route('mail.messages.import') }}',
             importSummary: @js(__('mail.import_summary')),
             messagesUrl: '{{ route('mail.messages.index') }}',
@@ -103,6 +103,12 @@
                 <span class="text-xs text-gray-400">{{ __('mail.trash_immutable') }}</span>
             </div>
 
+            <div x-show="!loading && (ledgerWindow > 0 || nextLedgerCursor)" x-cloak class="mb-3 flex flex-wrap items-center gap-2">
+                <p class="mr-auto text-sm text-gray-500" role="status">{{ __('mail.ledger_window') }} <span x-text="ledgerWindow + 1"></span></p>
+                <x-button variant="secondary" size="sm" ::disabled="ledgerWindow === 0" @click="newerLedger()">{{ __('mail.ledger_newer') }}</x-button>
+                <x-button variant="secondary" size="sm" ::disabled="!nextLedgerCursor" @click="olderLedger()">{{ __('mail.ledger_older') }}</x-button>
+            </div>
+
             {{-- Content-index banner: some messages have no full-text index yet --}}
             <div x-show="searchBody && (unindexedCount > 0 || reindexing)" x-cloak class="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
                 <span x-show="!reindexing" x-text="'{{ __('mail.reindex_hint') }}'.replace(':n', unindexedCount)"></span>
@@ -181,7 +187,6 @@
                         <span class="text-gray-500">
                             <span x-text="`${filtered.length} · ${page}/${lastPage}`"></span>
                             <span x-show="unreadCount > 0" x-cloak class="ml-2 font-medium text-accent" x-text="'{{ __('mail.unread_count', ['n' => ':c']) }}'.replace(':c', unreadCount)"></span>
-                            <span x-show="capped" x-cloak class="ml-2 text-amber-600 dark:text-amber-400">{{ __('mail.capped_note', ['n' => 50000]) }}</span>
                         </span>
                         <div class="flex gap-2" x-show="lastPage > 1">
                             <x-button variant="secondary" size="sm" ::disabled="page <= 1" @click="goto(page - 1)">{{ __('common.previous') }}</x-button>

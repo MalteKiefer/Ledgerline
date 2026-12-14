@@ -154,4 +154,5 @@ return [
     'unit_kmh' => 'km/h',
     'original_saved' => 'Original gespeichert',
     'original_missing' => 'Original fehlt. Dieselbe Datei erneut importieren.',
+    'media_group' => ':n Fotos',
 ];

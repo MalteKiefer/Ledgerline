@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* Bound contact and bookmark rendering, group visible map markers, and expand the calendar grid once per visible range.
+* Report added, updated and skipped calendar entries. Describe imported feeds as local calendar files.
+* Load major feature bundles only on the pages that use them. Add accessible alternatives to gallery viewer images.
+
+* Wait for confirmation before marking gallery originals as uploaded, then resume associated scans from the encrypted gallery after reconnecting.
+* Browse older encrypted mail in bounded ranges without sharing search terms with the server.
+
 * Guide device and account transfers in the profile. Export the private file tree locally and import supported password records directly from an encrypted Ledgerline export.
 
 * Save gallery selections as ZIP archives only when every selected original was retrieved. Cap ZIP downloads at 128 MiB and 10,000 entries.

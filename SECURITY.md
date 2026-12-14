@@ -63,3 +63,7 @@ plaintext. The supported password import opens an independently protected
 Ledgerline export in the browser and saves the records into the destination
 vault. Shared content, passkeys in password exports and account credentials
 are not silently migrated.
+
+Gallery scan intents are stored inside the encrypted photo index. The unlocked
+browser resumes these jobs and decrypts images locally. The mail ledger exposes
+pagination of owner-scoped ciphertext. Private search remains in the browser.

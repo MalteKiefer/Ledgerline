@@ -6,16 +6,10 @@ import { Vault, ShareCrypto } from './vault';
 import privateAvatar from './components/private-avatar';
 import { buildModuleStores } from './shared/module-store';
 import { makeShardedStore } from './shared/sharded-store';
-import contacts from './components/contacts';
 import health from './components/health';
-import calendar from './components/calendar';
 import mailKeys from './components/mail-keys';
-import passwords from './components/passwords';
-import vaultFiles from './components/files';
-import vaultGallery from './components/gallery';
 import publicShare from './components/public-share';
 import fileShare from './components/file-share';
-import invoices from './components/invoices';
 import todos from './components/todos';
 import notes from './components/notes';
 import bookmarks from './components/bookmarks';
@@ -26,10 +20,8 @@ import devicePairing from './components/device-pairing';
 import companySettings from './components/company-settings';
 import notificationBell from './components/notification-bell';
 import dashboard from './components/dashboard';
-import explore from './components/explore';
 import pwStrength from './components/pw-strength';
 import tagSelect from './components/tag-select';
-import mailArchive from './components/mail-archive';
 
 // After a redeploy, Vite regenerates every chunk hash and the old chunks are
 // gone. A still-open tab holding the previous bundle then 404s when it lazily
@@ -327,6 +319,37 @@ function toast(message, url = null) {
 }
 window.llToast = toast;
 
+const pageModules = {
+    vaultGallery: () => import('./components/gallery'),
+    vaultFiles: () => import('./components/files'),
+    calendar: () => import('./components/calendar'),
+    invoices: () => import('./components/invoices'),
+    mailArchive: () => import('./components/mail-archive'),
+    explore: () => import('./components/explore'),
+    passwords: () => import('./components/passwords'),
+    contacts: () => import('./components/contacts'),
+};
+async function loadPageModules() {
+    await Promise.all(Object.entries(pageModules).map(async ([name, load]) => {
+        const hosts = document.querySelectorAll(`[data-ll-feature="${name}"]`);
+        if (!hosts.length) return;
+        try {
+            Alpine.data(name, (await load()).default);
+        } catch {
+            for (const host of hosts) {
+                // A failed feature chunk should leave the shared shell usable.
+                host.setAttribute('x-ignore', '');
+                host.hidden = true;
+                const notice = document.createElement('p');
+                notice.setAttribute('role', 'alert');
+                notice.className = 'll-card text-sm';
+                notice.textContent = host.dataset.loadError || 'This part of the page could not load. Reload to try again.';
+                host.before(notice);
+            }
+        }
+    }));
+}
+
 // Component registrations (definitions live in ./components/*).
 Alpine.data('toastHub', toastHub);
 // Keep notifications above the activity tray, including when it is minimized.
@@ -358,7 +381,6 @@ Alpine.data('notificationBell', notificationBell);
  * "sync now", and a polled status/progress indicator. No message-reading
  * UI yet.
  */
-Alpine.data('mailArchive', mailArchive);
 
 /**
  * File explorer: multiselect, a shared "move to folder" modal (for a single row
@@ -388,7 +410,6 @@ Alpine.data('publicShare', publicShare);
  */
 Alpine.data('fileShare', fileShare);
 
-Alpine.data('vaultGallery', vaultGallery);
 
 /* ---- Zero-knowledge file browser (manifest model) ----
  *
@@ -398,7 +419,6 @@ Alpine.data('vaultGallery', vaultGallery);
  * manifest in memory and is written back as a whole (optimistic-locked).
  */
 
-Alpine.data('vaultFiles', vaultFiles);
 
 
 /* ---- Zero-knowledge notes (manifest model) ----
@@ -435,7 +455,6 @@ window.Alpine = Alpine;
  * cfg.onLock(self): optional extra reset (e.g. notes clears currentId).
  */
 
-Alpine.data('invoices', invoices);
 
 Alpine.data('todos', todos);
 
@@ -456,10 +475,8 @@ Alpine.data('notes', notes);
  * small): encrypted + uploaded to the contacts blob store, referenced by
  * avatarRef/avatarKey. vCard mapping + gallery-person linking build on this.
  */
-Alpine.data('contacts', contacts);
 
 Alpine.data('health', health);
-Alpine.data('calendar', calendar);
 Alpine.data('mailKeys', mailKeys);
 
 
@@ -494,7 +511,6 @@ Alpine.data('bookmarks', bookmarks);
  * card, wifi, license, server); per-item version history on every field change;
  * client-side TOTP, password generator, Wi-Fi QR, and copy-with-auto-clear.
  */
-Alpine.data('passwords', passwords);
 Alpine.data('dashboard', dashboard);
 
 /**
@@ -503,10 +519,9 @@ Alpine.data('dashboard', dashboard);
  * from the decrypted gallery index. Leaflet (OSM raster tiles in the browser),
  * uPlot (elevation) and fflate (KMZ unzip) are all lazy-loaded on demand.
  */
-Alpine.data('explore', explore);
 
 Alpine.plugin(dialog);
-Alpine.start();
+void loadPageModules().then(() => Alpine.start());
 
 // PWA: register the service worker (network-first navigations with an offline
 // fallback; hashed build assets cached). Registration failures are non-fatal.

@@ -35,4 +35,5 @@ return [
     'offline' => 'Offline. Only previously loaded content is available.',
     'offline_pending' => 'Changes are encrypted on this device and waiting to sync.',
     'offline_failed' => 'Could not save locally. Keep this tab open and reconnect.',
+    'page_feature_failed' => 'This part of the page could not load. Reload to try again.',
 ];

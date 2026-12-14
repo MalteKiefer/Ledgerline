@@ -128,4 +128,7 @@ return [
     'transfer_hint' => 'Einmaliger Import. Für ersetzbare Abos unter Kalender die bestehende Quelle aktualisieren.',
     'update_events' => ':n vorhandene Termine mit den importierten Werten aktualisieren? Abbrechen verwirft den gesamten Import.',
     'export_all' => 'Alle exportieren',
+    'import_summary' => ':added hinzugefügt, :updated aktualisiert, :ignored übersprungen',
+    'calendar_files' => 'Importierte Kalenderdateien',
+    'calendar_files_hint' => 'Das sind lokale Kalenderstände. Wähle eine neuere ICS Datei, um den bisherigen Stand zu ersetzen.',
 ];

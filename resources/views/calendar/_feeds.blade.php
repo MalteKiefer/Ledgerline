@@ -75,11 +75,12 @@
   </div>
 </div>
 
-{{-- Subscribed public calendars (.ics URL) --}}
+{{-- Imported calendar snapshots (.ics files) --}}
 <div class="mt-3 rounded-2xl border border-black/[0.06] dark:border-white/10 p-4">
   <div class="mb-3 flex items-center justify-between">
-    <p class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ __('calendar.sub_heading') }}</p>
+    <p class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ __('calendar.calendar_files') }}</p>
   </div>
+  <p class="mb-3 text-xs text-gray-500">{{ __("calendar.calendar_files_hint") }}</p>
   <template x-if="!subscriptions.length">
     <p class="px-1 pb-2 text-xs text-gray-400">{{ __('calendar.sub_none') }}</p>
   </template>

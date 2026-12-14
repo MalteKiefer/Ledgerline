@@ -35,4 +35,5 @@ return [
     'offline' => 'Offline. Nur bereits geladene Inhalte sind verfügbar.',
     'offline_pending' => 'Änderungen sind lokal verschlüsselt gespeichert. Synchronisierung steht aus.',
     'offline_failed' => 'Lokales Speichern fehlgeschlagen. Lass den Tab geöffnet und stelle die Verbindung wieder her.',
+    'page_feature_failed' => 'Dieser Teil der Seite konnte nicht geladen werden. Lade die Seite neu und versuche es erneut.',
 ];

@@ -137,4 +137,7 @@ return [
     'delete_failed' => 'Не удалось удалить аккаунт.',
     'failed_files' => 'Ошибки',
     'pending_files' => 'Не обработаны',
+    'ledger_window' => 'Поиск по группе сообщений',
+    'ledger_newer' => 'Более новые сообщения',
+    'ledger_older' => 'Более старые сообщения',
 ];

@@ -137,4 +137,7 @@ return [
     'delete_failed' => 'Could not delete the account.',
     'failed_files' => 'Failed',
     'pending_files' => 'Pending',
+    'ledger_window' => 'Search applies to message group',
+    'ledger_newer' => 'Newer messages',
+    'ledger_older' => 'Older messages',
 ];

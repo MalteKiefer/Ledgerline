@@ -217,4 +217,5 @@ return [
     'bulk_download_failed' => 'The download could not be completed. No partial archive was saved.',
     'zip_limit' => 'A ZIP can contain at most 128 MiB and 10,000 items. Select fewer photos or download a large original separately.',
     'download_failed' => 'Download failed.',
+    'index_pending' => 'The gallery has not confirmed the save. Reconnect and verify before retrying.',
 ];

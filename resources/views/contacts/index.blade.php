@@ -1,5 +1,5 @@
 <x-layouts.app :title="__('contacts.title')">
-  <div x-data="contacts({
+  <div data-ll-feature="contacts" data-load-error="{{ __('common.page_feature_failed') }}" x-data="contacts({
         uploadUrl: '{{ route('contacts.upload') }}',
         rawBase: '{{ url('/contacts/raw') }}',
         blobBase: '{{ route('contacts.blob.destroy', ['blob' => '__id__']) }}',
@@ -68,8 +68,8 @@
                     <button type="button" @click="activeTag = (activeTag === t ? '' : t)" class="rounded px-2 py-0.5 text-xs" :class="activeTag === t ? 'bg-accent text-white' : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200'" x-text="t"></button>
                 </template>
             </div>
-            <div class="min-h-0 flex-1 overflow-y-auto">
-                <template x-for="c in filtered" :key="c.id">
+            <div x-effect="refreshList(filtered, listPage)" class="min-h-0 flex-1 overflow-y-auto">
+                <template x-for="c in listRows" :key="c.id">
                     <button type="button" @click="open(c)" class="flex w-full items-center gap-3 border-b border-gray-50 dark:border-gray-800/50 px-4 py-2.5 text-left hover:bg-accent/5" :class="currentId === c.id ? 'bg-accent/5' : ''">
                         <span class="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 text-xs font-semibold text-gray-500 dark:text-gray-400" x-init="$nextTick(() => c.avatarRef && avatarFor(c))">
                             <img x-show="c.avatarRef && avatarUrls[c.avatarRef]" :src="c.avatarRef && avatarUrls[c.avatarRef]" class="h-full w-full object-cover">
@@ -84,6 +84,7 @@
                         </span>
                     </button>
                 </template>
+                <x-list-pagination />
                 <x-list-empty filtered="query.trim() || activeTag || (view !== 'trash' && onlyFav)" :message="__('contacts.empty')" class="px-4 py-8" x-show="! filtered.length" />
             </div>
         </aside>
