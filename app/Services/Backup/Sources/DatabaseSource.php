@@ -167,14 +167,14 @@ final class DatabaseSource implements BackupSource
         $pg = $driver === 'pgsql';
         $command = $pg ? ['pg_dump', '--no-owner', '--no-acl', '--no-password'] : ['mysqldump', '--single-transaction', '--quick'];
         $definitions = [];
+        $prefix = is_string($config['prefix'] ?? null) ? $config['prefix'] : '';
         if ($pg) {
             foreach (self::TRANSIENT_TRANSFER_TABLES as $table) {
-                $command[] = '--exclude-table-data=*.'.$table;
+                $command[] = '--exclude-table-data=*."'.str_replace('"', '""', $prefix.$table).'"';
             }
         } else {
             // MySQL's dump client cannot omit the data without omitting the
             // table. Append only the transient tables' definitions afterwards.
-            $prefix = is_string($config['prefix'] ?? null) ? $config['prefix'] : '';
             foreach (self::TRANSIENT_TRANSFER_TABLES as $table) {
                 $command[] = '--ignore-table='.$database.'.'.$prefix.$table;
             }

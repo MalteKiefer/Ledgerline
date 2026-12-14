@@ -29,8 +29,8 @@ class DatabaseStreamTest extends TestCase
         $this->assertStringContainsString('--host=direct.example.test', $contents);
         $this->assertStringContainsString('--port=5433', $contents);
         $this->assertStringContainsString('--username=worker', $contents);
-        $this->assertStringContainsString('--exclude-table-data=*.account_transfer_objects', $contents);
-        $this->assertStringContainsString('--exclude-table-data=*.account_transfer_runs', $contents);
+        $this->assertStringContainsString('--exclude-table-data=*."account_transfer_objects"', $contents);
+        $this->assertStringContainsString('--exclude-table-data=*."account_transfer_runs"', $contents);
         $this->assertStringContainsString('ledger', $contents);
         $this->assertStringNotContainsString('pass@', $contents);
         $this->assertStringNotContainsString('test@pass', $contents);
