@@ -2,29 +2,27 @@ version: 2
 updates:
   - package-ecosystem: composer
     directory: "/"
+    target-branch: "codex/zero-knowledge-v1.539.79"
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
     labels: ["dependencies"]
   - package-ecosystem: npm
     directory: "/"
+    target-branch: "codex/zero-knowledge-v1.539.79"
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
     labels: ["dependencies"]
-  - package-ecosystem: npm
-    directory: "/extension"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    labels: ["dependencies", "extension"]
   - package-ecosystem: github-actions
     directory: "/"
+    target-branch: "codex/zero-knowledge-v1.539.79"
     schedule:
       interval: weekly
     labels: ["ci"]
   - package-ecosystem: docker
     directory: "/"
+    target-branch: "codex/zero-knowledge-v1.539.79"
     schedule:
       interval: weekly
     labels: ["docker"]

@@ -11,7 +11,6 @@ use App\Models\User;
 use App\Models\UserSetting;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -29,7 +28,7 @@ class ProfileController extends Controller
 
         return view('profile.index', [
             'user' => $user,
-            'sessionCount' => $this->sessionsFor($user)->count(),
+            'sessionCount' => count($this->sessionsFor($user)),
             'deviceCount' => $user->tokens()->count(),
             'deviceMax' => $this->deviceMax($user),
             'storageUsed' => $this->storageUsedBytes($user),
@@ -56,7 +55,7 @@ class ProfileController extends Controller
 
         return view('profile.sessions', [
             'user' => $user,
-            'sessions' => $this->sessionsFor($user)->all(),
+            'sessions' => $this->sessionsFor($user),
         ]);
     }
 
@@ -142,23 +141,23 @@ class ProfileController extends Controller
      * Active web sessions for the user, newest first. Empty when the session
      * driver is not the database (nothing to enumerate).
      *
-     * @return Collection<int, array{id: string, ip: ?string, agent: ?string, last_activity: int, current: bool}>
+     * @return array<int, array{id: string, ip: ?string, agent: ?string, last_activity: int, current: bool}>
      */
-    private function sessionsFor(User $user): Collection
+    private function sessionsFor(User $user): array
     {
         $currentId = request()->hasSession() ? request()->session()->getId() : null;
-        $rows = config('session.driver') === 'database'
-            ? DB::table('sessions')->where('user_id', $user->id)->orderByDesc('last_activity')->get()
-            : collect();
+        if (config('session.driver') !== 'database') {
+            return [];
+        }
 
-        return $rows
+        return DB::table('sessions')->where('user_id', $user->id)->orderByDesc('last_activity')->get()
             ->map(fn ($s): array => [
                 'id' => is_scalar($s->id) ? (string) $s->id : '',
                 'ip' => is_string($s->ip_address) ? $s->ip_address : null,
                 'agent' => is_string($s->user_agent) ? $s->user_agent : null,
                 'last_activity' => is_numeric($s->last_activity) ? (int) $s->last_activity : 0,
                 'current' => $s->id === $currentId,
-            ]);
+            ])->all();
     }
 
     /** Device cap: per-user override → workspace setting → config default (same as pairing). */

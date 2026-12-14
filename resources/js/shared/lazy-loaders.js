@@ -5,12 +5,7 @@ let leafletModule = null;
 export async function loadLeaflet() {
     if (! leafletModule) {
         const L = (await import('leaflet')).default;
-        await import('leaflet.markercluster'); // augments L with markerClusterGroup
-        await Promise.all([
-            import('leaflet/dist/leaflet.css'),
-            import('leaflet.markercluster/dist/MarkerCluster.css'),
-            import('leaflet.markercluster/dist/MarkerCluster.Default.css'),
-        ]);
+        await import('leaflet/dist/leaflet.css');
         const [icon, icon2x, shadow] = await Promise.all([
             import('leaflet/dist/images/marker-icon.png'),
             import('leaflet/dist/images/marker-icon-2x.png'),

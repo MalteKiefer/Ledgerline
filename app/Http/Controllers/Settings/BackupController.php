@@ -217,17 +217,18 @@ class BackupController extends Controller
     /** Stream a completed backup archive from its destination to the browser. */
     public function downloadRun(BackupRun $run): StreamedResponse
     {
-        abort_unless($run->status === 'success' && $run->filename && ! str_ends_with((string) $run->filename, '/'), 404);
+        $filename = $run->filename;
+        abort_unless($run->status === 'success' && $filename && ! str_ends_with($filename, '/'), 404);
         $job = $run->job;
         abort_unless($job !== null && $job->destination !== null, 404);
 
         $fs = $this->factory->make($job->destination);
-        abort_unless($fs->fileExists($run->filename), 404);
+        abort_unless($fs->fileExists($filename), 404);
 
-        $name = basename($run->filename);
+        $name = basename($filename);
 
-        return response()->streamDownload(function () use ($fs, $run): void {
-            $stream = $fs->readStream($run->filename);
+        return response()->streamDownload(function () use ($fs, $filename): void {
+            $stream = $fs->readStream($filename);
             if ($stream !== null) {
                 fpassthru($stream);
                 fclose($stream);

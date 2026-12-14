@@ -10,10 +10,10 @@
 # Bump the tag + digest together, deliberately, after review. The runtime base is
 # the ALPINE (musl) variant — a far smaller package set than Debian, which cuts
 # the untrusted-media OS-CVE attack surface substantially.
-ARG PHP_BASE=serversideup/php:8.5-fpm-nginx-alpine@sha256:13af81f6fb5fbb9e26c6a7cd9e8c8bf22e32dd21842ae3c587b9ac4f24da4c6e
+ARG PHP_BASE=serversideup/php:8.5-fpm-nginx-alpine@sha256:e5bd5da2bcca2977d98ae2b2a445ec0b296711bb6988676fda70ac702bee9919
 
 # --- Front-end assets (Vite build) -----------------------------------------
-FROM node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d AS assets
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS assets
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -42,13 +42,6 @@ RUN apk add --no-cache \
       # the server major (an older pg_dump refuses a newer server). DB is pg18
       # (pgvector:pg18) → pin the pg18 client. Bump this in lockstep with the DB.
       postgresql18-client \
-      # Server-side receipt OCR (POST /api/v1/invoices/ocr): tesseract (eng+deu)
-      # OCRs raster receipts; poppler-utils' pdftotext extracts a PDF text layer
-      # (fast path) and pdftoppm rasterises scanned PDFs. Deliberate scope: ONLY
-      # these two — NOT ghostscript/ocrmypdf/qpdf — to keep the untrusted-decode
-      # surface minimal. The app only ever shells out to them via array-argv
-      # (BinaryProcess, no shell) on a transient temp file that is shredded after.
-      tesseract-ocr tesseract-ocr-data-eng tesseract-ocr-data-deu poppler-utils \
  && install-php-extensions pdo_pgsql pgsql pdo_sqlite intl gd exif imagick bcmath zip
 
 # Hardened ImageMagick coder/delegate policy (untrusted image decoding).

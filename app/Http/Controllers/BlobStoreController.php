@@ -381,11 +381,19 @@ abstract class BlobStoreController extends Controller
         ]);
         $s = $this->chunkSession($request);
         $part = $request->integer('part');
-        $res = $this->s3()->uploadPart([
-            'Bucket' => $this->bucket(), 'Key' => $s['key'], 'UploadId' => $s['uploadId'],
-            'PartNumber' => $part,
-            'Body' => fopen($request->file('chunk')->getRealPath(), 'r'),
-        ]);
+        $body = fopen($request->file('chunk')->getRealPath(), 'rb');
+        abort_if($body === false, 500, __('files.upload_failed'));
+        try {
+            $res = $this->s3()->uploadPart([
+                'Bucket' => $this->bucket(), 'Key' => $s['key'], 'UploadId' => $s['uploadId'],
+                'PartNumber' => $part,
+                'Body' => $body,
+            ]);
+        } finally {
+            if (is_resource($body)) {
+                fclose($body);
+            }
+        }
 
         return response()->json(['part' => $part, 'etag' => $res['ETag']]);
     }
@@ -412,11 +420,11 @@ abstract class BlobStoreController extends Controller
         $inputParts = $request->input('parts');
         $parts = collect($inputParts)
             ->map(fn (array $p): array => ['PartNumber' => (int) $p['part'], 'ETag' => $p['etag']])
-            ->sortBy('PartNumber')->values()->all();
+            ->sortBy('PartNumber')->all();
 
         $this->s3()->completeMultipartUpload([
             'Bucket' => $this->bucket(), 'Key' => $s['key'], 'UploadId' => $s['uploadId'],
-            'MultipartUpload' => ['Parts' => $parts],
+            'MultipartUpload' => ['Parts' => array_values($parts)],
         ]);
         // Authoritative size of the ASSEMBLED object (never the client's declared
         // size, which would let a caller understate a large upload to beat the
@@ -424,7 +432,7 @@ abstract class BlobStoreController extends Controller
         $contentLength = $this->s3()->headObject(['Bucket' => $this->bucket(), 'Key' => $s['key']])['ContentLength'] ?? 0;
         $size = is_scalar($contentLength) ? (int) $contentLength : 0;
         $model = $this->blobModel();
-        $blobId = is_scalar($s['id']) ? (string) $s['id'] : '';
+        $blobId = $s['id'];
         $model::firstOrCreate(
             ['blob' => $blobId],
             array_merge($this->chunkLedgerAttributes($s), ['size' => $size, 'created_at' => $this->stampedAt()]),
@@ -453,7 +461,8 @@ abstract class BlobStoreController extends Controller
         $user = $this->requireUser($request);
         $s = Cache::get($this->chunkKey($token));
         $actor = is_array($s) ? ($s['actor'] ?? 0) : null;
-        if (is_array($s) && is_scalar($actor) && (int) $actor === (int) $user->id) {
+        if (is_array($s) && is_scalar($actor) && (int) $actor === (int) $user->id
+            && is_string($s['key'] ?? null) && is_string($s['uploadId'] ?? null)) {
             try {
                 $this->s3()->abortMultipartUpload(['Bucket' => $this->bucket(), 'Key' => $s['key'], 'UploadId' => $s['uploadId']]);
             } catch (\Throwable) {
@@ -492,7 +501,7 @@ abstract class BlobStoreController extends Controller
     /**
      * Load + authorise a chunk session (must belong to the acting user).
      *
-     * @return array<string, mixed>
+     * @return array{key: string, uploadId: string, id: string, ...<string, mixed>}
      */
     private function chunkSession(Request $request): array
     {
@@ -509,6 +518,9 @@ abstract class BlobStoreController extends Controller
         foreach ($s as $k => $v) {
             $session[(string) $k] = $v;
         }
+
+        abort_unless(is_string($session['key'] ?? null) && is_string($session['uploadId'] ?? null)
+            && is_string($session['id'] ?? null), 404);
 
         return $session;
     }

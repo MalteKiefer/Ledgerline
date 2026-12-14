@@ -141,7 +141,7 @@ services:
     # path: postgres:18 changed its default to a version-namespaced subdir under
     # /var/lib/postgresql, but we keep the old layout so the pgdata volume mount
     # (target /var/lib/postgresql/data) stays identical across the pg17→pg18 jump.
-    image: pgvector/pgvector:pg18@sha256:12a379b47ad65289572ea0756efc11b7c241a6662833e8af7038cd3b73d647e0
+    image: pgvector/pgvector:pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
     environment:
       POSTGRES_DB: ${DB_DATABASE:-ledgerline}
       POSTGRES_USER: ${DB_USERNAME:-ledgerline}
@@ -174,7 +174,7 @@ services:
       start_period: 20s
 
   valkey:
-    image: valkey/valkey:8-alpine@sha256:a038175878d66b9d274fbf8be73c0305e93798b83917647f167e18cef3c71eec
+    image: valkey/valkey:8-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
     # Build the config from the mounted secret at start so the password is never
     # on the command line (visible in `ps`/`docker inspect`) nor in an env var.
     command: ["sh", "-c", "printf 'requirepass %s\\ndir /data\\nappendonly yes\\n' \"$$(cat /run/secrets/redis_password)\" > /tmp/valkey.conf && exec valkey-server /tmp/valkey.conf"]

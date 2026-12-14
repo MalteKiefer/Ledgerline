@@ -4,25 +4,27 @@ name: Security scan
 # pushes, PRs, and weekly so new CVEs against pinned versions surface promptly.
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, "codex/zk-*", codex/zero-knowledge-v1.539.79]
   pull_request:
   schedule:
     - cron: "0 6 * * 1"
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: "8.5"
+          coverage: none
 
       - name: Composer install
         run: composer install --no-interaction --no-progress --prefer-dist
@@ -38,32 +40,33 @@ jobs:
       # blob / backup / sharing paths must be hand-reviewed before any apply, so
       # nothing is auto-applied in CI. See rector.php.
       - name: Rector (dry-run report, non-blocking)
-        run: composer rector || true
+        continue-on-error: true
+        run: composer rector
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: npm audit (runtime deps)
         run: |
-          npm ci
-          npm audit --omit=dev || true
+          npm ci --no-audit --no-fund
+          npm audit --omit=dev
 
       # CycloneDX SBOMs (one per build, uploaded as artifacts). Complements the
       # SPDX SBOM emitted by the trivy job. Composer plugin + npm tool pinned.
       - name: Generate SBOM (CycloneDX, Composer)
         if: always()
-        run: composer CycloneDX:make-sbom --output-format=JSON --output-file=sbom.composer.cdx.json --spec-version=1.6
+        run: composer CycloneDX:make-sbom --output-format=JSON --output-file=sbom.composer.cdx.json --spec-version=1.6 --validate
 
       - name: Generate SBOM (CycloneDX, npm)
         if: always()
-        run: npx --yes @cyclonedx/cyclonedx-npm@6.0.0 --output-format JSON --output-file sbom.npm.cdx.json
+        run: npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --spec-version 1.6 --output-format JSON --output-file sbom.npm.cdx.json
 
       - name: Upload CycloneDX SBOM artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-cyclonedx
           path: |
@@ -73,25 +76,32 @@ jobs:
   secrets:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Full history so a secret committed in any past commit is caught.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: gitleaks (secret scan, blocking)
         run: |
           docker run --rm -v "$PWD:/repo" \
-            ghcr.io/gitleaks/gitleaks:v8.28.0@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             detect --source=/repo --redact --no-banner
 
   trivy:
+    permissions:
+      contents: read
+      security-events: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Trivy filesystem scan (lockfiles + IaC)
-        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           scan-type: fs
           scan-ref: .
           severity: CRITICAL,HIGH
@@ -102,14 +112,15 @@ jobs:
 
       - name: Upload results to code scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: trivy-results.sarif
 
       - name: Generate SBOM (SPDX)
         if: always()
-        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           scan-type: fs
           scan-ref: .
           format: spdx-json
@@ -117,7 +128,7 @@ jobs:
 
       - name: Upload SBOM artifact
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom
           path: sbom.spdx.json
