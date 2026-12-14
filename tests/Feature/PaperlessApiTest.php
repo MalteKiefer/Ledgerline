@@ -39,12 +39,12 @@ class PaperlessApiTest extends TestCase
         return ['Authorization' => 'Bearer '.$this->deviceToken($user)];
     }
 
-    /** Seed a UserSetting row with Paperless enabled + fake credentials. */
+    // A TEST-NET address avoids DNS in OutboundUrl before the HTTP fake runs.
     private function enablePaperless(User $user): void
     {
         UserSetting::for($user->id)->update([
             'paperless_enabled' => true,
-            'paperless_url' => 'http://paperless.local',
+            'paperless_url' => 'http://192.0.2.10',
             'paperless_token' => 'faketoken',
         ]);
     }
@@ -153,7 +153,7 @@ class PaperlessApiTest extends TestCase
 
         // Mock the outbound HTTP call that PaperlessClient makes.
         Http::fake([
-            'paperless.local/api/tags/' => Http::response(['id' => 99, 'name' => 'NewTag', 'colour' => '#aabbcc'], 201),
+            '192.0.2.10/api/tags/' => Http::response(['id' => 99, 'name' => 'NewTag', 'colour' => '#aabbcc'], 201),
         ]);
 
         $this->postJson('/api/v1/paperless/terms', ['kind' => 'tag', 'name' => 'NewTag'], $this->authHeader($user))
@@ -219,7 +219,7 @@ class PaperlessApiTest extends TestCase
         $this->enablePaperless($user);
 
         Http::fake([
-            'paperless.local/api/documents/post_document/' => Http::response('"task-uuid-abc"', 200),
+            '192.0.2.10/api/documents/post_document/' => Http::response('"task-uuid-abc"', 200),
         ]);
 
         $this->postJson('/api/v1/paperless/documents', [
@@ -237,7 +237,7 @@ class PaperlessApiTest extends TestCase
         $this->enablePaperless($user);
 
         Http::fake([
-            'paperless.local/api/documents/post_document/' => Http::response('"task-uuid-xyz"', 200),
+            '192.0.2.10/api/documents/post_document/' => Http::response('"task-uuid-xyz"', 200),
         ]);
 
         $response = $this->postJson('/api/v1/paperless/documents', [
@@ -274,12 +274,12 @@ class PaperlessApiTest extends TestCase
 
         // Stub out the live Paperless pagination calls made by PaperlessSync::run.
         Http::fake([
-            'paperless.local/api/tags/*' => Http::response(['count' => 2, 'next' => null, 'results' => [
+            '192.0.2.10/api/tags/*' => Http::response(['count' => 2, 'next' => null, 'results' => [
                 ['id' => 1, 'name' => 'Tag1', 'colour' => null],
                 ['id' => 2, 'name' => 'Tag2', 'colour' => null],
             ]], 200),
-            'paperless.local/api/document_types/*' => Http::response(['count' => 0, 'next' => null, 'results' => []], 200),
-            'paperless.local/api/correspondents/*' => Http::response(['count' => 1, 'next' => null, 'results' => [
+            '192.0.2.10/api/document_types/*' => Http::response(['count' => 0, 'next' => null, 'results' => []], 200),
+            '192.0.2.10/api/correspondents/*' => Http::response(['count' => 1, 'next' => null, 'results' => [
                 ['id' => 5, 'name' => 'Acme', 'colour' => null],
             ]], 200),
         ]);

@@ -40,7 +40,7 @@ class ProfileTest extends TestCase
     {
         $user = User::factory()->create(['avatar' => 'avatars/1.png']);
 
-        // The hero shows the avatar; its provenance is detailed on the account sub-page.
+        // The hero and the account editor both display the saved avatar.
         $this->actingAs($user)
             ->get(route('profile'))
             ->assertOk()
@@ -48,6 +48,7 @@ class ProfileTest extends TestCase
         $this->actingAs($user)
             ->get(route('profile.account'))
             ->assertOk()
-            ->assertSee('object storage');
+            ->assertSee('has: true', false)
+            ->assertSee(route('profile.avatar').'?v=');
     }
 }

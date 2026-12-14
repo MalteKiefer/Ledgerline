@@ -244,7 +244,11 @@ class VaultApiTokenTest extends TestCase
     public function test_member_lifecycle_create_pending_accept_active(): void
     {
         $manager = User::factory()->create();
-        $invitee = User::factory()->create();
+        $invitee = User::factory()->create([
+            'x25519_public_key' => 'invitee-pub',
+            'mlkem_public_key' => 'invitee-mlkem',
+            'public_key_fingerprint' => 'fp-invitee',
+        ]);
         $vault = $this->makeVault($manager);
         $this->addMember($vault, $manager, 'manager');
 

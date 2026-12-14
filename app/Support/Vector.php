@@ -14,22 +14,16 @@ use Throwable;
  */
 class Vector
 {
-    private static ?bool $available = null;
-
     public static function available(): bool
     {
-        if (self::$available !== null) {
-            return self::$available;
-        }
-
         if (DB::getDriverName() !== 'pgsql') {
-            return self::$available = false;
+            return false;
         }
 
         try {
-            return self::$available = DB::selectOne("SELECT 1 AS ok FROM pg_available_extensions WHERE name = 'vector'") !== null;
+            return DB::selectOne("SELECT 1 AS ok FROM pg_available_extensions WHERE name = 'vector'") !== null;
         } catch (Throwable) {
-            return self::$available = false;
+            return false;
         }
     }
 

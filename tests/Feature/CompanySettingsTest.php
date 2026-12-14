@@ -114,7 +114,7 @@ class CompanySettingsTest extends TestCase
             ],
         ])->assertRedirect();
 
-        $s = \App\Models\UserSetting::for($user->id)->fresh();
+        $s = UserSetting::for($user->id)->fresh();
         $this->assertSame('https://acme.test', $s->company_website);
         $this->assertCount(1, $s->company_contacts);
         $this->assertSame('Jane', $s->company_contacts[0]['name']);
