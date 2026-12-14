@@ -8,6 +8,7 @@
             <h2 class="font-semibold">{{ __('account.public_link_incoming') }}</h2>
             @forelse ($offers as $offer)
                 <div class="flex flex-wrap gap-3">
+                    <span class="text-sm">{{ $senders[$offer->owner_id] ?? '' }}</span>
                     <form method="dialog" class="flex flex-wrap gap-2"
                         data-action="{{ route('account.public-handoffs.accept', $offer->id) }}"
                         data-advance="{{ route('account.public-handoffs.advance', $offer->id) }}">

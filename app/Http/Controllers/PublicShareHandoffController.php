@@ -32,8 +32,9 @@ final class PublicShareHandoffController extends Controller
             ->whereNull('completed_at')->where('expires_at', '>', now())->orderBy('expires_at')->paginate(30, ['*'], 'offers');
         $sent = PublicShareHandoff::query()->where('owner_id', $user->id)
             ->whereNull('completed_at')->where('expires_at', '>', now())->orderBy('expires_at')->paginate(30, ['*'], 'sent');
+        $senders = User::query()->whereKey($offers->getCollection()->pluck('owner_id')->all())->pluck('email', 'id');
 
-        return view('profile.public-link-transfers', compact('links', 'offers', 'sent'));
+        return view('profile.public-link-transfers', compact('links', 'offers', 'sent', 'senders'));
     }
 
     public function offer(Request $request, string $token): JsonResponse

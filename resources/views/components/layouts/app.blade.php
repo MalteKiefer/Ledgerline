@@ -2,7 +2,8 @@
 {{-- The response middleware allows PDF embedding only in the workspace shell. --}}
 @php
     $profileCsp = request()->routeIs(
-        'profile.account', 'profile.devices', 'profile.encryption', 'profile.export', 'profile.security', 'profile.sessions',
+        'profile.account', 'profile.devices', 'profile.encryption', 'profile.export',
+        'profile.public-link-transfers', 'profile.security', 'profile.sessions',
     );
     request()->attributes->set('ledgerline.app-shell', $profileCsp ? 'profile' : 'workspace');
 @endphp
