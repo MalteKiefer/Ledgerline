@@ -46,14 +46,14 @@
                         <span class="ml-2 rounded bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 text-xs uppercase text-gray-500 dark:text-gray-400">{{ $destination->driver }}</span>
                     </div>
                     <div class="flex shrink-0 items-center gap-2">
-                        <x-icon-button name="pencil" tone="gray" size="lg" @click="editing = (editing === {{ $destination->id }} ? null : {{ $destination->id }})" :aria-label="__('common.edit')" />
+                        <x-icon-button name="pencil" tone="gray" size="lg" @click="editing = (editing === $binding[0] ? null : $binding[1])" :aria-label="__('common.edit')"  data-alpine-values="{{ json_encode([$destination->id, $destination->id], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"/>
                         <form method="POST" action="{{ route('settings.backup.destinations.destroy', $destination) }}" data-confirm="{{ __('settings.backup_delete_confirm') }}">
                             @csrf @method('DELETE')
                             <x-icon-button name="trash" tone="red" size="lg" type="submit" :aria-label="__('common.delete')" />
                         </form>
                     </div>
                 </div>
-                <div x-show="editing === {{ $destination->id }}" x-cloak class="mt-3 rounded-md border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 p-4">
+                <div x-show="editing === $binding[0]" x-cloak class="mt-3 rounded-md border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 p-4" data-alpine-values="{{ json_encode([$destination->id], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                     @include('settings.backup._destination_form', ['destination' => $destination, 'action' => route('settings.backup.destinations.update', $destination)])
                 </div>
             </div>
@@ -66,7 +66,7 @@
     <section class="mt-6 ll-card" x-data="{ adding: false, editing: null }">
         <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">{{ __('settings.backup_jobs_heading') }}</h2>
-            <x-button variant="secondary" size="sm" x-show="{{ $destinations->isNotEmpty() ? 'true' : 'false' }}" @click="adding = ! adding">{{ __('settings.backup_add_job') }}</x-button>
+            <x-button variant="secondary" size="sm" x-show="$binding[0]" @click="adding = ! adding" data-alpine-values="{{ json_encode([$destinations->isNotEmpty() ? true : false], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">{{ __('settings.backup_add_job') }}</x-button>
         </div>
 
         <div x-show="adding" x-cloak class="mt-4 rounded-md border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 p-4">
@@ -95,16 +95,16 @@
                     <div class="flex shrink-0 items-center gap-2" x-data="{ queued: false }">
                         <x-button variant="secondary" size="sm" ::disabled="queued"
                             @click="queued = true;
-                                fetch('{{ route('settings.backup.jobs.run', $job) }}', {
+                                fetch($binding[0], {
                                     method: 'POST',
                                     headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content },
                                 }).then(() => window.dispatchEvent(new CustomEvent('backup-ran')))
-                                  .finally(() => setTimeout(() => queued = false, 2000))">
+                                  .finally(() => setTimeout(() => queued = false, 2000))" data-alpine-values="{{ json_encode([route('settings.backup.jobs.run', $job)], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                             <span x-show="! queued">{{ __('settings.backup_run_now') }}</span>
                             <span x-show="queued" x-cloak>{{ __('settings.backup_queued_short') }}</span>
                         </x-button>
                         <x-action-menu :aria-label="__('common.actions')">
-                            <x-action-menu-item icon="pencil" @click="editing = (editing === {{ $job->id }} ? null : {{ $job->id }})">{{ __('common.edit') }}</x-action-menu-item>
+                            <x-action-menu-item icon="pencil" @click="editing = (editing === $binding[0] ? null : $binding[1])" data-alpine-values="{{ json_encode([$job->id, $job->id], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">{{ __('common.edit') }}</x-action-menu-item>
                             <form method="POST" action="{{ route('settings.backup.jobs.destroy', $job) }}" data-confirm="{{ __('settings.backup_delete_confirm') }}">
                                 @csrf @method('DELETE')
                                 <x-action-menu-item icon="trash" danger type="submit">{{ __('common.delete') }}</x-action-menu-item>
@@ -156,7 +156,7 @@
                     </dl>
                 @endif
 
-                <div x-show="editing === {{ $job->id }}" x-cloak class="mt-3 rounded-md border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 p-4">
+                <div x-show="editing === $binding[0]" x-cloak class="mt-3 rounded-md border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 p-4" data-alpine-values="{{ json_encode([$job->id], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                     @include('settings.backup._job_form', ['job' => $job, 'action' => route('settings.backup.jobs.update', $job)])
                 </div>
             </div>
@@ -167,7 +167,7 @@
 
     {{-- Recent runs — live-updating (no page reload) --}}
     <section class="mt-6 ll-card"
-        x-data="backupRuns({ runsUrl: '{{ route('settings.backup.runs') }}', downloadBase: '{{ route('settings.backup.runs.download', ['run' => '__id__']) }}', decryptBase: '{{ route('settings.backup.runs.decrypt', ['run' => '__id__']) }}', verifyBase: '{{ route('settings.backup.runs.verify', ['run' => '__id__']) }}', cancelBase: '{{ route('settings.backup.runs.cancel', ['run' => '__id__']) }}' })">
+        x-data="backupRuns({ runsUrl: $binding[0], downloadBase: $binding[1], decryptBase: $binding[2], verifyBase: $binding[3], cancelBase: $binding[4] })" data-alpine-values="{{ json_encode([route('settings.backup.runs'), route('settings.backup.runs.download', ['run' => '__id__']), route('settings.backup.runs.decrypt', ['run' => '__id__']), route('settings.backup.runs.verify', ['run' => '__id__']), route('settings.backup.runs.cancel', ['run' => '__id__'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">{{ __('settings.backup_runs_heading') }}</h2>
         @error('passphrase')<p class="mt-2 rounded-md bg-red-50 dark:bg-red-950 px-3 py-2 text-sm text-red-700 dark:text-red-300">{{ $message }}</p>@enderror
 
@@ -204,7 +204,7 @@
                         <input id="backup-verify-passphrase" x-show="restore.run && restore.run.needsPassphrase" type="password" x-model="verifyPass" autocomplete="off"
                             class="mt-2 block w-full rounded-md border-gray-300 dark:border-gray-700 text-sm shadow-sm focus:border-accent focus:ring-accent">
                         <x-button variant="secondary" size="sm" icon="shield" @click="runVerify()" ::disabled="verifyBusy" class="mt-2">
-                            <span x-text="verifyBusy ? '{{ __('settings.backup_verifying') }}' : '{{ __('settings.backup_verify') }}'"></span>
+                            <span x-text="verifyBusy ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('settings.backup_verifying'), __('settings.backup_verify')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </x-button>
                         <p x-show="verifyResult" x-cloak class="mt-2 rounded-md px-3 py-2 text-xs" :class="verifyResult && verifyResult.ok ? 'bg-green-50 dark:bg-green-950 text-green-700 dark:text-green-300' : 'bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300'" x-text="verifyResult ? verifyResult.message : ''"></p>
                     </div>
@@ -274,13 +274,13 @@
                           <div class="flex items-center justify-end gap-1.5">
                             <span x-show="r.verifyStatus === 'ok'" title="{{ __('settings.backup_verify_ok') }}" class="inline-flex text-green-600 dark:text-green-400"><x-icon name="check-circle" class="h-4 w-4" /></span>
                             <span x-show="r.verifyStatus === 'failed'" :title="r.verifyMessage" class="inline-flex text-amber-500 dark:text-amber-400"><x-icon name="exclamation-triangle" class="h-4 w-4" /></span>
-                            <button x-show="r.cancellable" type="button" @click="cancel(r.id)" title="{{ __('settings.backup_cancel') }}" :aria-label="'{{ __('settings.backup_cancel') }}'" class="inline-flex rounded p-1 text-gray-500 hover:bg-red-50 hover:text-red-600"><x-icon name="x-mark" class="h-4 w-4" /></button>
+                            <button x-show="r.cancellable" type="button" @click="cancel(r.id)" title="{{ __('settings.backup_cancel') }}" :aria-label="$binding[0]" class="inline-flex rounded p-1 text-gray-500 hover:bg-red-50 hover:text-red-600" data-alpine-values="{{ json_encode([__('settings.backup_cancel')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon name="x-mark" class="h-4 w-4" /></button>
                             <span x-show="r.cancelling" class="inline-flex items-center gap-1.5">
                                 <span class="text-xs text-gray-400 dark:text-gray-500">{{ __('settings.backup_cancelling') }}</span>
-                                <button type="button" @click="cancel(r.id)" title="{{ __('settings.backup_force_stop') }}" :aria-label="'{{ __('settings.backup_force_stop') }}'" class="rounded p-1 text-gray-500 hover:bg-red-50 hover:text-red-600"><x-icon name="stop" class="h-4 w-4" /></button>
+                                <button type="button" @click="cancel(r.id)" title="{{ __('settings.backup_force_stop') }}" :aria-label="$binding[0]" class="rounded p-1 text-gray-500 hover:bg-red-50 hover:text-red-600" data-alpine-values="{{ json_encode([__('settings.backup_force_stop')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon name="stop" class="h-4 w-4" /></button>
                             </span>
                             {{-- Success-run actions live behind a 3-dot menu --}}
-                            <button x-show="r.verifiable || r.downloadable || r.encrypted" type="button" @click.stop="toggleMenu(r, $event)" title="{{ __('common.actions') }}" :aria-label="'{{ __('common.actions') }}'" class="inline-flex rounded p-1 text-gray-500 hover:bg-accent/5 hover:text-gray-700 dark:hover:text-gray-300"><x-icon name="ellipsis" class="h-4 w-4" /></button>
+                            <button x-show="r.verifiable || r.downloadable || r.encrypted" type="button" @click.stop="toggleMenu(r, $event)" title="{{ __('common.actions') }}" :aria-label="$binding[0]" class="inline-flex rounded p-1 text-gray-500 hover:bg-accent/5 hover:text-gray-700 dark:hover:text-gray-300" data-alpine-values="{{ json_encode([__('common.actions')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon name="ellipsis" class="h-4 w-4" /></button>
                           </div>
                         </td>
                     </tr>

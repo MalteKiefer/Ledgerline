@@ -34,14 +34,18 @@ final class SecurityHeadersTest extends TestCase
         $this->assertStringContainsString("frame-ancestors 'none'", $csp);
         // object-src allows blob: (in-app PDF viewer) but no remote plugins.
         $this->assertStringContainsString('object-src blob:', $csp);
-        // Alpine needs 'unsafe-eval'; there are no inline scripts so
-        // 'unsafe-inline' is gone from script-src. Cross-origin scripts stay
-        // forbidden ('self' only).
-        $this->assertStringContainsString("script-src 'self' 'unsafe-eval'", $csp);
+        $this->assertStringContainsString("script-src 'self' 'wasm-unsafe-eval'", $csp);
+        $this->assertStringNotContainsString("'unsafe-eval'", $csp);
         $scriptSrc = collect(explode('; ', $csp))->first(fn ($d) => str_starts_with($d, 'script-src'));
         $this->assertStringNotContainsString("'unsafe-inline'", (string) $scriptSrc);
         $this->assertStringNotContainsString('script-src https:', $csp);
         $this->assertStringContainsString("script-src-attr 'none'", $csp);
+        foreach (['/files', '/gallery', '/finance'] as $path) {
+            $policy = (string) $this->get($path)->assertOk()->headers->get('Content-Security-Policy');
+            $this->assertStringContainsString("script-src 'self' 'wasm-unsafe-eval' ", $policy);
+            $this->assertStringNotContainsString("'unsafe-eval'", $policy);
+        }
+
     }
 
     public function test_redirects_and_json_do_not_inherit_the_application_shell_policy(): void
@@ -91,12 +95,11 @@ final class SecurityHeadersTest extends TestCase
         $this->assertStringNotContainsString('photon.komoot.io', (string) $this->get('/files')->headers->get('Content-Security-Policy'));
     }
 
-    public function test_sensitive_profile_routes_use_the_strict_alpine_build(): void
+    public function test_sensitive_profile_routes_block_embedded_frames_and_plugin_objects(): void
     {
         $this->actingAs(User::factory()->create())->withSession(['auth.password_confirmed_at' => time()]);
         foreach (['account', 'devices', 'encryption', 'export', 'security', 'sessions'] as $profile) {
-            $response = $this->get(route('profile.'.$profile))->assertOk()
-                ->assertSee('<meta name="alpine-csp" content="strict">', false);
+            $response = $this->get(route('profile.'.$profile))->assertOk();
             $policy = (string) $response->headers->get('Content-Security-Policy');
             $this->assertStringContainsString("script-src 'self' 'wasm-unsafe-eval' ", $policy);
             $this->assertStringNotContainsString("'unsafe-eval'", $policy);

@@ -26,7 +26,7 @@ export default () => ({
     tab: 'info', state: 'boot', busy: false, status: '', locked: true,
     profile: companyProfile(),
     async init() {
-        this.$watch('$store.vault.unlocked', () => this.load());
+        this.$watch(() => this.$store.vault.unlocked, () => this.load());
         await this.load();
     },
     async load() {

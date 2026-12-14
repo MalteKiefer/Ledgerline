@@ -1,7 +1,7 @@
 {{-- Autocomplete multi-select. Params: $fieldName (posts as name[]), $options
      (array of ['id'=>,'label'=>,'sub'=>?]), $selected (array of ids), $placeholder. --}}
 @php $ts = ['options' => array_values($options), 'selected' => array_values($selected), 'name' => $fieldName.'[]']; @endphp
-<div x-data="tagSelect(@js($ts))" @click.outside="open = false" class="relative">
+<div x-data="tagSelect($binding[0])" @click.outside="open = false" class="relative" data-alpine-values="{{ json_encode([$ts], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
     <div class="flex flex-wrap items-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1c1c1e] px-2 py-1.5 focus-within:border-accent focus-within:ring-1 focus-within:ring-accent">
         <template x-for="o in chosen" :key="o.id">
             <span class="inline-flex items-center gap-1 rounded-md bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">

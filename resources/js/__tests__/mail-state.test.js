@@ -14,7 +14,12 @@ async function archive() {
     const page = mailArchive({ seenFailed: 'write failed' });
     page.$store = { vault: { unlocked: false } };
     let lock;
-    page.$watch = (key, fn) => { if (key === 'unlocked') lock = fn; };
+    page.$watch = (read, fn) => {
+        const before = read();
+        page.$store.vault.unlocked = true;
+        if (read() !== before) lock = fn;
+        page.$store.vault.unlocked = false;
+    };
     await page.init();
     page.$store.vault.unlocked = true;
     page.fetchLedger = async () => ({ next: null, rows: ['private-id', 'other-id'].map(id => ({

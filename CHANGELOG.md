@@ -22,8 +22,7 @@
 * Prepare the 3.0.0 application and extension version. Device clients must
   follow OpenAPI for sensitive account operations and versioned shares.
 * Serve public album and file shares with the CSP build of Alpine. Restrict
-  JavaScript string evaluation to successful renders of the authenticated
-  layout and block inline script attributes.
+  permitted script execution to same-origin code and block inline script attributes.
 * Add an isolated PostgreSQL and S3 Cloud restore drill with scheduled worker
   dispatch, measured recovery objectives and exact encrypted object verification.
 * Apply the strict default policy to API and routing errors, including rate
@@ -36,6 +35,9 @@
   encrypted archive. Include retained snapshots, sealed media and archived
   mail. Publish only after verifying the destination copies and keep their
   encrypted attachments until the corresponding imported snapshots expire.
+* Compile authenticated view bindings during the asset build and remove
+  JavaScript string evaluation throughout the workspace. Carry translated labels
+  and server values in escaped JSON attributes.
 * Apply the strict script policy to account details, device pairing,
   account export, two-factor settings and session management. These
   routes also block frames and plugin objects.

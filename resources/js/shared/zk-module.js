@@ -100,7 +100,7 @@ export function zkModule(cfg) {
                 catch { this.state = this.$store.vault.unlocked ? 'error' : 'locked'; }
             };
             await boot();
-            this.$watch('$store.vault.unlocked', async (on) => {
+            this.$watch(() => this.$store.vault.unlocked, async (on) => {
                 if (on && this.state !== 'ready') await boot();
                 if (! on) {
                     this.state = 'locked';

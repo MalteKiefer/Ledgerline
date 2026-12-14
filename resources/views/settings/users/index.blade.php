@@ -23,7 +23,7 @@
         @endif
 
         @if (session('invite_url'))
-            <div class="mt-4 ll-card border-accent/30" x-data="{ copied: false, url: @js(session('invite_url')) }">
+            <div class="mt-4 ll-card border-accent/30" x-data="{ copied: false, url: $binding[0] }" data-alpine-values="{{ json_encode([session('invite_url')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                 <p class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ __('settings.users_invite_ready') }}</p>
                 @if (session('invite_sent'))<p class="mt-0.5 text-xs text-green-600 dark:text-green-400">{{ __('settings.users_invite_emailed') }}</p>@endif
                 <div class="mt-2 flex items-center gap-2">
@@ -98,10 +98,10 @@
                                 <span class="inline-flex items-center gap-1"><x-icon name="clock" class="h-3 w-3" />{{ $u->last_login_at ? $u->last_login_at->diffForHumans() : __('settings.users_never_logged_in') }}</span>
                             </div>
                         </div>
-                        <x-icon-button name="pencil" tone="gray" size="sm" class="shrink-0" @click="open = (open === {{ $u->id }} ? null : {{ $u->id }})" :aria-label="__('common.edit')" />
+                        <x-icon-button name="pencil" tone="gray" size="sm" class="shrink-0" @click="open = (open === $binding[0] ? null : $binding[1])" :aria-label="__('common.edit')"  data-alpine-values="{{ json_encode([$u->id, $u->id], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"/>
                     </div>
 
-                    <div x-show="open === {{ $u->id }}" x-cloak class="mt-4 border-t border-black/[0.06] dark:border-white/10 pt-4">
+                    <div x-show="open === $binding[0]" x-cloak class="mt-4 border-t border-black/[0.06] dark:border-white/10 pt-4" data-alpine-values="{{ json_encode([$u->id], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                         <form method="POST" action="{{ route('settings.users.update', $u) }}" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             @csrf @method('PUT')
                             @include('settings.users._fields', ['user' => $u])

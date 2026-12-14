@@ -38,7 +38,7 @@
     </span>
     <div class="min-w-0 flex-1">
       <p class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ __('calendar.sys_holidays') }}</p>
-      <p class="text-xs text-gray-400" x-text="holidayCountriesOn.length ? holidayCountriesOn.join(', ') : '{{ __('calendar.holidays_off') }}'"></p>
+      <p class="text-xs text-gray-400" x-text="holidayCountriesOn.length ? holidayCountriesOn.join(', ') : $binding[0]" data-alpine-values="{{ json_encode([__('calendar.holidays_off')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
     </div>
     <input type="color" :value="holidaysColor" @change="setFeedColor('holidays', $event.target.value)" class="h-8 w-9 shrink-0 cursor-pointer rounded-md border border-gray-300 dark:border-gray-700" title="{{ __('calendar.color') }}">
   </div>

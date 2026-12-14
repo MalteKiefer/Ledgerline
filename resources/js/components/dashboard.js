@@ -28,16 +28,16 @@ export default (config = {}, labels = {}) => ({
 
     async init() {
         await this._boot();
-        this.$watch('$store.vault.unlocked', async (on) => {
+        this.$watch(() => this.$store.vault.unlocked, async (on) => {
             if (on && this.state !== 'ready') await this._boot();
             if (! on) { this.state = 'locked'; this._revokeThumbCache(); this._stopFastClock(); }
         });
-        this.$watch('_mut', () => this.renderSpark());
+        this.$watch(() => this._mut, () => this.renderSpark());
         // Start/stop the 1s clock off the reactive activeFast getter (not a one-shot
         // state check): the sealed store loads async, so activeFast is false at
         // state-ready and a state-gated start would never fire on reload. The
         // watcher starts it the moment a running fast appears.
-        this.$watch('activeFast', (f) => { if (f) this._startFastClock(); else this._stopFastClock(); });
+        this.$watch(() => this.activeFast, (f) => { if (f) this._startFastClock(); else this._stopFastClock(); });
         // Cover the already-active-at-boot case (watchers don't fire for the initial value).
         if (this.activeFast) this._startFastClock();
     },

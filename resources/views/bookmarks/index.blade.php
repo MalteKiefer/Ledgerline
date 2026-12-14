@@ -1,14 +1,19 @@
 <x-layouts.app :title="__('bookmarks.title')">
-  <div x-data="bookmarks({
-        badHtml: @js(__('bookmarks.invalid_html')),
-        result: @js(__('bookmarks.import_result')),
-        saveFailed: @js(__('bookmarks.save_failed')),
-        deleteFolderConfirm: @js(__('bookmarks.delete_folder_confirm')),
-        subfolderPrompt: @js(__('bookmarks.subfolder_prompt')),
-        deleteConfirm: @js(__('bookmarks.delete_confirm')),
-        emptyTrashConfirm: @js(__('bookmarks.empty_trash_confirm')),
-        urlRequired: @js(__('bookmarks.url_required')),
-     })">
+  @php
+      $viewBindings = [
+          [
+              'badHtml' => __('bookmarks.invalid_html'),
+              'result' => __('bookmarks.import_result'),
+              'saveFailed' => __('bookmarks.save_failed'),
+              'deleteFolderConfirm' => __('bookmarks.delete_folder_confirm'),
+              'subfolderPrompt' => __('bookmarks.subfolder_prompt'),
+              'deleteConfirm' => __('bookmarks.delete_confirm'),
+              'emptyTrashConfirm' => __('bookmarks.empty_trash_confirm'),
+              'urlRequired' => __('bookmarks.url_required'),
+          ],
+      ];
+  @endphp
+  <div x-data="bookmarks($binding[0])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Zero-knowledge gate: bookmarks decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -67,11 +72,11 @@
                             </div>
                             <div class="flex shrink-0 items-center gap-1">
                                 <x-action-menu :aria-label="__('common.actions')">
-                                    <x-action-menu-item icon="clock" @click="toggleReadLater(b)" x-bind:title="b.readLater ? '{{ __('bookmarks.read_later_remove') }}' : '{{ __('bookmarks.read_later_add') }}'">
-                                        <span x-text="b.readLater ? '{{ __('bookmarks.read_later_remove') }}' : '{{ __('bookmarks.read_later_add') }}'"></span>
+                                    <x-action-menu-item icon="clock" @click="toggleReadLater(b)" x-bind:title="b.readLater ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('bookmarks.read_later_remove'), __('bookmarks.read_later_add')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
+                                        <span x-text="b.readLater ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('bookmarks.read_later_remove'), __('bookmarks.read_later_add')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                     </x-action-menu-item>
-                                    <x-action-menu-item icon="heart" @click="toggleFavorite(b)" x-bind:title="b.favorite ? '{{ __('bookmarks.unfavorite') }}' : '{{ __('bookmarks.favorite') }}'">
-                                        <span x-text="b.favorite ? '{{ __('bookmarks.unfavorite') }}' : '{{ __('bookmarks.favorite') }}'"></span>
+                                    <x-action-menu-item icon="heart" @click="toggleFavorite(b)" x-bind:title="b.favorite ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('bookmarks.unfavorite'), __('bookmarks.favorite')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
+                                        <span x-text="b.favorite ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('bookmarks.unfavorite'), __('bookmarks.favorite')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                     </x-action-menu-item>
                                     <x-action-menu-item icon="pencil" x-show="view !== 'trash'" @click="editBookmark(b)">{{ __('bookmarks.edit') }}</x-action-menu-item>
                                     <x-action-menu-item icon="trash" danger x-show="view !== 'trash'" @click="trash(b)">{{ __('bookmarks.to_trash') }}</x-action-menu-item>
@@ -93,7 +98,7 @@
     <template x-teleport="body">
         <x-dialog show="folderEditor.open" close="folderEditor.open = false" layer="z-[1050]">
             <div class="relative w-full max-w-sm rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
-                <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="folderEditor.id ? @js(__('bookmarks.folder_edit_title')) : @js(__('bookmarks.folder_new_title'))"></h3>
+                <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="folderEditor.id ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('bookmarks.folder_edit_title'), __('bookmarks.folder_new_title')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h3>
                 <div class="mt-4 space-y-4">
                     <label class="block text-sm">
                         <span class="text-gray-600 dark:text-gray-400">{{ __('bookmarks.folder_name') }}</span>
@@ -161,7 +166,7 @@
         <x-dialog show="editorOpen" close="closeEditor()" layer="z-[1050]">
             <div class="relative flex max-h-[92vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl" x-show="editing">
                 <div class="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 px-5 py-3">
-                    <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="editing?.id ? @js(__('bookmarks.edit_title')) : @js(__('bookmarks.add_title'))"></h3>
+                    <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="editing?.id ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('bookmarks.edit_title'), __('bookmarks.add_title')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h3>
                     <x-icon-button name="x-mark" tone="gray" size="sm" @click="closeEditor()" aria-label="{{ __('bookmarks.cancel') }}" />
                 </div>
                 <div class="min-h-0 flex-1 space-y-4 overflow-auto p-5" x-show="editing">

@@ -220,7 +220,7 @@ export default (config = {}, labels = {}) => ({
     async init() {
         this._loadPrefs();
         await this._initZk();
-        for (const key of ['query', 'activeTag', 'view', 'onlyFav', 'sortBy']) this.$watch(key, () => { this.listPage = 1; });
+        for (const key of ['query', 'activeTag', 'view', 'onlyFav', 'sortBy']) this.$watch(() => this[key], () => { this.listPage = 1; });
         this.reconcileBlobs();
         this._checkAnniversaries();
         // Deep link from a linked gallery person (#c=<id>) → open that contact.

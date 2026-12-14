@@ -75,7 +75,7 @@ export default (config = {}, labels = {}) => ({
         // Keep the URL in sync with any detail that is open, across every tab, so a reload or
         // shared link lands on the exact target.
         for (const prop of ['section', 'current', 'receiptDoc', 'payAccount', 'payView', 'openProjectId', 'openPartnerId', 'partnersView']) {
-            this.$watch(prop, () => this._writeHash());
+            this.$watch(() => this[prop], () => this._writeHash());
         }
         try { await this._initZk(); }
         catch { this.state = 'error'; return; }

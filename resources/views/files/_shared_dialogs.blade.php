@@ -113,11 +113,11 @@
                                                         <template x-if="! (_canManageActive() && m.role !== 'manager' && m.status === 'active')">
                                                             <span class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
                                                                   :class="m.role === 'manager' ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300' : (m.role === 'editor' ? 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300' : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400')"
-                                                                  x-text="m.role === 'manager' ? '{{ __('files.folder_role_manager') }}' : (m.role === 'editor' ? '{{ __('files.folder_role_editor') }}' : '{{ __('files.folder_role_viewer') }}')"></span>
+                                                                  x-text="m.role === 'manager' ? $binding[0] : (m.role === 'editor' ? $binding[1] : $binding[2])" data-alpine-values="{{ json_encode([__('files.folder_role_manager'), __('files.folder_role_editor'), __('files.folder_role_viewer')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                                         </template>
                                                         <span class="shrink-0 text-[10px]"
                                                               :class="m.status === 'active' ? 'text-green-600 dark:text-green-400' : 'text-amber-500'"
-                                                              x-text="m.status === 'active' ? '{{ __('files.folder_member_status_active') }}' : '{{ __('files.folder_member_status_pending') }}'"></span>
+                                                              x-text="m.status === 'active' ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('files.folder_member_status_active'), __('files.folder_member_status_pending')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                                         <button type="button"
                                                             @click="removeFolderMember(m.id, m.user_id)"
                                                             title="{{ __('files.folder_remove_member') }}"
@@ -174,7 +174,7 @@
             <template x-if="unifiedShare.tab === 'link'">
                 <div class="p-5 space-y-4">
                     <p class="text-xs text-gray-500 dark:text-gray-400"
-                        x-text="unifiedShare.row?.kind === 'folder' ? '{{ __('files.share_intro_folder') }}' : '{{ __('files.share_intro_file') }}'"></p>
+                        x-text="unifiedShare.row?.kind === 'folder' ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('files.share_intro_folder'), __('files.share_intro_file')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
 
                     {{-- Existing link display --}}
                     <div x-show="share.link" x-cloak class="rounded-xl border border-black/[0.06] dark:border-white/10 p-3">
@@ -191,8 +191,8 @@
                     <div class="space-y-3">
                         <label class="block text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.share_password') }}
                             <input type="password" x-model="share.password" autocomplete="new-password"
-                                :placeholder="share.hasPassword ? '{{ __('gallery.share_password_set') }}' : '{{ __('gallery.share_password_hint') }}'"
-                                class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm text-gray-900 dark:text-gray-100 focus:border-accent focus:ring-accent">
+                                :placeholder="share.hasPassword ? $binding[0] : $binding[1]"
+                                class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm text-gray-900 dark:text-gray-100 focus:border-accent focus:ring-accent" data-alpine-values="{{ json_encode([__('gallery.share_password_set'), __('gallery.share_password_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                         </label>
                         <label class="block text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.share_expiry') }}
                             <input type="datetime-local" x-model="share.expiresAt"

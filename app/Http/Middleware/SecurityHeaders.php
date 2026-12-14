@@ -17,11 +17,11 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Credential and public share pages disallow dynamic JavaScript evaluation.
  * The public share CSP permits only WebAssembly compilation for client crypto.
- * Authenticated views still use the standard Alpine build. Untrusted email
- * bodies have a separate sandbox and script-less policy.
+ * Authenticated views use compiled source bindings. Untrusted email bodies
+ * have a separate sandbox and script-less policy.
  *
- * The CSP is skipped only for the local Vite dev server / HMR (which
- * injects an inline client and connects to its own origin) keeps working.
+ * Skip CSP only while the local Vite dev server is hot, as its development
+ * client connects to a separate origin.
  */
 final class SecurityHeaders
 {
@@ -63,7 +63,7 @@ final class SecurityHeaders
         $hot = app()->environment('local') && Vite::isRunningHot();
         if (! $hot && ! $response->headers->has('Content-Security-Policy')) {
             $shell = $request->attributes->get('ledgerline.app-shell');
-            $appShell = $html && $response->isSuccessful() && is_string($shell) && in_array($shell, ['classic', 'strict'], true)
+            $appShell = $html && $response->isSuccessful() && is_string($shell) && in_array($shell, ['workspace', 'profile'], true)
                 ? $shell
                 : null;
             $publicShare = $html && $response->isSuccessful() && $request->routeIs('public.share.show');
@@ -84,10 +84,9 @@ final class SecurityHeaders
     private function appPolicy(?string $shell, bool $publicShare, bool $streetMaps): array
     {
         $appShell = $shell !== null;
-        $classicShell = $shell === 'classic';
+        $workspaceShell = $shell === 'workspace';
         $script = match (true) {
-            $shell === 'strict' => "script-src 'self' 'wasm-unsafe-eval' ".ThemeBootstrap::cspHash(),
-            $classicShell => "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
+            $appShell => "script-src 'self' 'wasm-unsafe-eval' ".ThemeBootstrap::cspHash(),
             $publicShare => "script-src 'self' 'wasm-unsafe-eval'",
             default => "script-src 'self'",
         };
@@ -98,7 +97,7 @@ final class SecurityHeaders
             // blob: so the in-app PDF viewer can render a file (an
             // <object> pointing at a client-generated blob: URL); no remote
             // plugin content is allowed.
-            $classicShell ? 'object-src blob:' : "object-src 'none'",
+            $workspaceShell ? 'object-src blob:' : "object-src 'none'",
             "frame-ancestors 'none'",
             "form-action 'self'",
             $script,
@@ -117,7 +116,7 @@ final class SecurityHeaders
             // blob: so the in-app PDF viewer works: some browsers render an
             // <object>/<embed> PDF through an internal frame from a
             // client-generated blob: URL.
-            $classicShell ? "frame-src 'self' blob:" : ($publicShare ? 'frame-src blob:' : "frame-src 'none'"),
+            $workspaceShell ? "frame-src 'self' blob:" : ($publicShare ? 'frame-src blob:' : "frame-src 'none'"),
         ];
     }
 }

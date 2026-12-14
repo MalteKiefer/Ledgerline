@@ -1,9 +1,9 @@
 <x-layouts.app :title="__('notes.title')">
   <div x-data="notes({
-        saveFailed: @js(__('notes.save_failed')),
-        deleteConfirm: @js(__('notes.delete_confirm')),
-        emptyTrashConfirm: @js(__('notes.empty_trash_confirm')),
-     })">
+        saveFailed: $binding[0],
+        deleteConfirm: $binding[1],
+        emptyTrashConfirm: $binding[2],
+     })" data-alpine-values="{{ json_encode([__('notes.save_failed'), __('notes.delete_confirm'), __('notes.empty_trash_confirm')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Zero-knowledge gate: notes decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -34,7 +34,7 @@
                     <button type="button" data-note-result @click="open(n)" class="block w-full border-b border-gray-50 px-4 py-3 text-left hover:bg-accent/5" :class="currentId === n.id ? 'bg-accent/5' : ''">
                         <span class="flex items-center gap-2">
                             <x-icon name="bookmark-solid" class="h-3.5 w-3.5 shrink-0 text-gray-500 dark:text-gray-400" x-show="n.pinned" x-cloak />
-                            <span class="truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="n.title || @js(__('notes.untitled'))"></span>
+                            <span class="truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="n.title || $binding[0]" data-alpine-values="{{ json_encode([__('notes.untitled')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </span>
                         <span class="mt-0.5 block truncate text-xs text-gray-500 dark:text-gray-400" x-text="excerpt(n)"></span>
                     </button>
@@ -76,7 +76,7 @@
                     {{-- github-markdown-css styles .markdown-body (imported in app.js);
                          Tailwind preflight strips raw <h1>/<strong>/lists otherwise.
                          markdown-body brings its own GitHub light styling + bg. --}}
-                    <div class="markdown-body rounded-md p-3 text-sm" x-html="previewHtml"></div>
+                    <div class="markdown-body rounded-md p-3 text-sm" x-preview-html="previewHtml"></div>
                 </div>
               </div>
             </template>

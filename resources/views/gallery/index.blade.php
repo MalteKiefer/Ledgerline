@@ -1,50 +1,56 @@
 <x-layouts.app :title="__('gallery.title')">
-  <div data-ll-feature="vaultGallery" data-load-error="{{ __('common.page_feature_failed') }}" x-data="vaultGallery({
-        multipart: @js(config('filesystems.disks.'.config('files.disk').'.driver') === 's3'),
-        uploadUrl: '{{ url('/gallery/upload') }}',
-        rawBase: '{{ url('/gallery/raw') }}',
-        blobBase: '{{ url('/gallery/blob') }}',
-        usageUrl: '{{ url('/gallery/usage') }}',
-        reconcileUrl: '{{ url('/gallery/blobs/reconcile') }}',
-        sharesUrl: '{{ url('/gallery/shares') }}',
-        shareBase: '{{ url('/s') }}',
-        token: '{{ csrf_token() }}',
-     }, {
-        loadFailed: @js(__('gallery.load_failed')),
-        downloadFailed: @js(__('gallery.bulk_download_failed')),
-        zipLimit: @js(__('gallery.zip_limit')),
-        indexDegraded: @js(__('gallery.index_degraded')),
-        indexPending: @js(__('gallery.index_pending')),
-        deleteConfirm: @js(__('gallery.delete_confirm')),
-        purgeConfirm: @js(__('gallery.purge_confirm')),
-        emptyTrashConfirm: @js(__('gallery.empty_trash_confirm')),
-        albumName: @js(__('gallery.album_name')),
-        deleteAlbumConfirm: @js(__('gallery.delete_album_confirm')),
-        personName: @js(__('gallery.person_name')),
-        create: @js(__('gallery.create')),
-        save: @js(__('gallery.save')),
-        uploadErrQuota: @js(__('gallery.upload_err_quota')),
-        uploadErrNetwork: @js(__('gallery.upload_err_network')),
-        uploadErrTimeout: @js(__('gallery.upload_err_timeout')),
-        uploadErrFailed: @js(__('gallery.upload_err_failed')),
-        uploadErrGeneric: @js(__('gallery.upload_err_generic')),
-        nearby: @js(__('gallery.nearby')),
-        metadataResult: @js(__('gallery.metadata_result')),
-        procErrFailed: @js(__('gallery.proc_err_failed')),
-        faceTagNone: @js(__('gallery.face_tag_none')),
-        faceTagFailed: @js(__('gallery.face_tag_failed')),
-        faceTagReset: @js(__('gallery.face_tag_reset')),
-        faceTagHint: @js(__('gallery.face_tag_hint')),
-        mergeDupConfirm: @js(__('gallery.merge_dup_confirm')),
-        mergeDupNone: @js(__('gallery.merge_dup_none')),
-        mergeDupDone: @js(__('gallery.merge_dup_done')),
-        uploadAdded: @js(__('gallery.upload_added')),
-        uploadMerged: @js(__('gallery.upload_merged')),
-        uploadSkipped: @js(__('gallery.upload_skipped')),
-        shareError: @js(__('gallery.share_error')),
-        shareConflict: @js(__('gallery.share_conflict')),
-        shareCopied: @js(__('gallery.share_copied')),
-     })">
+  @php
+      $viewBindings = [
+          [
+              'multipart' => config('filesystems.disks.'.config('files.disk').'.driver') === 's3',
+              'uploadUrl' => url('/gallery/upload'),
+              'rawBase' => url('/gallery/raw'),
+              'blobBase' => url('/gallery/blob'),
+              'usageUrl' => url('/gallery/usage'),
+              'reconcileUrl' => url('/gallery/blobs/reconcile'),
+              'sharesUrl' => url('/gallery/shares'),
+              'shareBase' => url('/s'),
+              'token' => csrf_token(),
+          ],
+          [
+              'loadFailed' => __('gallery.load_failed'),
+              'downloadFailed' => __('gallery.bulk_download_failed'),
+              'zipLimit' => __('gallery.zip_limit'),
+              'indexDegraded' => __('gallery.index_degraded'),
+              'indexPending' => __('gallery.index_pending'),
+              'deleteConfirm' => __('gallery.delete_confirm'),
+              'purgeConfirm' => __('gallery.purge_confirm'),
+              'emptyTrashConfirm' => __('gallery.empty_trash_confirm'),
+              'albumName' => __('gallery.album_name'),
+              'deleteAlbumConfirm' => __('gallery.delete_album_confirm'),
+              'personName' => __('gallery.person_name'),
+              'create' => __('gallery.create'),
+              'save' => __('gallery.save'),
+              'uploadErrQuota' => __('gallery.upload_err_quota'),
+              'uploadErrNetwork' => __('gallery.upload_err_network'),
+              'uploadErrTimeout' => __('gallery.upload_err_timeout'),
+              'uploadErrFailed' => __('gallery.upload_err_failed'),
+              'uploadErrGeneric' => __('gallery.upload_err_generic'),
+              'nearby' => __('gallery.nearby'),
+              'metadataResult' => __('gallery.metadata_result'),
+              'procErrFailed' => __('gallery.proc_err_failed'),
+              'faceTagNone' => __('gallery.face_tag_none'),
+              'faceTagFailed' => __('gallery.face_tag_failed'),
+              'faceTagReset' => __('gallery.face_tag_reset'),
+              'faceTagHint' => __('gallery.face_tag_hint'),
+              'mergeDupConfirm' => __('gallery.merge_dup_confirm'),
+              'mergeDupNone' => __('gallery.merge_dup_none'),
+              'mergeDupDone' => __('gallery.merge_dup_done'),
+              'uploadAdded' => __('gallery.upload_added'),
+              'uploadMerged' => __('gallery.upload_merged'),
+              'uploadSkipped' => __('gallery.upload_skipped'),
+              'shareError' => __('gallery.share_error'),
+              'shareConflict' => __('gallery.share_conflict'),
+              'shareCopied' => __('gallery.share_copied'),
+          ],
+      ];
+  @endphp
+  <div data-ll-feature="vaultGallery" data-load-error="{{ __('common.page_feature_failed') }}" x-data="vaultGallery($binding[0], $binding[1])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     <div x-show="dragging && state === 'ready'" x-cloak @drop.prevent="drop($event)" @dragover.prevent
         class="fixed inset-0 z-[900] flex items-center justify-center bg-gray-900/60 p-8 backdrop-blur-sm">
@@ -125,7 +131,7 @@
         {{-- Bulk-select bar --}}
         <div x-show="selectedCount" x-cloak class="fixed bottom-5 left-1/2 z-40 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-3 overflow-x-auto rounded-full border border-black/[0.06] dark:border-white/10 bg-white/95 dark:bg-[#1c1c1e]/95 px-4 py-2 shadow-xl backdrop-blur">
           <button type="button" @click="clearSelection()" class="shrink-0 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"><x-icon name="x-mark" class="h-5 w-5" /></button>
-          <span class="shrink-0 whitespace-nowrap text-sm font-medium text-gray-800 dark:text-gray-200" x-text="@js(__('gallery.selected', ['count' => '{n}'])).replace('{n}', selectedCount)"></span>
+          <span class="shrink-0 whitespace-nowrap text-sm font-medium text-gray-800 dark:text-gray-200" x-text="$binding[0].replace('{n}', selectedCount)" data-alpine-values="{{ json_encode([__('gallery.selected', ['count' => '{n}'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
           <button type="button" @click="selectAllVisible()" title="{{ __('gallery.select_all') }}" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700"><x-icon name="check-circle" class="h-5 w-5" /></button>
           <div class="flex shrink-0 items-center gap-2">
             <template x-if="view === 'library' || view === 'favorites' || view === 'album' || view === 'archive'">
@@ -226,9 +232,9 @@
                       <label class="absolute left-2 top-2 z-10 cursor-pointer" :class="selectedCount ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'" @click.stop.prevent="clickSelect(p.id, $event)">
                         <input type="checkbox" :aria-label="photoLabel(p)" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
                       </label>
-                      <button type="button" @click.stop="toggleFavorite(p)" :title="p.favorite ? '{{ __('gallery.unfavorite') }}' : '{{ __('gallery.favorite') }}'"
+                      <button type="button" @click.stop="toggleFavorite(p)" :title="p.favorite ? $binding[0] : $binding[1]"
                           class="absolute right-11 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm transition hover:bg-black/60"
-                          :class="p.favorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'">
+                          :class="p.favorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'" data-alpine-values="{{ json_encode([__('gallery.unfavorite'), __('gallery.favorite')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                         <x-icon x-show="p.favorite" name="star-solid" class="h-4 w-4 text-amber-400" />
                         <x-icon x-show="! p.favorite" name="star" class="h-4 w-4" />
                       </button>
@@ -257,7 +263,7 @@
             <div class="rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-4">
               <div class="flex items-center justify-between gap-3">
                 <span class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ __('gallery.jobs_processing') }}</span>
-                <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400" x-text="progress.active ? (progress.done + ' / ' + progress.total) : (failedCount ? (failedCount + ' ' + @js(__('gallery.failed_label'))) : @js(__('gallery.jobs_done')))"></span>
+                <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400" x-text="progress.active ? (progress.done + ' / ' + progress.total) : (failedCount ? (failedCount + ' ' + $binding[0]) : $binding[1])" data-alpine-values="{{ json_encode([__('gallery.failed_label'), __('gallery.jobs_done')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
               </div>
               <div x-show="progress.active" class="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${progress.total ? (progress.done / progress.total * 100) : 0}%`"></div></div>
               <button type="button" x-show="failedCount && !progress.active" @click="retryFailed()" class="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300 underline">{{ __('gallery.retry_failed') }}</button>
@@ -333,7 +339,7 @@
           <template x-if="! memoryCount()"><x-empty-state class="mt-10">{{ __('gallery.memories_empty') }}</x-empty-state></template>
           <template x-for="grp in memories" :key="grp.year">
             <section class="mb-6">
-              <h3 class="mb-2.5 text-sm font-semibold text-gray-700 dark:text-gray-300" x-text="grp.yearsAgo === 1 ? '{{ __('gallery.memories_year_ago') }}' : grp.yearsAgo + ' {{ __('gallery.memories_years_ago') }}'"></h3>
+              <h3 class="mb-2.5 text-sm font-semibold text-gray-700 dark:text-gray-300" x-text="grp.yearsAgo === 1 ? $binding[0] : grp.yearsAgo + ' ' + $binding[1] + ''" data-alpine-values="{{ json_encode([__('gallery.memories_year_ago'), __('gallery.memories_years_ago')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h3>
               <div x-data="photoWindow(true)" x-effect="syncGrid(view === 'memories' ? [{ photos: grp.photos }] : [])"
                    class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
                 <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
@@ -481,7 +487,7 @@
                     <div x-show="! (personCover(b.pp) && faceThumbs[personCover(b.pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-6 w-6 text-gray-300 dark:text-gray-600" /></div>
                   </div>
                   <p class="mt-1.5 max-w-full truncate text-xs font-medium text-gray-800 dark:text-gray-200" x-text="personLabel(b.pp)"></p>
-                  <p class="text-[11px] tabular-nums text-gray-400" x-text="b.age != null ? @js(__('gallery.turns_age', ['age' => '{n}'])).replace('{n}', b.age) : '{{ __('gallery.birthday_today_label') }}'"></p>
+                  <p class="text-[11px] tabular-nums text-gray-400" x-text="b.age != null ? $binding[0].replace('{n}', b.age) : $binding[1]" data-alpine-values="{{ json_encode([__('gallery.turns_age', ['age' => '{n}']), __('gallery.birthday_today_label')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                 </button>
               </template>
             </div>
@@ -495,10 +501,10 @@
           <div x-show="people.length && ! peopleScanning" class="mb-5 flex items-center justify-between gap-3">
             <div class="min-w-0">
               <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.people') }} <span class="ml-1 text-sm font-normal tabular-nums text-gray-400" x-text="people.length"></span></h2>
-              <p class="text-xs text-gray-400 dark:text-gray-500" x-text="facesDetected() + ' {{ __('gallery.faces_found') }} · ' + photosWithFaces() + ' {{ __('gallery.photos_label') }}'"></p>
+              <p class="text-xs text-gray-400 dark:text-gray-500" x-text="facesDetected() + ' ' + $binding[0] + ' · ' + photosWithFaces() + ' ' + $binding[1] + ''" data-alpine-values="{{ json_encode([__('gallery.faces_found'), __('gallery.photos_label')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
             </div>
             <div class="flex shrink-0 items-center gap-2">
-              <button type="button" x-show="duplicatePeopleCount() > 0" x-cloak @click="mergeDuplicates()" :title="'{{ __('gallery.merge_dup_hint') }}'" class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800">
+              <button type="button" x-show="duplicatePeopleCount() > 0" x-cloak @click="mergeDuplicates()" :title="$binding[0]" class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800" data-alpine-values="{{ json_encode([__('gallery.merge_dup_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                 <x-icon name="users" class="h-4 w-4" />{{ __('gallery.merge_duplicates') }} <span class="tabular-nums opacity-70" x-text="'(' + duplicatePeopleCount() + ')'"></span>
               </button>
               <button type="button" @click="smartRescan()" class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200">
@@ -510,7 +516,7 @@
           {{-- Scanning card (local face clustering) --}}
           <div x-show="peopleScanning" x-cloak class="mx-auto mt-8 flex max-w-sm flex-col items-center rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-10 text-center shadow-sm">
             <x-icon name="arrow-path" class="h-8 w-8 animate-spin text-gray-400" />
-            <p class="mt-4 text-sm font-medium text-gray-700 dark:text-gray-200" x-text="'{{ __('gallery.scanning') }}'"></p>
+            <p class="mt-4 text-sm font-medium text-gray-700 dark:text-gray-200" x-text="$binding[0]" data-alpine-values="{{ json_encode([__('gallery.scanning')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
             <button type="button" x-show="peopleScanning" class="mt-2 text-sm text-accent underline" @click="cancelFaces()">{{ __('gallery.cancel') }}</button>
             <template x-if="peopleScanning">
               <div class="w-full">
@@ -540,8 +546,8 @@
                   <img alt="" x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover transition duration-300 group-hover:scale-105">
                   <div x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-8 w-8 text-gray-300 dark:text-gray-600" /></div>
                 </div>
-                <p class="mt-2 max-w-full truncate text-sm font-medium text-gray-800 dark:text-gray-200" x-text="personLabel(pp) || (@js(__('gallery.person_unnamed')))"></p>
-                <p class="shrink-0 text-xs tabular-nums text-gray-400" x-text="@js(__('gallery.photos_count', ['count' => '{n}'])).replace('{n}', personCount(pp))"></p>
+                <p class="mt-2 max-w-full truncate text-sm font-medium text-gray-800 dark:text-gray-200" x-text="personLabel(pp) || ($binding[0])" data-alpine-values="{{ json_encode([__('gallery.person_unnamed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
+                <p class="shrink-0 text-xs tabular-nums text-gray-400" x-text="$binding[0].replace('{n}', personCount(pp))" data-alpine-values="{{ json_encode([__('gallery.photos_count', ['count' => '{n}'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
               </button>
             </template>
           </div>
@@ -553,7 +559,7 @@
             <div>
               <div class="mb-4 flex items-center gap-3">
                 <button type="button" @click="view = 'people'" class="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"><x-icon name="arrow-uturn-left" class="h-4 w-4" />{{ __('gallery.back') }}</button>
-                <h2 class="truncate text-lg font-semibold text-gray-900 dark:text-gray-100" x-text="personLabel(currentPerson) || (@js(__('gallery.person_unnamed')))"></h2>
+                <h2 class="truncate text-lg font-semibold text-gray-900 dark:text-gray-100" x-text="personLabel(currentPerson) || ($binding[0])" data-alpine-values="{{ json_encode([__('gallery.person_unnamed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h2>
                 <span class="shrink-0 text-xs tabular-nums text-gray-400" x-text="personCount(currentPerson)"></span>
                 <div class="ml-auto">
                   <x-action-menu :aria-label="__('common.actions')">
@@ -570,14 +576,14 @@
                     <img x-show="currentPerson?.contactAvatarRef && _contactAvatars[currentPerson.contactAvatarRef]" :src="currentPerson?.contactAvatarRef && _contactAvatars[currentPerson.contactAvatarRef]" class="h-full w-full object-cover">
                     <x-icon x-show="! (currentPerson?.contactAvatarRef && _contactAvatars[currentPerson.contactAvatarRef])" name="user" class="h-3.5 w-3.5 text-gray-400" />
                 </span>
-                <a :href="'/contacts#c=' + currentPerson.contactId" class="font-medium text-gray-800 dark:text-gray-200 hover:underline" x-text="personLabel(currentPerson) || '{{ __('gallery.linked_contact') }}'"></a>
+                <a :href="'/contacts#c=' + currentPerson.contactId" class="font-medium text-gray-800 dark:text-gray-200 hover:underline" x-text="personLabel(currentPerson) || $binding[0]" data-alpine-values="{{ json_encode([__('gallery.linked_contact')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></a>
                 <button type="button" @click="unlinkContact()" title="{{ __('gallery.unlink') }}" class="text-gray-400 hover:text-red-600"><x-icon name="x-mark" class="h-3.5 w-3.5" /></button>
               </div>
               {{-- Birthday of the linked contact (with age when the year is known) --}}
               <div x-show="personBday(currentPerson)" x-cloak class="mb-4 ml-1.5 inline-flex items-center gap-1.5 rounded-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-1 text-sm text-gray-700 dark:text-gray-300"
                    :class="_bdayToday(personBday(currentPerson)) ? 'ring-1 ring-gray-900 dark:ring-gray-100' : ''">
                 <x-icon name="sparkles" class="h-3.5 w-3.5 text-gray-400" />
-                <span x-text="fmtDate(personBday(currentPerson)) + (personAge(currentPerson) != null ? ' · ' + @js(__('gallery.age_years', ['age' => '{n}'])).replace('{n}', personAge(currentPerson)) : '')"></span>
+                <span x-text="fmtDate(personBday(currentPerson)) + (personAge(currentPerson) != null ? ' · ' + $binding[0].replace('{n}', personAge(currentPerson)) : '')" data-alpine-values="{{ json_encode([__('gallery.age_years', ['age' => '{n}'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
               </div>
               <div x-data="photoWindow(true)" x-effect="syncGrid(view === 'person' ? [{ photos: personPhotos(currentPerson) }] : [])"
                    class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
@@ -604,7 +610,7 @@
           {{-- Toolbar: only when result groups exist --}}
           <div x-show="dupGroups && dupGroups.length && ! dupScanning" class="mb-5 flex items-center justify-between">
             <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.duplicates') }}
-              <span class="ml-1 text-sm font-normal text-gray-400" x-text="@js(__('gallery.duplicate_sets', ['count' => '{n}'])).replace('{n}', (dupGroups ? dupGroups.length : 0))"></span>
+              <span class="ml-1 text-sm font-normal text-gray-400" x-text="$binding[0].replace('{n}', (dupGroups ? dupGroups.length : 0))" data-alpine-values="{{ json_encode([__('gallery.duplicate_sets', ['count' => '{n}'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             </h2>
             <div class="flex items-center gap-2">
               @include('gallery._scan_scope')
@@ -625,7 +631,7 @@
           {{-- Empty / first-run hero (no scan yet, or scan found nothing) --}}
           <div x-show="! dupScanning && (! dupGroups || ! dupGroups.length)" x-cloak class="mx-auto mt-8 flex max-w-md flex-col items-center rounded-2xl border-2 border-dashed border-gray-200 dark:border-gray-800 p-12 text-center">
             <div class="flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800"><x-icon name="square-2-stack" class="h-8 w-8 text-gray-400 dark:text-gray-500" /></div>
-            <p class="mt-4 text-sm text-gray-500 dark:text-gray-400" x-text="dupGroups ? (@js(__('gallery.no_duplicates'))) : (@js(__('gallery.duplicates_hint')))"></p>
+            <p class="mt-4 text-sm text-gray-500 dark:text-gray-400" x-text="dupGroups ? ($binding[0]) : ($binding[1])" data-alpine-values="{{ json_encode([__('gallery.no_duplicates'), __('gallery.duplicates_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
             <div class="mt-5 flex items-center gap-2">
               @include('gallery._scan_scope')
               <button type="button" @click="scanDuplicates()" class="inline-flex items-center gap-2 rounded-xl bg-gray-900 dark:bg-gray-100 px-5 py-2.5 text-sm font-medium text-white dark:text-gray-900 shadow-sm transition hover:bg-gray-800 dark:hover:bg-white">
@@ -639,13 +645,13 @@
             <template x-for="(group, gi) in (dupGroups || [])" :key="gi">
               <div class="rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-3 shadow-sm">
                 <div class="mb-2 flex items-center gap-2 px-1">
-                  <span class="inline-flex h-5 items-center rounded-full bg-gray-100 dark:bg-gray-800 px-2 text-[11px] font-medium tabular-nums text-gray-500 dark:text-gray-400" x-text="@js(__('gallery.copies', ['count' => '{n}'])).replace('{n}', group.length)"></span>
+                  <span class="inline-flex h-5 items-center rounded-full bg-gray-100 dark:bg-gray-800 px-2 text-[11px] font-medium tabular-nums text-gray-500 dark:text-gray-400" x-text="$binding[0].replace('{n}', group.length)" data-alpine-values="{{ json_encode([__('gallery.copies', ['count' => '{n}'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                   <span class="text-[11px] text-gray-400">· {{ __('gallery.select_to_delete') }}</span>
                   <div class="ml-auto flex items-center gap-1.5">
                     <button type="button" @click="markRest(group)" class="rounded-lg px-2 py-1 text-[11px] font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200">{{ __('gallery.select_rest') }}</button>
                     <button type="button" @click="trashMarked(group)" :disabled="! dupMarkedCount(group)"
                         class="inline-flex items-center gap-1 rounded-lg bg-red-500 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-red-600 disabled:opacity-40"
-                        x-text="dupMarkedCount(group) ? @js(__('gallery.delete_selected', ['count' => '{n}'])).replace('{n}', dupMarkedCount(group)) : @js(__('gallery.delete'))"></button>
+                        x-text="dupMarkedCount(group) ? $binding[0].replace('{n}', dupMarkedCount(group)) : $binding[1]" data-alpine-values="{{ json_encode([__('gallery.delete_selected', ['count' => '{n}']), __('gallery.delete')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></button>
                   </div>
                 </div>
                 <div class="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
@@ -702,10 +708,10 @@
               <x-icon name="play" class="h-4 w-4" />Live
             </button>
             {{-- Toggle manual face tagging (works without the info panel, e.g. on mobile) --}}
-            <button type="button" x-show="viewer.kind === 'image' && view !== 'trash'" @click.stop="toggleFaceTag()" :title="'{{ __('gallery.tag_face') }}'"
+            <button type="button" x-show="viewer.kind === 'image' && view !== 'trash'" @click.stop="toggleFaceTag()" :title="$binding[0]"
                 :class="faceTag.active ? 'bg-white text-gray-900' : 'bg-black/50 text-white hover:bg-black/70'"
-                class="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold backdrop-blur-sm transition">
-              <x-icon name="user-plus" class="h-4 w-4" /><span x-text="faceTag.active ? '{{ __('common.cancel') }}' : '{{ __('gallery.tag_face') }}'"></span>
+                class="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold backdrop-blur-sm transition" data-alpine-values="{{ json_encode([__('gallery.tag_face')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
+              <x-icon name="user-plus" class="h-4 w-4" /><span x-text="faceTag.active ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('common.cancel'), __('gallery.tag_face')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             </button>
           </div>
         </template>
@@ -716,13 +722,13 @@
         <div class="flex items-start justify-between gap-2">
           <h3 class="min-w-0 flex-1 truncate text-base font-semibold" x-text="viewer.photo?.name"></h3>
           <div class="flex shrink-0 items-center gap-1" x-show="view !== 'trash'">
-            <button type="button" @click="toggleFavorite(viewer.photo)" :title="viewer.photo?.favorite ? '{{ __('gallery.unfavorite') }}' : '{{ __('gallery.favorite') }}'"
-                class="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200" :class="viewer.photo?.favorite ? 'text-amber-500 dark:text-amber-400' : ''">
+            <button type="button" @click="toggleFavorite(viewer.photo)" :title="viewer.photo?.favorite ? $binding[0] : $binding[1]"
+                class="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200" :class="viewer.photo?.favorite ? 'text-amber-500 dark:text-amber-400' : ''" data-alpine-values="{{ json_encode([__('gallery.unfavorite'), __('gallery.favorite')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
               <x-icon x-show="viewer.photo?.favorite" name="star-solid" class="h-4 w-4" />
               <x-icon x-show="! viewer.photo?.favorite" name="star" class="h-4 w-4" />
             </button>
-            <button type="button" @click="viewer.photo?.archived ? unarchive(viewer.photo) : archivePhoto(viewer.photo)" :title="viewer.photo?.archived ? '{{ __('gallery.unarchive_action') }}' : '{{ __('gallery.archive_action') }}'"
-                class="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200" :class="viewer.photo?.archived ? 'text-gray-900 dark:text-gray-100' : ''">
+            <button type="button" @click="viewer.photo?.archived ? unarchive(viewer.photo) : archivePhoto(viewer.photo)" :title="viewer.photo?.archived ? $binding[0] : $binding[1]"
+                class="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200" :class="viewer.photo?.archived ? 'text-gray-900 dark:text-gray-100' : ''" data-alpine-values="{{ json_encode([__('gallery.unarchive_action'), __('gallery.archive_action')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
               <x-icon name="archive-box" class="h-4 w-4" />
             </button>
           </div>
@@ -758,10 +764,10 @@
         <div x-show="viewer.photo && !viewer.photo.trashed" x-cloak class="mt-6 border-t border-gray-100 dark:border-gray-800 pt-4">
           <h4 class="text-xs uppercase tracking-wide text-gray-400 dark:text-gray-500">{{ __('gallery.faces_found') }} <span class="tabular-nums" x-show="viewerScanned || viewerFaces().length" x-text="'(' + viewerFaces().length + ')'"></span></h4>
           <p x-show="!peopleScanning && !viewerFaces().length" class="mt-2 text-xs text-gray-500"
-             x-text="viewerScanned ? @js(__('gallery.no_faces_here')) : @js(__('gallery.not_scanned'))"></p>
+             x-text="viewerScanned ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('gallery.no_faces_here'), __('gallery.not_scanned')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
           <button type="button" data-scan-photo @click="scanFaces(true, viewer.photo)" :disabled="peopleScanning || progress.active"
                   class="mt-2 text-sm font-medium text-accent underline disabled:opacity-50">
-            <span x-show="!peopleScanning" x-text="viewerScanned ? @js(__('gallery.rescan')) : @js(__('gallery.scan_faces'))"></span>
+            <span x-show="!peopleScanning" x-text="viewerScanned ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('gallery.rescan'), __('gallery.scan_faces')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             <span x-show="peopleScanning">{{ __('gallery.scanning') }}</span>
           </button>
           <p x-show="facesFailed || facesSkipped" role="status" class="mt-1 text-xs text-amber-700">{{ __('gallery.face_scan_error') }}</p>
@@ -828,8 +834,8 @@
             {{ __('gallery.share_allow_download') }}
           </label>
           <label class="block text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.share_password') }}
-            <input type="password" x-model="share.password" autocomplete="new-password" :placeholder="share.album?.share?.hasPassword ? '{{ __('gallery.share_password_set') }}' : '{{ __('gallery.share_password_hint') }}'"
-                class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm text-gray-900 dark:text-gray-100 focus:border-accent focus:ring-accent">
+            <input type="password" x-model="share.password" autocomplete="new-password" :placeholder="share.album?.share?.hasPassword ? $binding[0] : $binding[1]"
+                class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm text-gray-900 dark:text-gray-100 focus:border-accent focus:ring-accent" data-alpine-values="{{ json_encode([__('gallery.share_password_set'), __('gallery.share_password_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
           </label>
           <label class="block text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.share_expiry') }}
             <input type="datetime-local" x-model="share.expiresAt"
@@ -853,7 +859,7 @@
     {{-- Location picker (Leaflet): click the map to set the photo's place --}}
     <x-dialog show="loc.open" close="closeLocPicker()" layer="z-[960]" shade="bg-black/60">
       <div class="relative w-full max-w-4xl max-h-[92dvh] overflow-y-auto rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
-        <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100"><span x-text="loc.readOnly ? @js(__('gallery.open_map')) : @js(__('gallery.edit_location'))"></span></h3>
+        <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100"><span x-text="loc.readOnly ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('gallery.open_map'), __('gallery.edit_location')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span></h3>
         <p x-show="!loc.readOnly" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.location_hint') }}</p>
         <div x-show="!loc.readOnly" class="relative z-[1100] mt-3">
           <form @submit.prevent="geoSearch()" class="flex gap-2">
@@ -933,7 +939,7 @@
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.assign_hint') }}</p>
         <x-search-field x-model="assignQuery" :placeholder="__('gallery.person_name')" class="w-full mt-3" />
         <button type="button" x-show="assignQuery.trim().length" x-cloak @click="assignToNew()" class="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-gray-900 dark:bg-gray-100 px-3 py-1.5 text-sm font-medium text-white dark:text-gray-900 hover:bg-gray-800 dark:hover:bg-white">
-          <x-icon name="user-plus" class="h-4 w-4" /><span x-text="'{{ __('gallery.assign_new') }}: ' + assignQuery.trim()"></span>
+          <x-icon name="user-plus" class="h-4 w-4" /><span x-text="'' + $binding[0] + ': ' + assignQuery.trim()" data-alpine-values="{{ json_encode([__('gallery.assign_new')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
         </button>
         <div class="mt-3 grid max-h-72 grid-cols-3 gap-3 overflow-y-auto sm:grid-cols-4">
           <template x-for="pp in assignCandidates()" :key="pp.id">
@@ -943,7 +949,7 @@
                 <img alt="" x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
                 <span x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])"><x-icon name="user" class="h-7 w-7 text-gray-300 dark:text-gray-600" /></span>
               </span>
-              <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="personLabel(pp) || (@js(__('gallery.person_unnamed')))"></span>
+              <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="personLabel(pp) || ($binding[0])" data-alpine-values="{{ json_encode([__('gallery.person_unnamed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             </button>
           </template>
         </div>
@@ -967,7 +973,7 @@
                 <img alt="" x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
                 <span x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-8 w-8 text-gray-300 dark:text-gray-600" /></span>
               </span>
-              <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="personLabel(pp) || (@js(__('gallery.person_unnamed')))"></span>
+              <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="personLabel(pp) || ($binding[0])" data-alpine-values="{{ json_encode([__('gallery.person_unnamed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
               <span class="text-[11px] tabular-nums text-gray-400" x-text="personCount(pp)"></span>
             </button>
           </template>
@@ -992,7 +998,7 @@
                 <img alt="" x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
                 <span x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-8 w-8 text-gray-300 dark:text-gray-600" /></span>
               </span>
-              <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="personLabel(pp) || (@js(__('gallery.person_unnamed')))"></span>
+              <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="personLabel(pp) || ($binding[0])" data-alpine-values="{{ json_encode([__('gallery.person_unnamed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
               <span class="text-[11px] tabular-nums text-gray-400" x-text="personCount(pp)"></span>
             </button>
           </template>
@@ -1014,7 +1020,7 @@
           <template x-for="c in linkSuggestions()" :key="c.id">
             <button type="button" @click="linkTo(c)" class="flex w-full items-center gap-3 px-1 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-800">
               <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800 text-xs font-semibold text-gray-500"><x-icon name="user" class="h-4 w-4 text-gray-400" /></span>
-              <span class="min-w-0 flex-1 truncate text-sm text-gray-800 dark:text-gray-200" x-text="_contactName(c) || '{{ __('contacts.unnamed') }}'"></span>
+              <span class="min-w-0 flex-1 truncate text-sm text-gray-800 dark:text-gray-200" x-text="_contactName(c) || $binding[0]" data-alpine-values="{{ json_encode([__('contacts.unnamed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             </button>
           </template>
         </div>

@@ -35,24 +35,33 @@
     }
   </style>
 
-  <div x-data="health({
-        deleteConfirm: @js(__('health.delete_confirm')),
-        userName: @js(auth()->user()->name ?? ''),
-        fastAlreadyRunning: @js(__('health.fast_already_running')),
-        fastStopConfirm: @js(__('health.fast_stop_confirm')),
-        fastDeleteConfirm: @js(__('health.fast_delete_confirm')),
-        fastInvalid: @js(__('health.fast_invalid')),
-        metricLabels: {
-            weight: @js(__('health.metric_weight')), bp: @js(__('health.metric_bp')), pulse: @js(__('health.metric_pulse')),
-            spo2: @js(__('health.metric_spo2')), temp: @js(__('health.metric_temp')), glucose: @js(__('health.metric_glucose')),
-        },
-        referenceNotes: {
-            bp:    @js(__('health.report_reference_bp')),
-            pulse: @js(__('health.report_reference_pulse')),
-            spo2:  @js(__('health.report_reference_spo2')),
-            temp:  @js(__('health.report_reference_temp')),
-        },
-     })">
+  @php
+      $viewBindings = [
+          [
+              'deleteConfirm' => __('health.delete_confirm'),
+              'userName' => auth()->user()->name ?? '',
+              'fastAlreadyRunning' => __('health.fast_already_running'),
+              'fastStopConfirm' => __('health.fast_stop_confirm'),
+              'fastDeleteConfirm' => __('health.fast_delete_confirm'),
+              'fastInvalid' => __('health.fast_invalid'),
+              'metricLabels' => [
+                  'weight' => __('health.metric_weight'),
+                  'bp' => __('health.metric_bp'),
+                  'pulse' => __('health.metric_pulse'),
+                  'spo2' => __('health.metric_spo2'),
+                  'temp' => __('health.metric_temp'),
+                  'glucose' => __('health.metric_glucose'),
+              ],
+              'referenceNotes' => [
+                  'bp' => __('health.report_reference_bp'),
+                  'pulse' => __('health.report_reference_pulse'),
+                  'spo2' => __('health.report_reference_spo2'),
+                  'temp' => __('health.report_reference_temp'),
+              ],
+          ],
+      ];
+  @endphp
+  <div x-data="health($binding[0])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Zero-knowledge gate: health data decrypts with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -82,7 +91,7 @@
                                   :class="selectedMetric === m.key ? 'text-accent' : 'text-gray-900 dark:text-gray-100'"
                                   x-text="metricLabel(m.key)"></span>
                             <span class="block truncate text-xs text-gray-500 dark:text-gray-400"
-                                  x-text="latestFor(m.key) != null ? latestFor(m.key) + ' ' + unitLabel(m.key) : @js(__('health.no_entries'))"></span>
+                                  x-text="latestFor(m.key) != null ? latestFor(m.key) + ' ' + unitLabel(m.key) : $binding[0]" data-alpine-values="{{ json_encode([__('health.no_entries')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </span>
                         <template x-if="latestFor(m.key) != null">
                             <span class="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -107,7 +116,7 @@
                         <span class="block truncate text-sm font-medium"
                               :class="selectedMetric === '_fasting' ? 'text-accent' : 'text-gray-900 dark:text-gray-100'">{{ __('health.fasting') }}</span>
                         <span class="block truncate text-xs text-gray-500 dark:text-gray-400"
-                              x-text="activeFast ? (fastWindowLabel(activeFast?.targetHours) + ' · ' + fastElapsedHMS(activeFast)) : @js(__('health.fasting_none'))"></span>
+                              x-text="activeFast ? (fastWindowLabel(activeFast?.targetHours) + ' · ' + fastElapsedHMS(activeFast)) : $binding[0]" data-alpine-values="{{ json_encode([__('health.fasting_none')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                     </span>
                     <template x-if="activeFast">
                         <span class="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -506,7 +515,7 @@
                 <div>
                     <dt class="text-xs text-gray-500 dark:text-gray-400">{{ __('health.sex') }}</dt>
                     <dd class="font-medium text-gray-900 dark:text-gray-100"
-                        x-text="profile.sex === 'm' ? @js(__('health.sex_m')) : (profile.sex === 'f' ? @js(__('health.sex_f')) : (profile.sex === 'x' ? @js(__('health.sex_x')) : '—'))">
+                        x-text="profile.sex === 'm' ? $binding[0] : (profile.sex === 'f' ? $binding[1] : (profile.sex === 'x' ? $binding[2] : '—'))" data-alpine-values="{{ json_encode([__('health.sex_m'), __('health.sex_f'), __('health.sex_x')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                     </dd>
                 </div>
             </dl>
@@ -576,7 +585,7 @@
                                                       'bg-red-500':   classify(e.metric, e.v, e.v2) === 'red',
                                                   }"></span>
                                             <span class="text-gray-600 dark:text-gray-400"
-                                                  x-text="classify(e.metric, e.v, e.v2) === 'ok' ? @js(__('health.report_status_ok')) : (classify(e.metric, e.v, e.v2) === 'amber' ? @js(__('health.report_status_amber')) : @js(__('health.report_status_red')))"></span>
+                                                  x-text="classify(e.metric, e.v, e.v2) === 'ok' ? $binding[0] : (classify(e.metric, e.v, e.v2) === 'amber' ? $binding[1] : $binding[2])" data-alpine-values="{{ json_encode([__('health.report_status_ok'), __('health.report_status_amber'), __('health.report_status_red')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                         </span>
                                     </td>
                                     <td class="py-1.5 pr-3 text-gray-500 dark:text-gray-400 max-w-xs truncate" x-text="e.note || ''"></td>
@@ -606,7 +615,7 @@
       <x-dialog show="editorOpen" close="closeEditor()" position="items-end sm:items-center" shade="bg-black/40 backdrop-blur-sm">
         <div class="relative w-full max-w-sm rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl space-y-4">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">
-                <span x-text="editing ? @js(__('health.edit_measurement')) : @js(__('health.add_measurement'))"></span>
+                <span x-text="editing ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('health.edit_measurement'), __('health.add_measurement')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             </h3>
 
             {{-- Metric selector (only for new entries) --}}

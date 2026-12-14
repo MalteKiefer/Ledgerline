@@ -47,13 +47,13 @@
             <div class="h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700">
                 <div class="h-full bg-accent" :style="'width:'+Math.min(100, Math.round((usage.used/usage.quota)*100))+'%'"></div>
             </div>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400" x-text="'{{ __('files.storage_used', ['used' => '__U__', 'total' => '__T__']) }}'.replace('__U__', fmtSize(usage.used)).replace('__T__', fmtSize(usage.quota))"></p>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400" x-text="$binding[0].replace('__U__', fmtSize(usage.used)).replace('__T__', fmtSize(usage.quota))" data-alpine-values="{{ json_encode([__('files.storage_used', ['used' => '__U__', 'total' => '__T__'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
         </div>
     </template>
     <template x-if="! usage.quota">
         <p class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
             <x-icon name="server" class="h-4 w-4 shrink-0 text-gray-400 dark:text-gray-500" />
-            <span x-text="'{{ __('files.storage_used_only', ['used' => '__U__']) }}'.replace('__U__', fmtSize(usage.used))"></span>
+            <span x-text="$binding[0].replace('__U__', fmtSize(usage.used))" data-alpine-values="{{ json_encode([__('files.storage_used_only', ['used' => '__U__'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
         </p>
     </template>
 </div>

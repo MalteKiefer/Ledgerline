@@ -137,7 +137,7 @@ export default (labels = {}) => ({
         this.view = calDefaultView();
         await this._initZk();
         if (this.state === 'ready') { this._startRemClock(); if (this.settings?.birthdays) this._loadContacts(); if (this.settings?.subscriptions?.length) this._loadSubscriptions(); this._loadSharedCalendars(); }
-        this.$watch('state', (s) => { if (s === 'ready') { this._startRemClock(); if (this.settings?.birthdays) this._loadContacts(); this._loadSubscriptions(); this._loadSharedCalendars(); } else this._stopRemClock(); });
+        this.$watch(() => this.state, (s) => { if (s === 'ready') { this._startRemClock(); if (this.settings?.birthdays) this._loadContacts(); this._loadSubscriptions(); this._loadSharedCalendars(); } else this._stopRemClock(); });
     },
 
     // ---- virtual feeds (birthdays + holidays) ----

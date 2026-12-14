@@ -1,19 +1,16 @@
 @props(['title' => 'Ledgerline'])
-{{-- The response middleware reads the policy for the selected Alpine build. --}}
+{{-- The response middleware allows PDF embedding only in the workspace shell. --}}
 @php
-    $strictCsp = request()->routeIs(
+    $profileCsp = request()->routeIs(
         'profile.account', 'profile.devices', 'profile.encryption', 'profile.export', 'profile.security', 'profile.sessions',
     );
-    request()->attributes->set('ledgerline.app-shell', $strictCsp ? 'strict' : 'classic');
+    request()->attributes->set('ledgerline.app-shell', $profileCsp ? 'profile' : 'workspace');
 @endphp
 <!DOCTYPE html>
 @php $llCal = auth()->check() ? \App\Models\UserSetting::for(auth()->id()) : new \App\Models\UserSetting; @endphp
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full" data-theme="{{ $llCal->theme ?? 'system' }}">
 <head>
     <meta charset="utf-8">
-    @if ($strictCsp)
-        <meta name="alpine-csp" content="strict">
-    @endif
     {{-- Apply the dark class before first paint; hash-allowed in the CSP. --}}
     <script>{!! \App\Support\ThemeBootstrap::SCRIPT !!}</script>
     <meta name="viewport" content="width=device-width, initial-scale=1">

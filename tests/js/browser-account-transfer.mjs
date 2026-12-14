@@ -240,7 +240,9 @@ export async function checkAccountTransfer({ browser, baseURL, password, secrets
         const panel = inert.locator(archivePanel);
         assert.equal(await panel.locator('[name]').count(), 0, 'Transfer controls can enter a native form submission');
         let submissions = 0;
-        inert.on('request', request => { if (request.isNavigationRequest()) submissions++; });
+        inert.on('request', request => {
+            if (request.isNavigationRequest()) submissions++;
+        });
         const inertExport = panel.locator('form').first();
         await inertExport.locator('[data-transfer-passphrase]').fill(archivePhrase);
         await inertExport.locator('[data-transfer-confirm]').fill(archivePhrase);

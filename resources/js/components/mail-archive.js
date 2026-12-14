@@ -83,7 +83,7 @@ export default (config) => ({
     },
 
     async init() {
-        this.$watch('unlocked', (v) => {
+        this.$watch(() => this.unlocked, (v) => {
             if (v) { this.load(); return; }
             this._generation++;
             this._pendingRows?.clear();
@@ -105,9 +105,9 @@ export default (config) => ({
             this.fText = this.fFrom = this.fTo = '';
             this.fFolder = 'INBOX';
         });
-        this.$watch('fAccount', () => this.resetLedgerScope());
-        this.$watch('showTrash', () => this.resetLedgerScope());
-        for (const k of ['fFolder', 'fText', 'fFrom', 'fTo']) this.$watch(k, () => { this.page = 1; });
+        this.$watch(() => this.fAccount, () => this.resetLedgerScope());
+        this.$watch(() => this.showTrash, () => this.resetLedgerScope());
+        for (const k of ['fFolder', 'fText', 'fFrom', 'fTo']) this.$watch(() => this[k], () => { this.page = 1; });
         if (this.unlocked) this.load();
     },
 

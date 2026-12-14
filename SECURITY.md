@@ -10,12 +10,13 @@ Review Rector suggestions manually for sensitive paths. Execution errors block C
 Record the exact Git commit, scope, independent cryptography reviewer, signed
 report location, unresolved issues and accountable approver. Cover browser
 delivery integrity, recovery, key wrapping, sharing and revocation. A missing
-review leaves approval pending. The application security owner must recheck
-the Alpine `unsafe-eval` exception for authenticated views using the classic
-build at each release. Credential pages, public share pages, the account,
-devices, encryption, export, two-factor and session profile pages, redirects
-and JSON responses prohibit JavaScript string evaluation. Strict profile
-pages prohibit embedded frames and plugin objects. Password confirmation
+review leaves approval pending. Credential pages, public shares, all
+authenticated modules, and all API responses prohibit JavaScript string
+evaluation. Authenticated views load the fingerprinted bindings compiled from
+the repository's Blade sources during the Vite build. The browser only runs
+registered bindings. Server values are serialized as escaped JSON data.
+Shared Blade component variants come from static repository call sites.
+Sensitive profile pages prohibit embedded frames and plugin objects. Password confirmation
 retains six attempts per minute in an account-specific bucket.
 Global HTTP middleware applies the strict default to API and routing errors.
 The shared vault panel reads error text and setup state from HTML-escaped

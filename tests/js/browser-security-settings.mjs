@@ -8,7 +8,7 @@ export async function assertStrictProfile(response) {
 }
 
 function assertNoViolations(page) {
-    return page.evaluate(() => window.profileCspViolations)
+    return page.evaluate(() => window.appCspViolations)
         .then(violations => assert.deepEqual(violations, []));
 }
 

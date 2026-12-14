@@ -121,11 +121,11 @@ export default (config = {}, labels = {}) => ({
         this.initDropzone();
         // Switching view clears any selection, so a stale pick doesn't keep the
         // bulk bar / select-all checkbox active.
-        this.$watch('view', () => { this.selected = []; });
+        this.$watch(() => this.view, () => { this.selected = []; });
         // Zero-knowledge gate: the tree lives in the shared opaque store, which can
         // only be opened with an unlocked vault. load() waits for the vault + store.
         await this.load();
-        this.$watch('$store.vault.unlocked', (on) => {
+        this.$watch(() => this.$store.vault.unlocked, (on) => {
             if (on && this.state !== 'ready') this.load();
             if (! on) {
                 this.state = 'locked';
@@ -147,7 +147,7 @@ export default (config = {}, labels = {}) => ({
         // Shared folders: watch state transitions to 'ready' (e.g. manual unlock).
         // Also call directly when Trusted-Device auto-unlock sets state before the
         // watcher is registered (mirrors the passwords.js v1.504.31 bugfix).
-        this.$watch('state', (s) => { if (s === 'ready') this._loadSharedFolders(); });
+        this.$watch(() => this.state, (s) => { if (s === 'ready') this._loadSharedFolders(); });
         if (this.state === 'ready') this._loadSharedFolders();
     },
 

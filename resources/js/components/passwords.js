@@ -89,20 +89,20 @@ export default (config = {}, labels = {}) => ({
         this._tickTotp();
         this._autoSelect();
         // Keep the first matching entry selected as the state/filters change.
-        this.$watch('state', (s) => { if (s === 'ready') { this._ensureDefaultVault(); this._autoSelect(); this._loadSharedVaults(); this._maybeOpenReset(); } });
+        this.$watch(() => this.state, (s) => { if (s === 'ready') { this._ensureDefaultVault(); this._autoSelect(); this._loadSharedVaults(); this._maybeOpenReset(); } });
         // Trusted-device auto-unlock: _initZk() may already have set state to
         // 'ready' BEFORE the watcher above was registered, so the watch never
         // fires and shared vaults would never load (shown right after create via
         // the optimistic push, but gone on a hard refresh). Load them directly.
         if (this.state === 'ready') this._loadSharedVaults();
         this._maybeOpenReset();
-        for (const p of ['query', 'filterType', 'filterTag', 'view']) this.$watch(p, () => this._autoSelect());
-        this.$watch('filterFolder', () => { this.selectedIds = []; this._autoSelect(); });
-        this.$watch('view', () => this.clearSelection());
+        for (const p of ['query', 'filterType', 'filterTag', 'view']) this.$watch(() => this[p], () => this._autoSelect());
+        this.$watch(() => this.filterFolder, () => { this.selectedIds = []; this._autoSelect(); });
+        this.$watch(() => this.view, () => this.clearSelection());
         this._loadTfa();
         // Strength estimation: watch the generator preview and the draft password field.
-        this.$watch('gen.preview', (v) => this._updateStrength(v));
-        this.$watch('draft', (d) => { this._updateStrength(d?.fields?.password || ''); });
+        this.$watch(() => this.gen.preview, (v) => this._updateStrength(v));
+        this.$watch(() => this.draft, (d) => { this._updateStrength(d?.fields?.password || ''); });
     },
     // Auto-select the first item in the current list (unless something is being
     // edited or the current selection is still visible).

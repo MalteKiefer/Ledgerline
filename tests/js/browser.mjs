@@ -88,6 +88,12 @@ try {
     const context = await browser.newContext({baseURL, serviceWorkers: 'block'});
     const page = await context.newPage();
     page.setDefaultTimeout(60000);
+    await page.addInitScript(() => {
+        window.appCspViolations = [];
+        document.addEventListener('securitypolicyviolation', event => {
+            window.appCspViolations.push([event.effectiveDirective, event.blockedURI]);
+        });
+    });
     if (engine === 'chrome') await page.addInitScript(() => {
         window.previewJobs = 0;
         window.Worker = class extends Worker {
@@ -125,6 +131,7 @@ try {
     const check = () => assert.deepEqual(errors, []);
     const visit = async path => {
         const res = await page.goto(path, {waitUntil:'load'});
+        await assertStrictProfile(res);
         assert(res.ok() && new URL(res.url()).pathname === path, 'Unexpected response for ' + path);
         await page.waitForFunction(() => window.Alpine?.store('vault')?.ready);
         check();
@@ -315,6 +322,7 @@ try {
         await visit(path);
         assert(await page.evaluate(() => window.Vault.unlocked()), 'Unexpected lock on ' + path);
         await page.waitForLoadState('networkidle');
+        assert.deepEqual(await page.evaluate(() => window.appCspViolations), []);
         check();
         if (path === '/files' || path === '/gallery') {
             const root = page.locator(path === '/files' ? '[x-data^="vaultFiles"]' : '[x-data^="vaultGallery"]');
@@ -475,12 +483,7 @@ try {
     const before = await lostContext.request.get('/vault', { headers: { Accept: 'application/json' } });
     assert.equal(before.status(), 200);
     await page.bringToFront();
-    await page.addInitScript(() => {
-        window.profileCspViolations = [];
-        document.addEventListener('securitypolicyviolation', event => {
-            window.profileCspViolations.push([event.effectiveDirective, event.blockedURI]);
-        });
-    });
+
     await assertStrictProfile(await visit('/profile/sessions'));
     await page.locator('#lost-device input[type=password]').fill(password);
     await page.locator('#lost-device button[type=submit]').click();
@@ -531,7 +534,7 @@ try {
     assert.notEqual(rotated, recovery);
     secrets.push(rotated);
     await modal.locator('button').last().click();
-    assert.deepEqual(await page.evaluate(() => window.profileCspViolations), []);
+    assert.deepEqual(await page.evaluate(() => window.appCspViolations), []);
     await visit('/notes');
     await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);
     check();

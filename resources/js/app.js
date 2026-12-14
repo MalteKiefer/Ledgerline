@@ -1,3 +1,4 @@
+import Alpine, { loadViewBindings } from './shared/alpine-expressions';
 import './shared/secret-link';
 import dialog from './shared/dialog';
 import intersect from '@alpinejs/intersect';
@@ -22,10 +23,6 @@ import dashboard from './components/dashboard';
 import pwStrength from './components/pw-strength';
 import tagSelect from './components/tag-select';
 
-const { default: Alpine } = await (document.querySelector('meta[name="alpine-csp"]')
-    ? import('@alpinejs/csp')
-    : import('alpinejs'));
-
 // After a redeploy, Vite regenerates every chunk hash and the old chunks are
 // gone. A still-open tab holding the previous bundle then 404s when it lazily
 // imports a chunk (map/leaflet, markdown, libsodium…). Offer to reload to pick up
@@ -40,6 +37,10 @@ window.addEventListener('vite:preloadError', () => {
     }
 });
 
+await loadViewBindings().catch(error => {
+    window.dispatchEvent(new Event('vite:preloadError'));
+    throw error;
+});
 
 // Zero-knowledge encryption vault (client-side crypto for the Files module).
 // Exposed globally so the vault UI + files component can lock/unlock/encrypt.

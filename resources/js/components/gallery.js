@@ -77,7 +77,7 @@ return {
         this._online = () => this.runPipeline();
         window.addEventListener('online', this._online);
         await this.load();
-        this.$watch('$store.vault.unlocked', (on) => {
+        this.$watch(() => this.$store.vault.unlocked, (on) => {
             if (on && this.state !== 'ready') this.load();
             if (! on) {
                 this.state = 'locked';
@@ -95,7 +95,7 @@ return {
             }
         });
         // Leaving the library clears the selection + any active search.
-        this.$watch('view', (v) => {
+        this.$watch(() => this.view, (v) => {
             this.clearSelection();
             if (v !== 'library') this.clearSearch();
             if (v === 'people' || v === 'person') this._loadPeopleContacts();
