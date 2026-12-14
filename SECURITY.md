@@ -122,3 +122,9 @@ are not silently migrated.
 Gallery scan intents are stored inside the encrypted photo index. The unlocked
 browser resumes these jobs and decrypts images locally. The mail ledger exposes
 pagination of owner-scoped ciphertext. Private search remains in the browser.
+
+The optional transfer-only password export excludes passkeys, records with
+attached passkeys, and unsupported item types. It identifies omitted records
+by count and uses the same compatibility check as import. The existing full
+encrypted export remains available. Verify the destination before retiring the
+source vault.

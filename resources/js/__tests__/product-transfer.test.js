@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { collectSubtree, folderArchive } from '../components/files-subtree';
 import passwords from '../components/passwords';
-import { encryptExport } from '../shared/vault-export';
+import { buildBitwardenJson, decryptExport, encryptExport } from '../shared/vault-export';
 import calendar from '../components/calendar';
 import mail from '../components/mail-archive';
 import contacts from '../components/contacts';
@@ -71,6 +71,54 @@ it('imports eligible password exports in a new vault without opening extra netwo
     expect(page.items).toHaveLength(1);
     expect(page.importResult.unsupported).toBe(true);
     expect(flush).toHaveBeenCalledOnce();
+});
+
+it('can opt in to an encrypted password transfer without changing the existing full export', { timeout: 20000 }, async () => {
+    vi.stubGlobal('window', {});
+    const login = { id: 'login', type: 'login', title: 'Example', fields: { username: 'name', password: 'pass' } };
+    const passkey = { id: 'key', type: 'login', title: 'With passkey', fields: { passkeys: [{ credentialId: 'private' }] } };
+    const server = { id: 'server', type: 'server', title: 'Server', fields: { host: 'local' } };
+    const items = [login, passkey, server, { ...login, id: 'trashed', trashed: true }];
+    const passphrase = 'a distinct transfer passphrase';
+    const page = Object.assign(passwords({}, { exportTransferEmpty: 'Nothing portable' }), {
+        items, $store: { vault: { unlocked: true } },
+    });
+
+    page.openExport();
+    expect(page.exportTransferOnly).toBe(false);
+    page.exportPassphrase = passphrase;
+    await page.exportEncrypted();
+    const [fullEnvelope, fullFilename] = saveBlobAs.mock.calls[0];
+    expect(fullFilename).toMatch(/^ledgerline-export-enc-/);
+    expect(JSON.parse(await decryptExport(fullEnvelope, passphrase))).toEqual(buildBitwardenJson(items, []));
+
+    page.exportTransferOnly = true;
+    expect(page.exportTransferCounts).toEqual({ included: 1, omitted: 2 });
+    page.exportPassphrase = passphrase;
+    await page.exportEncrypted();
+    const [envelope, filename] = saveBlobAs.mock.calls[1];
+    expect(filename).toMatch(/^ledgerline-transfer-enc-/);
+    const eligible = JSON.parse(await decryptExport(envelope, passphrase));
+    expect(eligible.items.map(item => item.name)).toEqual(['Example']);
+
+    const flush = vi.fn().mockResolvedValue(true);
+    const destination = Object.assign(passwords(), {
+        folders: [{ id: 'destination', name: 'Destination' }],
+        $store: { vault: { unlocked: true } }, _save: vi.fn(), _store: () => ({ flush }),
+    });
+    destination.openImport();
+    destination.importFormat = 'ledgerline_encrypted';
+    destination.importPassphrase = passphrase;
+    await destination.importFile({ target: { files: [new File([envelope], filename)] } });
+    expect(destination.importResult).toEqual({ ok: true, count: 1 });
+    expect(destination.items[0].fields.password).toBe('pass');
+
+    page.items = [passkey, server];
+    page.exportPassphrase = passphrase;
+    await page.exportEncrypted();
+    expect(page.exportTransferCounts).toEqual({ included: 0, omitted: 2 });
+    expect(page.exportError).toBe('Nothing portable');
+    expect(saveBlobAs).toHaveBeenCalledTimes(2);
 });
 
 it('never saves a partial gallery download and names every verified original uniquely', async () => {

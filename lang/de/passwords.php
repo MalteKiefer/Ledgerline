@@ -251,4 +251,8 @@ return [
     'import_file' => 'Importdatei für Passwörter auswählen',
     'import_ledgerline_unsupported' => 'Der Export enthält Passkeys oder Ledgerline Eintragstypen, die sich hier nicht wiederherstellen lassen. Es wurden keine Einträge importiert.',
     'import_ledgerline_pending' => 'Die Einträge wurden lokal verarbeitet. Der Server hat die Speicherung noch nicht bestätigt. Prüfe das Zielkonto nach erneuter Verbindung, bevor du erneut importierst.',
+    'export_transfer_only' => 'Auf Einträge beschränken, die Ledgerline importieren kann',
+    'export_transfer_counts' => ':included enthalten, :omitted ausgelassen. Passkeys, Einträge mit Passkeys und nicht unterstützte Typen bleiben draußen. Der Versionsverlauf ist nicht enthalten.',
+    'export_transfer_empty' => 'Für den Ledgerline Import sind keine passenden Einträge vorhanden.',
+    'export_transfer_limit' => 'Die Transferdatei würde das Importlimit von 16 MiB überschreiten.',
 ];

@@ -128,7 +128,7 @@ return [
     'transfer_limits' => 'The module exports are separate. Most contain plaintext. Store them securely. Permissions, shared copies, settings, histories, notes and tasks cannot be moved by this guide.',
     'transfer_files' => 'Export private files from the Files root, or export individual folders for larger collections. Unzip locally and upload the extracted folders on the destination. Verify the files and recreate any missing empty folders.',
     'transfer_gallery' => 'Download the photo originals in selections small enough to fit in a ZIP. Upload the extracted images on the destination. Albums, companion motion clips and edits are not included.',
-    'transfer_passwords' => 'Choose Encrypted export and protect the file with a separate passphrase. At the destination choose Ledgerline encrypted JSON. The importer refuses unsupported types and passkeys. Check the imported items after the save.',
+    'transfer_passwords' => 'Choose Encrypted export and enable the option to include only entries supported by Ledgerline import. Check the number omitted before saving. Use a separate export passphrase. At the destination choose Ledgerline encrypted JSON and verify the imported entries.',
     'transfer_contacts' => 'Export all contacts as vCard, then import the file on the destination.',
     'transfer_calendar' => 'Export the required calendars as ICS. Import each file into its corresponding destination calendar.',
     'transfer_bookmarks' => 'Export the bookmark tree as HTML, then import the file on the destination.',

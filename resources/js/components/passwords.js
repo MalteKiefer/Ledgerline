@@ -9,7 +9,7 @@ import { Vault, VaultShareCrypto } from '../vault';
 import { mergeManifest } from '../shared/manifest-merge';
 import { apiRequest, jsonHeaders, getJson, postForm } from '../shared/api';
 import { estimateStrength } from '../shared/strength';
-import { buildBitwardenJson, buildCsv, decryptExport, encryptExport } from '../shared/vault-export';
+import { buildBitwardenJson, buildCsv, decryptExport, encryptExport, isTransferablePasswordItem, PASSWORD_TRANSFER_MAX_BYTES } from '../shared/vault-export';
 import { saveBlobAs } from '../shared/dom';
 
 // Base set of secret field keys. versionDiff extends this with the extra
@@ -795,7 +795,7 @@ export default (config = {}, labels = {}) => ({
         this.importing = true;
         this.importResult = null;
         try {
-            if (importFormat === 'ledgerline_encrypted' && file.size > 16 * 1024 * 1024) throw new Error('Import limit');
+            if (importFormat === 'ledgerline_encrypted' && file.size > PASSWORD_TRANSFER_MAX_BYTES) throw new Error('Import limit');
             const text = await file.text();
             if (!active()) return;
             let source = text;
@@ -804,10 +804,7 @@ export default (config = {}, labels = {}) => ({
                 if (!importPassphrase.trim()) throw new Error('Missing export passphrase');
                 source = await decryptExport(text, importPassphrase);
                 const { items: contents } = JSON.parse(source);
-                if (!Array.isArray(contents) || contents.some(item => (
-                    ![1, 2, 3, 4].includes(item.type) || item.login?.fido2Credentials?.length
-                    || item.fields?.some(field => field.name === '_ledgerline_type')
-                ))) {
+                if (!Array.isArray(contents) || contents.some(item => !isTransferablePasswordItem(item))) {
                     if (active()) this.importResult = { ok: false, unsupported: true };
                     return;
                 }
@@ -848,6 +845,8 @@ export default (config = {}, labels = {}) => ({
     exportOpen: false,
     exportConfirmed: false,
     exportPassphrase: '',
+    exportTransferOnly: false,
+    _exportRun: 0,
     exportWorking: false,
     exportDone: '',
     exportError: '',
@@ -855,6 +854,8 @@ export default (config = {}, labels = {}) => ({
     resetConfirmText: '',
     resetWorking: false,
     openExport() {
+        this._exportRun++;
+        this.exportTransferOnly = false;
         this.exportOpen = true;
         this.exportConfirmed = false;
         this.exportPassphrase = '';
@@ -863,6 +864,8 @@ export default (config = {}, labels = {}) => ({
         this.exportError = '';
     },
     _closeExport() {
+        this._exportRun++;
+        this.exportWorking = false;
         this.exportOpen = false;
         this.exportPassphrase = '';
         this.exportError = '';
@@ -905,21 +908,52 @@ export default (config = {}, labels = {}) => ({
             this.exportError = labels.exportFailed || 'Export failed.';
         } finally { this.exportWorking = false; }
     },
+    get exportTransferCounts() {
+        const { items } = buildBitwardenJson(this.items, this.folders);
+        const included = items.filter(isTransferablePasswordItem).length;
+        return { included, omitted: items.length - included };
+    },
     async exportEncrypted() {
-        if (! this.exportPassphrase.trim()) return;
+        if (!this.exportOpen || !this.$store.vault.unlocked || !this.exportPassphrase.trim() || this.exportWorking) return;
+        const run = ++this._exportRun;
+        const active = () => this._exportRun === run && this.exportOpen && this.$store.vault.unlocked;
+        const transferOnly = this.exportTransferOnly;
         this.exportWorking = true;
         this.exportError = '';
         this.exportDone = '';
         try {
             const obj = buildBitwardenJson(this.items, this.folders);
-            const envelope = await encryptExport(JSON.stringify(obj), this.exportPassphrase);
-            saveBlobAs(envelope, 'ledgerline-export-enc-' + this._exportTimestamp() + '.json', 'application/json');
+            if (transferOnly) {
+                obj.items = obj.items.filter(isTransferablePasswordItem);
+                if (!obj.items.length) {
+                    this.exportError = labels.exportTransferEmpty;
+                    return;
+                }
+            }
+
+            const source = JSON.stringify(obj);
+            // The envelope holds base64 ciphertext, so a payload taking up
+            // three quarters of the allowed file size cannot fit.
+            if (transferOnly && new Blob([source]).size >= PASSWORD_TRANSFER_MAX_BYTES * 0.75) {
+                this.exportError = labels.exportTransferLimit;
+                return;
+            }
+
+            const envelope = await encryptExport(source, this.exportPassphrase);
+            if (!active()) return;
+            if (transferOnly && new Blob([envelope]).size > PASSWORD_TRANSFER_MAX_BYTES) {
+                this.exportError = labels.exportTransferLimit;
+                return;
+            }
+            const prefix = transferOnly ? 'ledgerline-transfer-enc-' : 'ledgerline-export-enc-';
+            saveBlobAs(envelope, prefix + this._exportTimestamp() + '.json', 'application/json');
             this.exportDone = labels.exportDone || 'Done.';
             this.exportPassphrase = '';
-        } catch (e) {
-            this.exportDone = '';
-            this.exportError = labels.exportFailed || 'Export failed.';
-        } finally { this.exportWorking = false; }
+        } catch {
+            if (active()) this.exportError = labels.exportFailed || 'Export failed.';
+        } finally {
+            if (this._exportRun === run) this.exportWorking = false;
+        }
     },
 
     iconRefreshing: false,

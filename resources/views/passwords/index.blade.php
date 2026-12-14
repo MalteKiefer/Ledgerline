@@ -59,6 +59,8 @@
             company: @js(__('passwords.f_company')), street: @js(__('passwords.f_street')), city: @js(__('passwords.f_city')),
             state: @js(__('passwords.f_state')), zip: @js(__('passwords.f_zip')), country: @js(__('passwords.f_country')),
         },
+        exportTransferEmpty: @js(__('passwords.export_transfer_empty')),
+        exportTransferLimit: @js(__('passwords.export_transfer_limit')),
         exportDone: @js(__('passwords.export_done')),
         exportFailed: @js(__('passwords.export_failed')),
         resetConfirmWord: @js(__('passwords.reset_confirm_word')),
@@ -807,9 +809,17 @@
             {{-- Encrypted section --}}
             <div class="mt-4 rounded-lg border border-gray-200 dark:border-gray-800 p-3">
               <p class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ __('passwords.export_encrypted') }}</p>
+              <label class="mt-2 flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
+                <input type="checkbox" x-model="exportTransferOnly" :disabled="exportWorking" class="mt-0.5 rounded text-accent focus:ring-accent">
+                <span>{{ __('passwords.export_transfer_only') }}</span>
+              </label>
+              <template x-if="exportTransferOnly">
+                <p class="mt-2 text-xs text-gray-600 dark:text-gray-400" role="status"
+                   x-text="@js(__('passwords.export_transfer_counts')).replace(':included', exportTransferCounts.included).replace(':omitted', exportTransferCounts.omitted)"></p>
+              </template>
               <div class="mt-2 flex items-center gap-2">
                 <input type="password" x-model="exportPassphrase" placeholder="{{ __('passwords.export_passphrase') }}" class="block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm focus:border-accent focus:ring-accent">
-                <button type="button" @click="exportEncrypted()" :disabled="exportWorking || ! exportPassphrase.trim()" class="shrink-0 rounded-md ll-accent px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+                <button type="button" @click="exportEncrypted()" :disabled="exportWorking || ! exportPassphrase.trim() || (exportTransferOnly && !exportTransferCounts.included)" aria-label="{{ __('passwords.export_encrypted') }}" class="shrink-0 rounded-md ll-accent px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
                   <x-icon name="lock-closed" class="h-4 w-4" />
                 </button>
               </div>

@@ -28,6 +28,9 @@
   confirmation.
 * Preserve every remaining member's key wrap during shared vault rotation.
   Preserve pending invitations and reject invitations prepared for stale keys.
+  Rewrap documents and their retained file versions when rotating shared folders.
+* Offer an optional encrypted password transfer file limited to supported entries and show included and omitted counts before exporting.
+
 * Preserve queued gallery scans when some photos could not be read or processed.
 
 * Bound contact and bookmark rendering, group visible map markers, and expand the calendar grid once per visible range.
@@ -36,7 +39,6 @@
 
 * Wait for confirmation before marking gallery originals as uploaded, then resume associated scans from the encrypted gallery after reconnecting.
 * Browse older encrypted mail in bounded ranges without sharing search terms with the server.
-  Rewrap documents and their retained file versions when rotating shared folders.
 
 * Guide device and account transfers in the profile. Export the private file tree locally and import supported password records directly from an encrypted Ledgerline export.
 
