@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Wait for the calendar day grid to become visible before testing keyboard focus.
+
 * Load the PHP 8.5 rules once in the Rector quality report. CI reports suggested changes and fails on execution errors.
 
 * Guard gallery cleanup with the committed index version. Older clients must

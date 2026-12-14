@@ -372,9 +372,12 @@ try {
         if (path === '/calendar') {
             const calendar = page.locator('[x-data^="calendar("]');
             await calendar.evaluate(el => { window.Alpine.$data(el).view = 'day'; });
-            const hours = calendar.locator('button[data-hour]');
+            // Alpine keeps the hour grid mounted while the month view hides it.
+            const hours = calendar.locator('button[data-hour]:visible');
+            await hours.first().waitFor();
             await hours.first().press('ArrowDown');
-            assert(await hours.nth(1).evaluate(el => el === document.activeElement && !!el.ariaLabel));
+            assert(await hours.nth(1).evaluate(el => el === document.activeElement), 'ArrowDown must focus the next hour');
+            assert((await hours.nth(1).getAttribute('aria-label'))?.trim(), 'The focused hour needs a label');
             await page.keyboard.press('Enter');
             assert.equal(await calendar.evaluate(el => window.Alpine.$data(el).editorOpen), true);
             // The dialog takes focus on the next animation frame after Alpine renders.
