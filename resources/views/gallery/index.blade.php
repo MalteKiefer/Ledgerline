@@ -11,6 +11,8 @@
         token: '{{ csrf_token() }}',
      }, {
         loadFailed: @js(__('gallery.load_failed')),
+        downloadFailed: @js(__('gallery.bulk_download_failed')),
+        zipLimit: @js(__('gallery.zip_limit')),
         indexDegraded: @js(__('gallery.index_degraded')),
         deleteConfirm: @js(__('gallery.delete_confirm')),
         purgeConfirm: @js(__('gallery.purge_confirm')),

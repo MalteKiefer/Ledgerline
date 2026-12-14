@@ -5,6 +5,8 @@ import calendar from '../components/calendar';
 import mail from '../components/mail-archive';
 import contacts from '../components/contacts';
 import bookmarks from '../components/bookmarks';
+import gallery from '../components/gallery';
+import { fetchBlobBuffer } from '../shared/blob-io';
 import { saveBlobAs } from '../shared/dom';
 import { csvRows } from '../shared/health-metrics';
 
@@ -22,6 +24,55 @@ it('exports originals into their folder without trash or path traversal', async 
     expect(files['Root/removed']).toBeUndefined();
     tree.files[0].name = '../one';
     await expect(folderArchive(tree, read)).rejects.toThrow();
+});
+
+it('never saves a partial gallery download and names every verified original uniquely', async () => {
+    const llToast = vi.fn();
+    vi.stubGlobal('window', { llToast });
+    const read = vi.fn().mockResolvedValueOnce(Uint8Array.of(1)).mockRejectedValueOnce(new Error('Unavailable'));
+    const photo = (id, name) => ({ id, name, size: 1, mime: 'image/png', originalRef: id, originalKey: 'key' });
+    const page = Object.assign(gallery({}, { downloadFailed: 'Failed', zipLimit: 'Limit' }), {
+        selected: ['one', 'two'], index: { photos: [photo('one', 'lake.png'), photo('two', 'LAKE.png')] },
+        _decryptBlob: read, $store: { vault: { unlocked: true } },
+    });
+
+    await page.bulkDownload();
+    expect(page.downloadDone).toBe(1);
+    expect(page.downloadTotal).toBe(2);
+    expect(page.downloadBusy).toBe(false);
+    expect(llToast).toHaveBeenCalledWith('Failed');
+    expect(saveBlobAs).not.toHaveBeenCalled();
+
+    read.mockResolvedValue(Uint8Array.of(2));
+    await page.bulkDownload();
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(page.downloadDone).toBe(2);
+    expect(saveBlobAs).toHaveBeenCalledOnce();
+    expect(saveBlobAs.mock.calls[0].slice(1)).toEqual(['fotos-2.zip', 'application/zip']);
+    expect(Object.keys(unzipSync(saveBlobAs.mock.calls[0][0]))).toEqual(['lake.png', 'LAKE (2).png']);
+
+    saveBlobAs.mockClear();
+    page.index.photos[1].size = 128 * 1024 * 1024;
+    await page.bulkDownload();
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(llToast).toHaveBeenLastCalledWith('Limit');
+    expect(saveBlobAs).not.toHaveBeenCalled();
+
+    page.index.photos.pop();
+    await page.bulkDownload();
+    expect(llToast).toHaveBeenLastCalledWith('Failed');
+    expect(saveBlobAs).not.toHaveBeenCalled();
+});
+
+it('cancels a bounded blob response when actual streamed bytes exceed the limit', async () => {
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream({
+        start(controller) { controller.enqueue(Uint8Array.of(1, 2)); },
+        cancel,
+    }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+    await expect(fetchBlobBuffer('/raw/one', 1)).rejects.toThrow('archive limit');
+    expect(cancel).toHaveBeenCalledOnce();
 });
 
 it('refreshes matching ICS UIDs only after approval and within the selected calendar', async () => {

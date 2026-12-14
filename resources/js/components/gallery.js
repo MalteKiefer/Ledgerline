@@ -22,6 +22,7 @@ import { contactNameParts, contactDisplayName, contactsSortPref } from '../share
 import { dec6 } from '../shared/canonical-json';
 import { fileSigFromBlob } from '../shared/file-sig';
 import { galleryRenderPool } from '../shared/gallery-render-pool';
+import { ARCHIVE_MAX_BYTES, ARCHIVE_MAX_ENTRIES, folderArchive } from './files-subtree';
 
 // Last time a gallery blob-reconcile actually ran — dedupes bursts across
 // component re-mounts (module scope, like files.js `_filesReconAt`).
@@ -782,8 +783,8 @@ return {
     _padBlob(blob) {
         return padBlob(blob);
     },
-    _decryptBlob(ref, key) {
-        return fetchDecrypt(config.rawBase, ref, key);
+    _decryptBlob(ref, key, maxBytes) {
+        return fetchDecrypt(config.rawBase, ref, key, maxBytes);
     },
     // Cheap exact-file signature: byte size + SHA-256 over the first and last
     // 1 MiB. Bounded memory (never buffers a whole video), and collisions for two
@@ -1231,45 +1232,62 @@ return {
     // client-side (ZK) then zipped; a single selection downloads the bare file.
     async bulkDownload() {
         if (! this.selectedCount || this.downloadBusy) return;
-        const photos = [];
-        this._eachSelected((p) => { if (p.originalRef) photos.push(p); });
-        if (! photos.length) return;
+        const epoch = generation;
+        const active = () => epoch === generation && this.$store.vault.unlocked;
+        if (!active()) return;
+
         this.downloadBusy = true;
         this.downloadDone = 0;
-        this.downloadTotal = photos.length;
+        this.downloadTotal = this.selectedCount;
+        const photos = [];
+        const used = new Set();
+        const suffixes = new Map();
+        const nameKey = name => name.normalize().toLowerCase();
         try {
-            // Single photo → download the file directly (no zip wrapper).
+            if (this.downloadTotal > ARCHIVE_MAX_ENTRIES) throw new Error('archive limit');
+            this._eachSelected(photo => {
+                if (!photo.originalRef || !photo.originalKey) throw new Error('Missing original');
+                const original = this._downloadName(photo).replace(/[\\/:]|\p{Cc}/gu, '_').replace(/[. ]+$/u, '') || 'photo';
+                const dot = original.lastIndexOf('.');
+                const base = dot > 0 ? original.slice(0, dot) : original;
+                const ext = dot > 0 ? original.slice(dot) : '';
+                const originalKey = nameKey(original);
+                let name = original;
+                let suffix = suffixes.get(originalKey) ?? 2;
+                while (used.has(nameKey(name))) name = `${base} (${suffix++})${ext}`;
+                suffixes.set(originalKey, suffix);
+                used.add(nameKey(name));
+                photos.push({ originalRef: photo.originalRef, originalKey: photo.originalKey, name, size: photo.size, mime: photo.mime, folder: null });
+            });
+            if (photos.length !== this.downloadTotal) throw new Error('Missing selection');
+            // Keep direct downloads available for large originals. The ZIP reads
+            // sequentially and separately caps plaintext and padded ciphertext.
             if (photos.length === 1) {
-                const p = photos[0];
-                const bytes = await this._decryptBlob(p.originalRef, p.originalKey);
-                saveBlobAs(new Blob([bytes], { type: p.mime || 'application/octet-stream' }), this._downloadName(p));
+                const photo = photos[0];
+                const bytes = await this._decryptBlob(photo.originalRef, photo.originalKey);
+                if (!active()) return;
+                saveBlobAs(bytes, photo.name, photo.mime);
                 this.downloadDone = 1;
                 return;
             }
-            // Multiple → build a ZIP (fflate). Names deduped so same-named files
-            // don't collide inside the archive.
-            const files = {};
-            const used = new Set();
-            let idx = 0;
-            const worker = async () => {
-                while (idx < photos.length) {
-                    const p = photos[idx++];
-                    try {
-                        const bytes = await this._decryptBlob(p.originalRef, p.originalKey);
-                        let name = this._downloadName(p);
-                        if (used.has(name)) { const dot = name.lastIndexOf('.'); const base = dot > 0 ? name.slice(0, dot) : name; const ext = dot > 0 ? name.slice(dot) : ''; let k = 2; while (used.has(`${base} (${k})${ext}`)) k++; name = `${base} (${k})${ext}`; }
-                        used.add(name);
-                        files[name] = new Uint8Array(bytes);
-                    } catch { /* skip one bad blob */ }
-                    this.downloadDone++;
-                }
-            };
-            await Promise.all(Array.from({ length: Math.min(3, photos.length) }, worker));
-            const { zip } = await import('fflate');
-            const zipped = await new Promise((resolve, reject) => zip(files, { level: 0 }, (err, data) => err ? reject(err) : resolve(data)));
-            saveBlobAs(new Blob([zipped], { type: 'application/zip' }), `fotos-${photos.length}.zip`);
-        } catch {
-            window.llToast?.(labels.downloadFailed || 'Download failed.');
+
+            let bytesRemaining = ARCHIVE_MAX_BYTES;
+            const archive = await folderArchive({ folders: [], files: photos }, async photo => {
+                if (!active()) throw new Error('Vault locked');
+                // Leave room for Padmé padding, encryption frames and headers.
+                const maxCiphertext = Math.ceil(bytesRemaining * 1.25) + 65536;
+                const bytes = await this._decryptBlob(photo.originalRef, photo.originalKey, maxCiphertext);
+                if (!active()) throw new Error('Vault locked');
+                bytesRemaining -= bytes.byteLength;
+                if (bytesRemaining < 0) throw new Error('archive limit');
+                this.downloadDone++;
+                return bytes;
+            });
+            if (active()) saveBlobAs(archive, `fotos-${photos.length}.zip`, 'application/zip');
+        } catch (error) {
+            if (!active()) return;
+            const message = error.message === 'archive limit' ? labels.zipLimit : labels.downloadFailed;
+            window.llToast?.(message || 'Download failed.');
         } finally {
             this.downloadBusy = false;
         }

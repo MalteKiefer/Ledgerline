@@ -6,13 +6,42 @@
 let _blobActive = 0;
 const _blobWaiters = [];
 const BLOB_CONCURRENCY = 6;
-export async function fetchBlobBuffer(url) {
+async function readBoundedBlob(response, limit) {
+    if (!response.body) throw new Error('Empty download');
+    const reader = response.body.getReader();
+    const chunks = [];
+    let size = 0;
+    try {
+        for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > limit) throw new Error('archive limit');
+            chunks.push(value);
+        }
+    } catch (error) {
+        try { await reader.cancel(); } catch { /* Preserve the original failure. */ }
+        throw error;
+    } finally {
+        reader.releaseLock();
+    }
+
+    const buffer = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+        buffer.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return buffer.buffer;
+}
+
+export async function fetchBlobBuffer(url, maxBytes) {
     if (_blobActive >= BLOB_CONCURRENCY) await new Promise((r) => _blobWaiters.push(r));
     _blobActive++;
     try {
         for (let tries = 0; ; tries++) {
             const res = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
-            if (res.ok) return await res.arrayBuffer();
+            if (res.ok) return maxBytes === undefined ? await res.arrayBuffer() : await readBoundedBlob(res, maxBytes);
             if (res.status === 429 && tries < 6) {
                 const ra = parseInt(res.headers.get('Retry-After') || '', 10);
                 const wait = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.min(8000, 400 * 2 ** tries) + Math.random() * 300;
@@ -32,8 +61,8 @@ export async function fetchBlobBuffer(url) {
     }
 }
 
-export async function fetchDecrypt(rawBase, ref, key) {
-    return window.Vault.decryptFile(await fetchBlobBuffer(`${rawBase}/${ref}`), key);
+export async function fetchDecrypt(rawBase, ref, key, maxBytes) {
+    return window.Vault.decryptFile(await fetchBlobBuffer(`${rawBase}/${ref}`, maxBytes), key);
 }
 
 // Bounded lane pool for thumbnail loading — a fast scroll intersects dozens of

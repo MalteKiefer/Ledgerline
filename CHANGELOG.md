@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Save gallery selections as ZIP archives only when every selected original was retrieved. Cap ZIP downloads at 128 MiB and 10,000 entries.
+
 * Use the current PHPUnit option to keep isolated restore runs out of test history.
 
 * Wait for the calendar day grid to become visible before testing keyboard focus.
