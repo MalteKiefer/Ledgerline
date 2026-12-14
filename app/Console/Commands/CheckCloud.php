@@ -40,6 +40,9 @@ final class CheckCloud extends Command
         if (config('database.redis.client') === 'predis' && ($queue === 'redis' || config('cache.default') === 'redis')) {
             $this->warn('Long backups may outlive idle Valkey connections. Use CACHE_STORE=database and QUEUE_CONNECTION=database on Cloud.');
         }
+        if (! config('security.block_private_hosts')) {
+            $this->warn('Private outbound integration targets are permitted. Review network egress before allowing this on Cloud.');
+        }
         $endpoint = config("filesystems.disks.$disk.endpoint");
         $passphrase = config('backup.passphrase');
         $appKey = config('app.key');

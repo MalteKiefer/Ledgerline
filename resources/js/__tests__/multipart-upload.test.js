@@ -9,7 +9,7 @@ const partSize = 8 * 1024 * 1024;
 beforeAll(async () => { await Vault.ready(); });
 beforeEach(() => {
     Vault.vk = crypto.getRandomValues(new Uint8Array(32));
-    vi.stubGlobal('window', { Vault, LLGalleryStore: { newId: () => 'photo' } });
+    vi.stubGlobal('window', { Vault, LLGalleryStore: { newId: () => 'photo', flush: vi.fn().mockResolvedValue(true) } });
 });
 afterEach(() => {
     Vault.vk = null;
@@ -44,7 +44,7 @@ it('uploads a gallery video in bounded encrypted parts with a large random pad a
     const file = new File([bytes], 'private.mp4', { type: 'video/mp4' });
     const readWhole = vi.spyOn(file, 'arrayBuffer').mockRejectedValue(new Error('whole file read'));
     const page = Object.assign(gallery({ multipart: true, token: 'csrf', uploadUrl: '/gallery/upload' }), {
-        _deriveOnDevice: vi.fn(), _save: vi.fn(), refreshUsage: vi.fn(), runPipeline: vi.fn(),
+        state: 'ready', _deriveOnDevice: vi.fn(), _save: vi.fn(), refreshUsage: vi.fn(), runPipeline: vi.fn(),
     });
     await page.upload([file]);
     expect(page.uploads[0]).toMatchObject({ state: 'done', progress: 100 });

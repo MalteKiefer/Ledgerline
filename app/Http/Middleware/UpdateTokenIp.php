@@ -47,6 +47,12 @@ class UpdateTokenIp
                 $token->delete();
                 abort(401, 'Device wiped.');
             }
+            if ($token->wipe_requested_at !== null
+                && ! $request->routeIs('api.me', 'api.device.heartbeat', 'api.auth.destroy')) {
+                return response()->json(['error' => 'device_wipe_pending', 'wipe' => true], 401)
+                    ->header('Cache-Control', 'no-store');
+            }
+
             // Record an IP change as its own event (a token hopping IPs is a theft
             // signal), then persist the new IP for the device list.
             if ($token->ip !== $request->ip()) {

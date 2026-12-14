@@ -1,5 +1,5 @@
 <x-layouts.app :title="__('gallery.title')">
-  <div x-data="vaultGallery({
+  <div data-ll-feature="vaultGallery" data-load-error="{{ __('common.page_feature_failed') }}" x-data="vaultGallery({
         multipart: @js(config('filesystems.disks.'.config('files.disk').'.driver') === 's3'),
         uploadUrl: '{{ url('/gallery/upload') }}',
         rawBase: '{{ url('/gallery/raw') }}',
@@ -14,6 +14,7 @@
         downloadFailed: @js(__('gallery.bulk_download_failed')),
         zipLimit: @js(__('gallery.zip_limit')),
         indexDegraded: @js(__('gallery.index_degraded')),
+        indexPending: @js(__('gallery.index_pending')),
         deleteConfirm: @js(__('gallery.delete_confirm')),
         purgeConfirm: @js(__('gallery.purge_confirm')),
         emptyTrashConfirm: @js(__('gallery.empty_trash_confirm')),
@@ -41,6 +42,7 @@
         uploadMerged: @js(__('gallery.upload_merged')),
         uploadSkipped: @js(__('gallery.upload_skipped')),
         shareError: @js(__('gallery.share_error')),
+        shareConflict: @js(__('gallery.share_conflict')),
         shareCopied: @js(__('gallery.share_copied')),
      })">
 
@@ -475,7 +477,7 @@
                 <button type="button" @click="openPerson(b.pp)" class="group flex w-20 flex-col items-center focus:outline-none">
                   <div class="relative aspect-square w-16 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 transition group-hover:ring-2 group-hover:ring-gray-900 dark:group-hover:ring-gray-100"
                        x-intersect="personCover(b.pp) && faceThumb(personCover(b.pp))">
-                    <img x-show="personCover(b.pp) && faceThumbs[personCover(b.pp).cropRef]" :src="personCover(b.pp) && faceThumbs[personCover(b.pp).cropRef]" class="h-full w-full object-cover">
+                    <img alt="" x-show="personCover(b.pp) && faceThumbs[personCover(b.pp).cropRef]" :src="personCover(b.pp) && faceThumbs[personCover(b.pp).cropRef]" class="h-full w-full object-cover">
                     <div x-show="! (personCover(b.pp) && faceThumbs[personCover(b.pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-6 w-6 text-gray-300 dark:text-gray-600" /></div>
                   </div>
                   <p class="mt-1.5 max-w-full truncate text-xs font-medium text-gray-800 dark:text-gray-200" x-text="personLabel(b.pp)"></p>
@@ -535,7 +537,7 @@
               <button type="button" @click="openPerson(pp)" class="group flex flex-col items-center focus:outline-none">
                 <div class="relative aspect-square w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 transition duration-300 group-hover:ring-2 group-hover:ring-gray-900 dark:group-hover:ring-gray-100 group-hover:shadow-md"
                      x-intersect="personCover(pp) && faceThumb(personCover(pp))">
-                  <img x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover transition duration-300 group-hover:scale-105">
+                  <img alt="" x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover transition duration-300 group-hover:scale-105">
                   <div x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-8 w-8 text-gray-300 dark:text-gray-600" /></div>
                 </div>
                 <p class="mt-2 max-w-full truncate text-sm font-medium text-gray-800 dark:text-gray-200" x-text="personLabel(pp) || (@js(__('gallery.person_unnamed')))"></p>
@@ -681,7 +683,7 @@
         <template x-if="viewer.kind === 'loading'"><x-icon name="arrow-path" class="h-8 w-8 animate-spin text-white/60" /></template>
         <template x-if="viewer.kind === 'image'">
           <div class="relative" @click.stop>
-            <img :src="viewer.src" x-ref="vimg" @load="_fitViewer()" x-show="! viewer.motionOn" :style="viewerTransform()" class="max-h-[92vh] max-w-full rounded-lg">
+            <img :src="viewer.src" :alt="viewer.photo ? photoLabel(viewer.photo) : ''" x-ref="vimg" @load="_fitViewer()" x-show="! viewer.motionOn" :style="viewerTransform()" class="max-h-[92vh] max-w-full rounded-lg">
             <template x-if="viewer.motionOn">
               <video :src="viewer.motionSrc" autoplay muted playsinline @ended="stopMotion()" :style="viewerTransform()" class="max-h-[92vh] max-w-full rounded-lg"></video>
             </template>
@@ -938,7 +940,7 @@
             <button type="button" @click="assignToPerson(pp)" class="group flex flex-col items-center focus:outline-none">
               <span class="relative h-16 w-16 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 group-hover:ring-gray-900 dark:group-hover:ring-gray-100 flex items-center justify-center"
                     x-intersect="personCover(pp) && faceThumb(personCover(pp))">
-                <img x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
+                <img alt="" x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
                 <span x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])"><x-icon name="user" class="h-7 w-7 text-gray-300 dark:text-gray-600" /></span>
               </span>
               <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="personLabel(pp) || (@js(__('gallery.person_unnamed')))"></span>
@@ -962,7 +964,7 @@
             <button type="button" @click="mergeInto(pp)" class="group flex flex-col items-center focus:outline-none">
               <span class="relative h-20 w-20 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 group-hover:ring-gray-900 dark:group-hover:ring-gray-100"
                     x-intersect="personCover(pp) && faceThumb(personCover(pp))">
-                <img x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
+                <img alt="" x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
                 <span x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-8 w-8 text-gray-300 dark:text-gray-600" /></span>
               </span>
               <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="personLabel(pp) || (@js(__('gallery.person_unnamed')))"></span>
@@ -987,7 +989,7 @@
             <button type="button" @click="moveFaceToPerson(pp)" class="group flex flex-col items-center focus:outline-none">
               <span class="relative h-20 w-20 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 group-hover:ring-gray-900 dark:group-hover:ring-gray-100"
                     x-intersect="personCover(pp) && faceThumb(personCover(pp))">
-                <img x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
+                <img alt="" x-show="personCover(pp) && faceThumbs[personCover(pp).cropRef]" :src="personCover(pp) && faceThumbs[personCover(pp).cropRef]" class="h-full w-full object-cover">
                 <span x-show="! (personCover(pp) && faceThumbs[personCover(pp).cropRef])" class="flex h-full w-full items-center justify-center"><x-icon name="user" class="h-8 w-8 text-gray-300 dark:text-gray-600" /></span>
               </span>
               <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="personLabel(pp) || (@js(__('gallery.person_unnamed')))"></span>

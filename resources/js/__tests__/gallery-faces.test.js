@@ -112,10 +112,11 @@ it('requires opt-in after uploads and reports unavailable local weights', async 
     page.index.photos = [photo(1)];
     await page.runPipeline();
     expect(loadFaceModels).not.toHaveBeenCalled();
-    page.autoFaces = true;
+    page.index.photos[0].scanPending = { id: 'persisted', faces: true, limit: 0 };
     loadFaceModels.mockRejectedValueOnce(new Error('offline'));
     await page.runPipeline();
     expect(page.facesFailed).toBe(true);
+    expect(page.index.photos[0].scanPending.id).toBe('persisted');
     expect(page.peopleScanning).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
 });

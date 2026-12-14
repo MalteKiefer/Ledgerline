@@ -156,6 +156,16 @@ export function buildBitwardenJson(items, folders) {
     };
 }
 
+// The local importer handles the native Bitwarden mappings only. Keep the
+// optional transfer export and import on the same compatibility boundary.
+export const PASSWORD_TRANSFER_MAX_BYTES = 16 * 1024 * 1024;
+
+export function isTransferablePasswordItem(item) {
+    return Boolean(item && [1, 2, 3, 4].includes(item.type)
+        && !item.login?.fido2Credentials?.length
+        && (!item.fields || (Array.isArray(item.fields) && !item.fields.some(field => field?.name === '_ledgerline_type'))));
+}
+
 // ---- CSV export ----
 
 function csvEscape(val) {

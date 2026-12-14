@@ -69,9 +69,9 @@ class PublicShareController extends Controller
 
         abort_if($share->needsPassword(), 403);
 
-        if (! $share->allow_download) {
-            abort(403, 'Download not allowed for this share.');
-        }
+        // Preview-only album manifests and allowlists exclude originals.
+        // Match the web viewer's access to the selected encrypted previews.
+        abort_if(! $share->allow_download && $share->kind !== 'gallery_album', 403);
 
         if (! Str::isUuid($ref)) {
             abort(404);

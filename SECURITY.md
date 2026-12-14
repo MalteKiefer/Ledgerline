@@ -11,7 +11,9 @@ Record the exact Git commit, scope, independent cryptography reviewer, signed
 report location, unresolved issues and accountable approver. Cover browser
 delivery integrity, recovery, key wrapping, sharing and revocation. A missing
 review leaves approval pending. The application security owner must recheck
-the Alpine unsafe-eval exception at each release. Compare the deployed
+the Alpine unsafe-eval exception for the authenticated shell and share pages
+at each release. The credential entry pages use a separate policy without
+dynamic script evaluation. Compare the deployed
 application and isolated download headers against SecurityHeadersTest. Verify
 the approved inline script hash and the separate restrictive download policy.
 
@@ -61,6 +63,15 @@ replace affected secrets and shares, confirm each revocation, and move contents
 to a fresh independently keyed vault. Prior copies remain readable to holders
 of the original key.
 
+Pending remote wipes restrict a token to the wipe notice and self-revocation.
+No profile data or other authenticated operations remain available during that
+window. Immediate revocation still ends all access.
+
+Public link updates require a matching revision. Preview-only album links contain
+encrypted previews and omit original references. Web and device API both validate
+the published allowlist and ownership. Visible previews can still be saved by
+their recipients.
+
 ## Recovery
 
 A complete backup uses the same database snapshot for the dump and its
@@ -90,7 +101,7 @@ pending.
 | Login and application traffic | Platform operator sees IP, path, timing and size | Inventory proxy, access, worker, application, audit and backup logs. Record readers and expiry per provider. Check exports for absence of synthetic body markers. |
 | Gallery and Explore street maps | OpenStreetMap receives IP, origin and tile area | External policy. Confirm tiles load with synthetic positions. |
 | Explicit place search | Photon receives query, IP and origin | External policy. Confirm no request until explicit submission. |
-| Calendar reminders | Server receives user and due time | Scheduled dispatch prunes delivered rows after seven days. The desktop notification is primary. Phone push is best effort. |
+| Calendar reminders | Server receives user and due time | The in-app reminder is committed first. A worker retries generic phone pushes. Scheduled dispatch prunes delivered rows after seven days. |
 | Archived mail | Server retains encrypted originals | Hiding preserves the original for the archive lifetime. Check visibility and objects before and after account removal and sweep. |
 | Active account | Operator controls active storage, logs and backups | Verify deletion, sweep and backup expiry separately. Users control device copies and recipients control exports. |
 | Sealed history | Operator stores encrypted roots by version | Count limit of 20 by default. No elapsed time guarantee. Check oldest timestamps per module under daily and sporadic edits against policy. |
@@ -107,3 +118,13 @@ plaintext. The supported password import opens an independently protected
 Ledgerline export in the browser and saves the records into the destination
 vault. Shared content, passkeys in password exports and account credentials
 are not silently migrated.
+
+Gallery scan intents are stored inside the encrypted photo index. The unlocked
+browser resumes these jobs and decrypts images locally. The mail ledger exposes
+pagination of owner-scoped ciphertext. Private search remains in the browser.
+
+The optional transfer-only password export excludes passkeys, records with
+attached passkeys, and unsupported item types. It identifies omitted records
+by count and uses the same compatibility check as import. The existing full
+encrypted export remains available. Verify the destination before retiring the
+source vault.

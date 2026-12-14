@@ -128,7 +128,7 @@ return [
     'transfer_limits' => 'Die Moduldateien werden getrennt exportiert. Die meisten enthalten Klartext. Bewahre sie geschützt auf. Berechtigungen, geteilte Kopien, Einstellungen, Verläufe, Notizen und Aufgaben lassen sich mit diesem Ablauf nicht übertragen.',
     'transfer_files' => 'Exportiere die privaten Dateien in der Hauptansicht oder bei einem größeren Bestand einzelne Ordner. Entpacke die Dateien lokal und lade die Ordner im Zielkonto hoch. Prüfe die Dateien und erstelle fehlende leere Ordner erneut.',
     'transfer_gallery' => 'Lade die Originale in kleinen Auswahlen als ZIP herunter. Lade die entpackten Bilder ins Zielkonto hoch. Alben, zugehörige Bewegungsvideos und Bearbeitungen sind nicht enthalten.',
-    'transfer_passwords' => 'Wähle den verschlüsselten Export und schütze die Datei mit einer eigenen Passphrase. Wähle im Zielkonto das verschlüsselte Ledgerline JSON. Der Import weist Passkeys und nicht unterstützte Typen ab. Prüfe die Einträge nach dem Speichern.',
+    'transfer_passwords' => 'Wähle den verschlüsselten Export und aktiviere die Option für Einträge, die Ledgerline importieren kann. Prüfe die Anzahl der ausgelassenen Einträge. Verwende eine eigene Exportpassphrase. Wähle im Zielkonto das verschlüsselte Ledgerline JSON und prüfe die importierten Einträge.',
     'transfer_contacts' => 'Exportiere alle Kontakte als vCard und importiere die Datei im Zielkonto.',
     'transfer_calendar' => 'Exportiere die gewünschten Kalender als ICS. Importiere jede Datei in den passenden Zielkalender.',
     'transfer_bookmarks' => 'Exportiere den Lesezeichenbaum als HTML und importiere die Datei im Zielkonto.',

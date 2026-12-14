@@ -1,5 +1,5 @@
 <x-layouts.app :title="__('explore.title')">
-  <div x-data="explore({
+  <div data-ll-feature="explore" data-load-error="{{ __('common.page_feature_failed') }}" x-data="explore({
         uploadUrl: '{{ url('/explore/upload') }}',
         rawBase: '{{ url('/explore/raw') }}',
         galleryRawBase: '{{ url('/gallery/raw') }}',
@@ -7,6 +7,7 @@
         deleteUrl: '{{ url('/explore/blob') }}',
         token: '{{ csrf_token() }}',
      }, {
+        mediaGroup: @js(__('explore.media_group')),
         loadFailed: @js(__('explore.load_failed')),
         mapUnavailable: @js(__('explore.map_unavailable')),
         importFailed: @js(__('explore.import_failed')),

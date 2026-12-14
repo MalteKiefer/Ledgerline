@@ -1,5 +1,5 @@
 <x-layouts.app :title="__('calendar.title')">
-  <div class="mx-auto max-w-[1700px]" x-data="calendar({
+  <div class="mx-auto max-w-[1700px]" data-ll-feature="calendar" data-load-error="{{ __('common.page_feature_failed') }}" x-data="calendar({
         default_calendar: @js(__('calendar.default_calendar')),
         rrule: {
             every: @js(__('calendar.every')),
@@ -14,7 +14,7 @@
         },
         untitled: @js(__('calendar.untitled')),
         updateEvents: @js(__('calendar.update_events')),
-        import_done: @js(__('calendar.import_done')),
+        importSummary: @js(__('calendar.import_summary')),
         feed: { birthday: @js(__('calendar.feed_birthday')), anniversary: @js(__('calendar.feed_anniversary')) },
         remindersUrl: '{{ route('calendar.reminders') }}',
         schoolLabel: @js(__('calendar.school_label')),
@@ -127,7 +127,9 @@
       </div>
 
       {{-- Week / day time grid --}}
-      <div x-show="view !== 'month'" x-cloak class="ll-card !p-0 overflow-hidden">
+      <div x-data="{ schedule: { byDay: {}, hours: [], lo: 0 } }"
+           x-effect="schedule = view === 'month' ? { byDay: {}, hours: [], lo: 0 } : gridSchedule()"
+           x-show="view !== 'month'" x-cloak class="ll-card !p-0 overflow-hidden">
         {{-- Column headers --}}
         <div class="grid border-b border-black/[0.06] dark:border-white/10" :style="gridColsStyle">
           <div></div>
@@ -143,7 +145,7 @@
           <div class="py-1 pr-2 text-right text-[10px] text-gray-400">{{ __('calendar.all_day') }}</div>
           <template x-for="iso in gridDays" :key="'ad'+iso">
             <div class="min-h-[28px] space-y-0.5 border-l border-black/[0.06] dark:border-white/10 p-0.5">
-              <template x-for="ev in allDayEventsForDay(iso)" :key="'ade'+ev.id+iso">
+              <template x-for="ev in schedule.byDay[iso]?.allDay || []" :key="'ade'+ev.id+iso">
                 <button type="button" @click="openEvent(ev)" class="block w-full truncate rounded px-1 text-left text-[11px] text-white" :style="{ background: calColor(ev.calendarId) }" x-text="ev.title || '{{ __('calendar.untitled') }}'"></button>
               </template>
             </div>
@@ -152,13 +154,13 @@
         {{-- Hour grid --}}
         <div class="grid max-h-[68vh] overflow-y-auto" :style="gridColsStyle">
           <div>
-            <template x-for="h in gridHours" :key="'g'+h">
+            <template x-for="h in schedule.hours" :key="'g'+h">
               <div class="h-12 border-b border-black/[0.04] dark:border-white/[0.06] pr-2 text-right text-[10px] text-gray-400" x-text="String(h).padStart(2,'0') + ':00'"></div>
             </template>
           </div>
           <template x-for="iso in gridDays" :key="'col'+iso">
             <div class="relative border-l border-black/[0.06] dark:border-white/10">
-              <template x-for="(h, slotIndex) in gridHours" :key="'c'+iso+h">
+              <template x-for="(h, slotIndex) in schedule.hours" :key="'c'+iso+h">
                 <button type="button" class="block h-12 w-full cursor-pointer border-b border-black/[0.04] dark:border-white/[0.06] hover:bg-accent/5 focus-visible:bg-accent/10"
                     :data-hour="h" :tabindex="slotIndex === 0 ? 0 : -1"
                     :aria-label="fmtDay(iso + 'T12:00:00') + ', ' + String(h).padStart(2, '0') + ':00'"
@@ -166,8 +168,8 @@
                     @keydown.down.prevent="$el.nextElementSibling?.matches('[data-hour]') && $el.nextElementSibling.focus()"
                     @click="openSlot(iso, h)"></button>
               </template>
-              <template x-for="ev in timedEventsForDay(iso)" :key="'e'+ev.id+iso">
-                <button type="button" @click.stop="openEvent(ev)" class="absolute left-0.5 right-0.5 overflow-hidden rounded px-1 py-0.5 text-left text-[11px] leading-tight text-white shadow-sm" :style="{ top: eventStyle(ev).top, height: eventStyle(ev).height, background: calColor(ev.calendarId) }" :title="ev.title">
+              <template x-for="ev in schedule.byDay[iso]?.timed || []" :key="'e'+ev.id+iso">
+                <button type="button" @click.stop="openEvent(ev)" class="absolute left-0.5 right-0.5 overflow-hidden rounded px-1 py-0.5 text-left text-[11px] leading-tight text-white shadow-sm" :style="{ ...eventStyle(ev, schedule.lo), background: calColor(ev.calendarId) }" :title="ev.title">
                   <span class="block truncate font-medium" x-text="ev.title || '{{ __('calendar.untitled') }}'"></span>
                   <span class="block truncate opacity-90" x-text="timeLabel(ev)"></span>
                 </button>

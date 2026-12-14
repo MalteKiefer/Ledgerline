@@ -216,11 +216,13 @@ try {
     await menuButton.click();
     const menu = page.locator('[x-ref="amPanel"]:visible').first();
     await menu.waitFor();
-    await page.waitForFunction(() => {
-        const panel = [...document.querySelectorAll('[x-ref="amPanel"]')].find(el => el.offsetWidth);
-        const box = panel?.getBoundingClientRect();
-        return box && box.left > 0 && box.top > 0 && box.right <= innerWidth && box.bottom <= innerHeight;
-    });
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('[x-ref="amPanel"]'))
+        .some(panel => panel.getClientRects().length && panel.style.top !== ''));
+    const box = await menu.boundingBox();
+    const viewport = page.viewportSize();
+    assert(box && viewport && box.x > 0 && box.y > 0
+        && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height,
+    'Menu sits outside the viewport: ' + JSON.stringify({ box, viewport, style: await menu.getAttribute('style') }));
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden' });
     check();
@@ -353,6 +355,21 @@ try {
             assert(await add.evaluate(el => el === document.activeElement));
             await page.setViewportSize(desktop);
             check();
+        }
+        if (path === '/bookmarks') {
+            const bookmarks = page.locator('[x-data^="bookmarks("]');
+            await page.waitForFunction(() => window.Alpine.$data(document.querySelector('[x-data^="bookmarks("]')).state === 'ready');
+            await bookmarks.evaluate(el => {
+                window.Alpine.$data(el).bookmarks = [{ id: 'menu-test', title: 'Keyboard menu', url: 'https://example.test', tags: [] }];
+            });
+            const entry = bookmarks.getByText('Keyboard menu').locator('xpath=ancestor::li');
+            const trigger = entry.locator('[x-ref="amTrigger"]');
+            const panel = entry.locator('[x-ref="amPanel"]');
+            await trigger.press('Enter');
+            await panel.locator('button:focus').waitFor();
+            await page.keyboard.press('Escape');
+            await panel.waitFor({ state: 'hidden' });
+            assert(await trigger.evaluate(el => el === document.activeElement));
         }
         if (path === '/mail') {
             const archive = page.locator('[x-data^="mailArchive("]');

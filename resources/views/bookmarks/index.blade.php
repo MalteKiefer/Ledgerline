@@ -35,14 +35,14 @@
         </x-module-sidebar>
 
             {{-- Main --}}
-            <section class="min-w-0 flex-1">
+            <section x-effect="refreshList(filtered, listPage)" class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
                     <x-search-field x-model="query" :placeholder="__('bookmarks.search')" class="w-full" />
                     <x-button variant="danger" size="sm" icon="trash" class="shrink-0" x-show="view === 'trash' && trashCount" @click="emptyTrash()">{{ __('bookmarks.empty_trash') }}</x-button>
                 </div>
 
                 <ul class="mt-4 space-y-2">
-                    <template x-for="b in filtered" :key="b.id">
+                    <template x-for="b in listRows" :key="b.id">
                         <li class="flex items-start gap-3 rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-3 shadow-sm"
                             draggable="true" @dragstart="dragItem = { type: 'bookmark', id: b.id }" @dragend="dragItem = null" :class="dragItem && dragItem.type === 'bookmark' && dragItem.id === b.id ? 'opacity-50' : ''">
                             {{-- No server favicon fetch under zero-knowledge (it would
@@ -82,6 +82,7 @@
                         </li>
                     </template>
                 </ul>
+                <x-list-pagination />
                 <x-list-empty filtered="query.trim() || activeTag || (view !== 'all' && view !== 'trash')" :message="__('bookmarks.empty')" class="px-4 py-8" x-show="! filtered.length" />
             </section>
         </div>
@@ -165,29 +166,29 @@
                 </div>
                 <div class="min-h-0 flex-1 space-y-4 overflow-auto p-5" x-show="editing">
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ __('bookmarks.url') }}</label>
+                        <label for="bookmark-url" class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ __('bookmarks.url') }}</label>
                         {{-- No server metadata prefill (the URL is sealed); type it. --}}
-                        <input type="url" x-model="editing.url" placeholder="https://…" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-accent focus:ring-accent sm:text-sm">
+                        <input type="url" id="bookmark-url" x-model="editing.url" placeholder="https://…" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-accent focus:ring-accent sm:text-sm">
                     </div>
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ __('bookmarks.field_title') }}</label>
-                        <input type="text" x-model="editing.title" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-accent focus:ring-accent sm:text-sm">
+                        <label for="bookmark-title" class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ __('bookmarks.field_title') }}</label>
+                        <input type="text" id="bookmark-title" x-model="editing.title" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-accent focus:ring-accent sm:text-sm">
                     </div>
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ __('bookmarks.description') }}</label>
-                        <textarea x-model="editing.description" rows="3" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-accent focus:ring-accent sm:text-sm"></textarea>
+                        <label for="bookmark-description" class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ __('bookmarks.description') }}</label>
+                        <textarea id="bookmark-description" x-model="editing.description" rows="3" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-accent focus:ring-accent sm:text-sm"></textarea>
                     </div>
                     <div class="grid grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ __('bookmarks.field_folder') }}</label>
-                            <select x-model="editing.folderId" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-accent focus:ring-accent sm:text-sm">
+                            <label for="bookmark-folder" class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ __('bookmarks.field_folder') }}</label>
+                            <select id="bookmark-folder" x-model="editing.folderId" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-accent focus:ring-accent sm:text-sm">
                                 <option :value="null">{{ __('bookmarks.no_folder') }}</option>
                                 <template x-for="f in folders" :key="f.id"><option :value="f.id" x-text="f.name"></option></template>
                             </select>
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ __('bookmarks.tags') }}</label>
-                            <x-tag-field :placeholder="__('bookmarks.tags_placeholder')" />
+                            <label for="bookmark-tags" class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ __('bookmarks.tags') }}</label>
+                            <x-tag-field input-id="bookmark-tags" :placeholder="__('bookmarks.tags_placeholder')" />
                         </div>
                     </div>
                     <div class="flex flex-wrap gap-4">

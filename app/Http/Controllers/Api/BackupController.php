@@ -133,7 +133,7 @@ class BackupController extends Controller
      */
     public function jobs(): JsonResponse
     {
-        $jobs = BackupJob::with(['destination', 'runs'])->orderBy('name')->get();
+        $jobs = BackupJob::with('destination')->orderBy('name')->get();
 
         return response()->json([
             'jobs' => $jobs->map(fn (BackupJob $j): array => $this->presentJob($j))->all(),
@@ -155,7 +155,7 @@ class BackupController extends Controller
 
         AuditLog::record('backup.job.created', $job);
 
-        return response()->json(['job' => $this->presentJob($job->load(['destination', 'runs']))], 201);
+        return response()->json(['job' => $this->presentJob($job->load('destination'))], 201);
     }
 
     /**
@@ -171,7 +171,7 @@ class BackupController extends Controller
 
         AuditLog::record('backup.job.updated', $job);
 
-        return response()->json(['job' => $this->presentJob($job->load(['destination', 'runs']))]);
+        return response()->json(['job' => $this->presentJob($job->load('destination'))]);
     }
 
     public function destroyJob(BackupJob $job): JsonResponse

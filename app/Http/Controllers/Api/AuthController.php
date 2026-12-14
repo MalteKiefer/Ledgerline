@@ -67,6 +67,10 @@ class AuthController extends Controller
     /** The authenticated user + storage usage (bearer). */
     public function me(Request $request): JsonResponse
     {
+        if ($this->wipeRequested($request)) {
+            return response()->json(['wipe' => true])->header('Cache-Control', 'no-store');
+        }
+
         $user = $this->requireUser($request);
 
         return response()->json([
@@ -79,8 +83,7 @@ class AuthController extends Controller
                 // no finite cap then. Lets a client render a used/limit ring.
                 'quota' => $this->combinedQuotaBytes($user),
             ],
-            // Kill switch: the owner asked to wipe this client from the web.
-            'wipe' => $this->wipeRequested($request),
+            'wipe' => false,
         ]);
     }
 
@@ -115,6 +118,10 @@ class AuthController extends Controller
      */
     public function heartbeat(Request $request): JsonResponse
     {
+        if ($this->wipeRequested($request)) {
+            return response()->json(['wipe' => true])->header('Cache-Control', 'no-store');
+        }
+
         $request->validate([
             'state' => ['required', 'in:idle,syncing'],
             'detail' => ['nullable', 'string', 'max:160'],
@@ -131,7 +138,7 @@ class AuthController extends Controller
             'sync_reported_at' => now(),
         ])->save();
 
-        return response()->json(['wipe' => $token->wipe_requested_at !== null]);
+        return response()->json(['wipe' => false]);
     }
 
     /** Revoke the presented bearer (log the device out). */

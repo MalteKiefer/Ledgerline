@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     // Login
     'login_title' => 'Sign in',
-    'login_subtitle' => 'Sign in to your Ledgerline account.',
+    'login_subtitle' => 'Keep your files, photos and appointments together in a personal cloud you control.',
     'email' => 'Email',
     'password' => 'Account password',
     'remember' => 'Keep me signed in',
@@ -56,6 +56,7 @@ return [
     // Invite / reset link (mail-independent)
     'invite_title' => 'Set your password',
     'invite_subtitle' => 'Choose a password for :email.',
+    'invite_purpose' => 'This invitation gives you access to this Ledgerline instance. Set your account password here. After signing in, set a separate passphrase for your encrypted vault.',
     'invite_password_hint' => 'At least 12 characters.',
     'invite_button' => 'Set password and sign in',
     'invite_invalid' => 'This link is invalid, has expired, or was already used.',

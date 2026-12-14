@@ -37,7 +37,7 @@ class BackupController extends Controller
         return view('settings.backup.index', [
             'destinations' => BackupDestination::orderBy('name')->get(),
             // Eager-load runs so each job's statistics() works in memory (no N+1).
-            'jobs' => BackupJob::with(['destination', 'runs'])->orderBy('name')->get(),
+            'jobs' => BackupJob::with('destination')->orderBy('name')->get(),
             // The run history is loaded live via the runs() JSON endpoint.
         ]);
     }

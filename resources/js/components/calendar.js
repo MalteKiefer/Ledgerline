@@ -359,29 +359,28 @@ export default (labels = {}) => ({
     get gridDays() { return this.view === 'day' ? [this.anchorIso] : this.weekDays; },
     get gridColsStyle() { return { gridTemplateColumns: `3.5rem repeat(${this.gridDays.length}, minmax(0,1fr))` }; },
     switchToDay(iso) { this.anchorIso = iso; this.view = 'day'; },
-    // Visible hour span of the week/day grid. The working-hours preference is only
-    // the MINIMUM window; any timed event on a visible day expands the span so an
-    // event outside working hours (e.g. 18:00 when the day ends at 17:00) is never
-    // positioned below the grid. gridHours + eventStyle share this start.
-    _gridBounds() {
+    // Expand recurrences once for the visible range. The Alpine grid effect
+    // replaces this snapshot when the underlying events, day or view changes.
+    gridSchedule() {
+        const days = this.gridDays;
+        const first = days[0], last = days.at(-1);
+        const events = [...this._expandRange(first, last), ...this._virtualEvents(first, last)];
+        const byDay = {};
         let lo = calDayStart();
         let hi = Math.max(lo + 1, calDayEnd());
-        for (const iso of this.gridDays) {
-            for (const ev of this.timedEventsForDay(iso)) {
-                const sd = new Date(ev.start), ed = new Date(ev.end || ev.start);
-                if (! Number.isNaN(sd.getTime())) lo = Math.min(lo, sd.getHours());
-                if (! Number.isNaN(ed.getTime())) hi = Math.max(hi, ed.getHours() + (ed.getMinutes() > 0 ? 1 : 0));
+        for (const iso of days) {
+            const onDay = eventsOnDay(events, iso);
+            const timed = onDay.filter(event => !event.allDay);
+            byDay[iso] = { timed, allDay: onDay.filter(event => event.allDay) };
+            for (const event of timed) {
+                const start = new Date(event.start), end = new Date(event.end || event.start);
+                if (!Number.isNaN(start.getTime())) lo = Math.min(lo, start.getHours());
+                if (!Number.isNaN(end.getTime())) hi = Math.max(hi, end.getHours() + (end.getMinutes() > 0 ? 1 : 0));
             }
         }
         lo = Math.max(0, Math.min(lo, 23));
         hi = Math.min(24, Math.max(hi, lo + 1));
-        return { lo, hi };
-    },
-    get gridHours() {
-        const { lo, hi } = this._gridBounds();
-        const out = [];
-        for (let h = lo; h < hi; h++) out.push(h);
-        return out;
+        return { byDay, lo, hours: Array.from({ length: hi - lo }, (_, offset) => lo + offset) };
     },
     get rangeLabel() {
         const loc = document.documentElement.lang || 'en';
@@ -396,9 +395,8 @@ export default (labels = {}) => ({
         return { wd: d.toLocaleDateString(document.documentElement.lang || 'en', { weekday: 'short' }), day: d.getDate(), iso, isToday: iso === this.todayIso };
     },
     // Absolute position of a timed event within the day column (48px per hour).
-    eventStyle(ev) {
+    eventStyle(ev, s) {
         const rowH = 48;
-        const s = this._gridBounds().lo;
         const sd = new Date(ev.start), ed = new Date(ev.end || ev.start);
         let startMin = (sd.getHours() * 60 + sd.getMinutes()) - s * 60;
         let endMin = (ed.getHours() * 60 + ed.getMinutes()) - s * 60;
@@ -752,24 +750,32 @@ export default (labels = {}) => ({
         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
         const key = e => JSON.stringify(e.uid ? [e.uid, e.icsRecurrenceId || ''] : [null, e.start, e.title || '']);
         const incoming = new Map();
+        let ignored = 0;
         try {
             for (const file of files) {
                 if (file.size > 5 * 1024 * 1024) throw new Error();
                 const text = await file.text();
                 if (!/^BEGIN:VCALENDAR\s*$/im.test(text) || !/^END:VCALENDAR\s*$/im.test(text)) throw new Error();
-                const events = parseIcs(text).filter(e => e.start);
-                if (!events.length) throw new Error();
+                const events = parseIcs(text, { includeIncomplete: true });
                 for (const event of events) {
+                    if (!event.start) { ignored++; continue; }
                     const id = key(event);
                     if (incoming.has(id) && (!event.uid || JSON.stringify(incoming.get(id)) !== JSON.stringify(event))) {
                         window.llToast?.(this.labels.ambiguousEvents);
                         return;
                     }
+                    if (incoming.has(id)) { ignored++; continue; }
                     incoming.set(id, event);
                 }
             }
         } catch { window.llToast?.(this.labels.icsError); return; }
         if (!active()) return;
+        const summary = (added, updated) => (this.labels.importSummary || ':added added, :updated updated, :ignored ignored')
+            .replace(':added', added).replace(':updated', updated).replace(':ignored', ignored);
+        if (!incoming.size) {
+            window.llToast?.(ignored ? summary(0, 0) : this.labels.icsError);
+            return;
+        }
         const current = new Map();
         for (const e of target.filter(e => e.calendarId === calId)) {
             if (incoming.has(key(e)) && current.has(key(e))) {
@@ -796,7 +802,7 @@ export default (labels = {}) => ({
         this._mut++;
         this._save();
         this._queueRemSync();
-        window.llToast?.((this.labels.import_done || ':n imported').replace(':n', incoming.size));
+        window.llToast?.(summary(incoming.size - repeats, repeats));
     },
 
     closeBdayDetail() { this.bdayDetail = null; },

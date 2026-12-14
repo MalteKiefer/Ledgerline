@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* Bound raw blob batches by bytes and time, and emit only complete frames.
+* Aggregate backup history in the database and briefly cache storage gauges.
+* Deliver calendar phone pushes on a retryable queue independently of the bell.
+* Sweep expired multipart uploads under the configured S3 blob namespace.
+
 * Use the database dump snapshot for every object inventory in a complete
   backup. Keep the prior generation when an expected object cannot be copied.
   Verify each source before recording its success.
@@ -9,6 +14,13 @@
 * Read back and verify a single-source archive before deleting older backups.
 * Document protected branches and record independent review, scheduled backup
   and recovery evidence against the exact release candidate.
+* Require a matching revision when updating public links. Existing owners can
+  retrieve a revision for links saved before revisions were stored locally.
+* During a remote wipe, permit only wipe notification and self-revocation.
+* Serve selected encrypted album previews through the API with no original
+  download enabled, matching the web viewer.
+
+
 * Require a fresh account password for personal vault passphrase changes, account
   erasure, device API two-factor management and administrative user mutations.
   Browser two-factor settings and administrative user management require recent
@@ -17,10 +29,28 @@
 * Preserve every remaining member's key wrap during shared vault rotation.
   Preserve pending invitations and reject invitations prepared for stale keys.
   Rewrap documents and their retained file versions when rotating shared folders.
+* Offer an optional encrypted password transfer file limited to supported entries and show included and omitted counts before exporting.
+
+* Preserve queued gallery scans when some photos could not be read or processed.
+
+* Bound contact and bookmark rendering, group visible map markers, and expand the calendar grid once per visible range.
+* Report added, updated and skipped calendar entries. Describe imported feeds as local calendar files.
+* Load major feature bundles only on the pages that use them. Add accessible alternatives to gallery viewer images.
+
+* Wait for confirmation before marking gallery originals as uploaded, then resume associated scans from the encrypted gallery after reconnecting.
+* Browse older encrypted mail in bounded ranges without sharing search terms with the server.
 
 * Guide device and account transfers in the profile. Export the private file tree locally and import supported password records directly from an encrypted Ledgerline export.
 
 * Save gallery selections as ZIP archives only when every selected original was retrieved. Cap ZIP downloads at 128 MiB and 10,000 entries.
+* Keep action menus in the dialog focus order and label bookmark, backup and
+  public share fields. Clarify public sign-in and incomplete share links.
+  Explain the next steps before a manually shared invitation is accepted.
+* Use a script policy without dynamic evaluation on credential entry pages.
+  Deny private outbound integration targets by default on Laravel Cloud.
+* Stage release extension archives for signing without updating published
+  assets. Verify the detached signature before loading an unpacked extension.
+* Observe local browser test uploads without intercepting and replaying them.
 
 * Use the current PHPUnit option to keep isolated restore runs out of test history.
 

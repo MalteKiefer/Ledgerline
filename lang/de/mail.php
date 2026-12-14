@@ -137,4 +137,7 @@ return [
     'delete_failed' => 'Das Konto konnte nicht gelöscht werden.',
     'failed_files' => 'Fehlgeschlagen',
     'pending_files' => 'Ausstehend',
+    'ledger_window' => 'Die Suche gilt für Nachrichtengruppe',
+    'ledger_newer' => 'Neuere Nachrichten',
+    'ledger_older' => 'Ältere Nachrichten',
 ];
