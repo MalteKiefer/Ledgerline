@@ -119,7 +119,9 @@ trait ManagesPublicShares
 
     protected function destroyShareRecord(Request $request, string $token): JsonResponse
     {
-        $this->ownedShare($request, $token)->delete();
+        DB::transaction(function () use ($request, $token): void {
+            $this->ownedShare($request, $token, lock: true)->delete();
+        });
 
         return response()->json(['ok' => true]);
     }

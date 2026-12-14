@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 use App\Models\AccountTransferObject;
 use App\Models\AccountTransferRun;
 use App\Models\PublicShareHandoff;
+use App\Models\PublicShareStagedBlob;
 use App\Support\AccountTransferMultipart;
 use App\Support\BlobRegistry;
 use App\Support\BlobStore;
@@ -24,9 +25,17 @@ final class ExpireAccountTransfers extends Command
 
     public function handle(): int
     {
-        PublicShareHandoff::query()->where('expires_at', '<', now())->delete();
-        $expired = AccountTransferRun::query()->where('expires_at', '<', now())->lazyById(20);
         $failed = false;
+        foreach (PublicShareHandoff::query()->where('expires_at', '<', now())->lazyById(20) as $offer) {
+            try {
+                while ($this->reclaimPublicBatch($offer->id)) {
+                    // Finish each exact staging batch before retrying the next.
+                }
+            } catch (\Throwable) {
+                $failed = true;
+            }
+        }
+        $expired = AccountTransferRun::query()->where('expires_at', '<', now())->lazyById(20);
         foreach ($expired as $run) {
             try {
                 $this->expire($run->id);
@@ -69,31 +78,62 @@ final class ExpireAccountTransfers extends Command
                 return false;
             }
 
-            $paths = [];
-            foreach ($batch->groupBy('module') as $module => $group) {
-                $blobs = $group->pluck('blob')->all();
-                $ledger = BlobRegistry::model($module);
-                if ($ledger::query()->whereIn('blob', $blobs)->exists()) {
-                    throw new \RuntimeException('An expired transfer object has an ownership record.');
-                }
-                foreach ($blobs as $blob) {
-                    if (! Str::isUuid($blob)) {
-                        throw new \RuntimeException('Invalid transfer object id.');
-                    }
-                    $paths[] = BlobRegistry::prefix($module).'/'.$blob;
-                }
-            }
-            foreach ($batch as $object) {
-                AccountTransferMultipart::abort($object);
-            }
-            if (! BlobStore::disk()->delete($paths)) {
-                throw new \RuntimeException('The staging objects could not be reclaimed.');
-            }
+            $this->deleteUnownedBytes($batch);
             // Delete is idempotent on a missing object. A failed storage batch
             // keeps its reservations and can retry even after a partial unlink.
             $objects->whereIn('blob', $batch->pluck('blob'))->delete();
 
             return true;
         });
+    }
+
+    private function reclaimPublicBatch(string $id): bool
+    {
+        return DB::transaction(function () use ($id): bool {
+            $offer = PublicShareHandoff::query()->whereKey($id)->where('expires_at', '<', now())->lockForUpdate()->first();
+            if ($offer === null) {
+                return false;
+            }
+
+            $staged = PublicShareStagedBlob::query()->where('handoff_id', $id);
+            $batch = (clone $staged)->orderBy('id')->limit(self::BATCH_SIZE)->get();
+            if ($batch->isEmpty()) {
+                $offer->delete();
+
+                return false;
+            }
+            $this->deleteUnownedBytes($batch);
+            $staged->whereIn('blob', $batch->pluck('blob'))->delete();
+
+            return true;
+        });
+    }
+
+    /** @param iterable<AccountTransferObject|PublicShareStagedBlob> $batch */
+    private function deleteUnownedBytes(iterable $batch): void
+    {
+        $byModule = [];
+        $paths = [];
+        foreach ($batch as $row) {
+            if (! Str::isUuid($row->blob)) {
+                throw new \RuntimeException('Invalid transfer object id.');
+            }
+            $byModule[$row->module][] = $row->blob;
+            $paths[] = BlobRegistry::prefix($row->module).'/'.$row->blob;
+        }
+        foreach ($byModule as $module => $ids) {
+            $ledger = BlobRegistry::model($module);
+            if ($ledger::query()->whereIn('blob', $ids)->exists()) {
+                throw new \RuntimeException('An expired transfer object has an ownership record.');
+            }
+        }
+        foreach ($batch as $row) {
+            if ($row instanceof AccountTransferObject) {
+                AccountTransferMultipart::abort($row);
+            }
+        }
+        if (! BlobStore::disk()->delete($paths)) {
+            throw new \RuntimeException('The staging objects could not be reclaimed.');
+        }
     }
 }

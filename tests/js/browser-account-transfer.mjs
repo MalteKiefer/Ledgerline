@@ -4,6 +4,57 @@ import { assertStrictProfile } from './browser-security-settings.mjs';
 
 const archivePanel = '[data-ll-feature="accountTransfer"]';
 
+async function checkPublicLinkHandoff(browser, baseURL, source, target, password, secrets, guardContext, imageBytes) {
+    await source.goto('/files');
+    await source.waitForFunction(() => window.LLFilesStore?.loaded);
+    const name = 'Handoff photo.png';
+    const linkPassword = randomBytes(16).toString('hex');
+    secrets.push(linkPassword);
+    await source.locator('input[type=file][multiple]').first().setInputFiles({
+        name, mimeType: 'image/png', buffer: Buffer.from(imageBytes),
+    });
+    await source.waitForFunction(value => window.LLFilesStore.data?.files.some(item => item.name === value), name);
+    const link = await source.evaluate(async ({ name, linkPassword }) => {
+        const files = window.Alpine.$data(document.querySelector('[x-data^="vaultFiles"]'));
+        const item = files.manifest.files.find(record => record.name === name);
+        files.openShare({ ...item, kind: 'file' });
+        files.share.password = linkPassword;
+        await files.createShare();
+        return files.share.link;
+    }, { name, linkPassword });
+    assert(link, 'The fixture could not publish an encrypted file link');
+    const token = new URL(link).pathname.split('/').pop();
+
+    await source.goto('/profile/public-link-transfers');
+    const offer = source.locator('form[data-action$="/public-links/' + token + '/offer"]');
+    await offer.locator('[data-field=recipient]').fill('transfer-destination@example.test');
+    await offer.locator('[data-field=current_password]').fill(password);
+    const sent = source.waitForResponse(response => response.url().endsWith('/offer') && response.request().method() === 'POST');
+    await offer.locator('button[type=submit]').click();
+    assert((await sent).ok(), 'The source account could not offer the link');
+
+    await target.goto('/profile/public-link-transfers');
+    const receive = target.locator('form[data-advance]').first();
+    await receive.locator('[data-field=current_password]').fill(password);
+    const finished = target.waitForResponse(response => response.url().endsWith('/advance') && response.request().method() === 'POST');
+    await receive.locator('button[type=submit]').click();
+    const result = await finished;
+    assert(result.ok() && (await result.json()).state === 'completed', 'The destination account could not accept the link');
+
+    const guest = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+    try {
+        await guardContext(guest);
+        const page = await guest.newPage();
+        await page.goto(link);
+        await page.locator('input[type=password]').fill(linkPassword);
+        await page.locator('form button[type=submit]').click();
+        await page.getByRole('button', { name: /Handoff photo/ }).click();
+        await page.locator('[role="dialog"] img').waitFor();
+    } finally {
+        await guest.close();
+    }
+}
+
 async function signIn(browser, baseURL, email, password, phrase, secrets, guardContext, errors) {
     const context = await browser.newContext({ baseURL, serviceWorkers: 'block', acceptDownloads: true });
     await guardContext(context);
@@ -241,6 +292,7 @@ export async function checkAccountTransfer({ browser, baseURL, password, secrets
     assert(Buffer.from(restored.imageBytes).equals(Buffer.from(original.imageBytes)), 'Restored photo bytes differ');
     assert(Buffer.from(restored.cropBytes).equals(Buffer.from(original.cropBytes)), 'Restored crop bytes differ');
     await checkSharedOwnership(source, target, password, secrets);
+    await checkPublicLinkHandoff(browser, baseURL, source, target, password, secrets, guardContext, original.imageBytes);
     assert.deepEqual(errors, []);
     await source.context().close();
     await target.context().close();

@@ -51,6 +51,7 @@ final class PublicShareHandoffController extends Controller
             abort_unless($user->canModule($module) && $recipient->canModule($module), 403);
             $prior = PublicShareHandoff::query()->where('public_share_id', $share->getKey())->lockForUpdate()->first();
             abort_if($prior !== null && $prior->completed_at === null && $prior->expires_at->isFuture(), 409);
+            abort_if($prior !== null && PublicShareStagedBlob::query()->where('handoff_id', $prior->id)->exists(), 409);
             $prior?->delete();
 
             return PublicShareHandoff::create([
@@ -115,7 +116,7 @@ final class PublicShareHandoffController extends Controller
         $offer = $this->recipientOffer($id, $user);
         $share = PublicShare::query()->findOrFail($offer->public_share_id);
         $module = PublicShareBlob::module($share);
-        $state = BlobWriteLock::run($module, $user->id, function () use ($user, $id, $module): array {
+        $publish = function () use ($user, $id, $module): array {
             return DB::transaction(function () use ($user, $id, $module): array {
                 [$offer, $share, $recipient] = $this->lock($id, $user, $module);
                 if ($offer->completed_at !== null) {
@@ -143,6 +144,9 @@ final class PublicShareHandoffController extends Controller
                     return ['state' => 'copying', 'remaining' => $remaining];
                 }
 
+                $originals = $ledger::query()->where('user_id', $offer->owner_id)
+                    ->whereIn('blob', (clone $bindings)->select('source_blob'))->count();
+                abort_if($originals !== $bindings->count(), 409);
                 $published = PublicShareBlobBinding::query()->where('public_share_id', $offer->public_share_id);
                 $published->delete();
                 $bindings->chunkById(100, function ($chunk) use ($ledger, $recipient, $offer): void {
@@ -164,7 +168,12 @@ final class PublicShareHandoffController extends Controller
 
                 return ['state' => 'completed', 'remaining' => 0];
             });
-        });
+        };
+        // A source object can be revoked while the handoff is waiting for the
+        // next batch. Lock both ledgers and recheck all references on publish.
+        $first = min($offer->owner_id, $user->id);
+        $second = max($offer->owner_id, $user->id);
+        $state = BlobWriteLock::run($module, $first, fn (): array => BlobWriteLock::run($module, $second, $publish));
 
         return $this->reply($state);
     }
@@ -172,8 +181,15 @@ final class PublicShareHandoffController extends Controller
     public function cancel(Request $request, string $id): JsonResponse
     {
         $user = $this->requireUser($request);
-        PublicShareHandoff::query()->whereKey($id)->where(fn ($query) => $query
-            ->where('owner_id', $user->id)->orWhere('recipient_id', $user->id))->firstOrFail()->delete();
+        $owned = fn () => PublicShareHandoff::query()->whereKey($id)->where(fn ($query) => $query
+            ->where('owner_id', $user->id)->orWhere('recipient_id', $user->id));
+        DB::transaction(function () use ($owned): void {
+            $candidate = $owned()->firstOrFail();
+            PublicShare::query()->whereKey($candidate->public_share_id)->lockForUpdate()->firstOrFail();
+            $offer = $owned()->lockForUpdate()->firstOrFail();
+            abort_if($offer->completed_at !== null, 409);
+            $offer->forceFill(['expires_at' => now()->subSecond()])->saveOrFail();
+        });
 
         return $this->reply(['state' => 'cancelled']);
     }

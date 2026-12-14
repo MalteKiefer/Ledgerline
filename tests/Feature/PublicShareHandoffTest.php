@@ -48,6 +48,7 @@ final class PublicShareHandoffTest extends TestCase
 
         $this->postJson(route('account.public-handoffs.advance', $offer))->assertOk()->assertJson(['state' => 'completed']);
         $this->postJson(route('account.public-handoffs.advance', $offer))->assertOk()->assertJson(['state' => 'completed']);
+        $this->deleteJson(route('account.public-handoffs.cancel', $offer))->assertConflict();
         $this->assertSame($recipient->id, $share->refresh()->user_id);
         $this->assertSame($refs, $share->blob_refs);
         $this->assertDatabaseCount('public_share_blob_bindings', 6);
@@ -88,6 +89,26 @@ final class PublicShareHandoffTest extends TestCase
         ])->assertConflict();
         $this->assertDatabaseCount('public_share_staged_blobs', 0);
         $this->assertSame($source->id, $share->refresh()->user_id);
+    }
+
+    public function test_removing_an_original_during_copy_blocks_publication(): void
+    {
+        Storage::fake(config('files.disk'));
+        $source = User::factory()->create();
+        $recipient = User::factory()->create(['email' => 'recipient@example.test']);
+        $refs = $this->blobs($source, 6);
+        $share = $this->share($source, $refs);
+        $offer = $this->actingAs($source)->postJson(route('account.public-handoffs.offer', $share->token), [
+            'recipient' => $recipient->email, 'current_password' => 'password',
+        ])->assertCreated()->json('id');
+        $this->actingAs($recipient)->postJson(route('account.public-handoffs.accept', $offer), [
+            'current_password' => 'password',
+        ])->assertOk();
+        $this->postJson(route('account.public-handoffs.advance', $offer))->assertOk()->assertJsonPath('remaining', 1);
+        $this->actingAs($source)->deleteJson(route('files.blob.destroy', $refs[0]))->assertOk();
+        $this->actingAs($recipient)->postJson(route('account.public-handoffs.advance', $offer))->assertConflict();
+        $this->assertSame($source->id, $share->refresh()->user_id);
+        $this->assertDatabaseCount('public_share_blob_bindings', 0);
     }
 
     /** @return list<string> */
