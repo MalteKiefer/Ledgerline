@@ -71,15 +71,18 @@ try {
     page.setDefaultTimeout(30000);
     const errors = [];
     const secrets = [note, phrase];
-    await context.route('**/*', route => {
+    const tokens = links.map(url => new URLSearchParams(new URL(url).hash.slice(1)).get('token'));
+    const guardRequest = route => {
         const req = route.request();
         if (new URL(req.url()).origin !== baseURL) {
             errors.push('external request');
             return route.abort();
         }
+        if (tokens.some(token => req.url().includes(token))) errors.push('token in URL');
         if (secrets.some(secret => req.url().includes(secret) || req.postDataBuffer()?.includes(secret))) errors.push('cleartext request');
         return route.continue();
-    });
+    };
+    await context.route('**/*', guardRequest);
     page.on('pageerror', e => errors.push('browser error: ' + e.name + ' ' + e.message.slice(0,95)));
     page.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + new URL(r.url()).pathname); });
     const check = () => assert.deepEqual(errors, []);
@@ -89,11 +92,10 @@ try {
         await page.waitForFunction(() => window.Alpine?.store('vault')?.ready);
         check();
     };
-    const tokens = links.map(url => new URLSearchParams(new URL(url).hash.slice(1)).get('token'));
-    context.on('request', req => {
-        if (tokens.some(token => req.url().includes(token))) errors.push('token in URL');
-    });
-    const auth = await context.newPage();
+    // Invite acceptance signs in another user. Keep its cookies and storage isolated.
+    const authContext = await browser.newContext({baseURL, serviceWorkers: 'block'});
+    await authContext.route('**/*', guardRequest);
+    const auth = await authContext.newPage();
     auth.setDefaultTimeout(12000);
     for (const [i, url] of links.entries()) {
         await auth.goto(url);
@@ -104,9 +106,9 @@ try {
         await auth.waitForURL(i ? '**/dashboard' : '**/login');
         check();
     }
-    await auth.close();
-    await context.clearCookies();
-    await page.goto('/login');
+    await authContext.close();
+    const login = await page.goto('/login');
+    assert(login.ok() && new URL(login.url()).pathname === '/login', 'Expected the signed-out login page');
     await page.fill('#email', 'browser@example.test');
     await page.fill('#password', password);
     await page.click('button[type=submit]');
