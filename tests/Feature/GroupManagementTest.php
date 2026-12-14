@@ -59,7 +59,7 @@ class GroupManagementTest extends TestCase
         $group = Group::factory()->create();
         $target = User::factory()->create();
 
-        $this->put(route('settings.users.update', $target), [
+        $this->withSession(['auth.password_confirmed_at' => time()])->put(route('settings.users.update', $target), [
             'name' => $target->name, 'email' => $target->email, 'role' => 'user', 'groups' => [$group->id],
         ])->assertRedirect();
 

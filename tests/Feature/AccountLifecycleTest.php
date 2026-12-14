@@ -47,7 +47,7 @@ class AccountLifecycleTest extends TestCase
     {
         $user = User::factory()->create(['email' => 'gdpr@example.com']);
 
-        $this->actingAs($user)->delete(route('account.destroy'), ['confirmation' => 'nope'])
+        $this->actingAs($user)->delete(route('account.destroy'), ['confirmation' => 'nope', 'current_password' => 'password'])
             ->assertSessionHasErrors('confirmation');
         $this->assertNotNull(User::find($user->id));
     }

@@ -122,7 +122,11 @@ async function api(method, body = null) {
     });
     if (!res.ok) {
         const err = new Error('vault request failed');
-        err.status = res.status; // let callers show a rate-limit message on 429
+        err.status = res.status;
+        if (res.status === 422) {
+            const invalid = await res.json().catch(() => null);
+            err.accountPassword = Array.isArray(invalid?.errors?.current_password);
+        }
         throw err;
     }
     return res.json();
@@ -358,7 +362,7 @@ function unwrapPassphrase(passphrase, record) {
     finally { kek.fill(0); }
 }
 
-async function provision(method, vk, passphrase, version) {
+async function provision(method, vk, passphrase, version, accountPassword) {
     if (typeof passphrase !== 'string' || passphrase.length < 10 || passphrase.length > 4096) throw new Error('Invalid passphrase');
     const salt = sodium.randombytes_buf(sodium.crypto_pwhash_SALTBYTES);
     const ops = sodium.crypto_pwhash_OPSLIMIT_SENSITIVE;
@@ -376,6 +380,7 @@ async function provision(method, vk, passphrase, version) {
             wrapped_vault_key: wrapped.cipher, wrap_nonce: wrapped.nonce,
             wrapped_vault_key_recovery: recovery.cipher, recovery_nonce: recovery.nonce,
             expected_version: version,
+            ...(method === 'PUT' ? { current_password: accountPassword } : {}),
         });
         if (response.configured !== true || (method === 'PUT' && response.version !== version + 1)) {
             throw new Error('Vault update failed');
@@ -552,30 +557,30 @@ export const Vault = {
         } finally { bytes.fill(0); recoveryKey.fill(0); }
     },
 
-    async changePassphrase(currentPass, newPass) {
+    async changePassphrase(currentPass, newPass, accountPassword) {
         const ticket = generation;
         await ready();
         const record = await this.status();
         assertActive(ticket);
         const key = unwrapPassphrase(currentPass, record);
-        try { return await this._rotate(key, record.version, newPass, this.mode === 'trusted', ticket); }
+        try { return await this._rotate(key, record.version, newPass, this.mode === 'trusted', ticket, accountPassword); }
         catch (error) { key.fill(0); throw error; }
     },
 
-    async setPassphrase(newPass) {
+    async setPassphrase(newPass, accountPassword) {
         if (!pendingRecovery || pendingRecovery.expires <= Date.now()) {
             this.cancelRecovery();
             throw new Error('Recovery expired');
         }
         const { key, remember, version } = pendingRecovery;
-        const code = await this._rotate(key, version, newPass, remember, generation);
+        const code = await this._rotate(key, version, newPass, remember, generation, accountPassword);
         pendingRecovery = null;
         return code;
     },
 
-    async _rotate(key, version, passphrase, remember, ticket) {
+    async _rotate(key, version, passphrase, remember, ticket, accountPassword) {
         if (key.length !== 32 || !Number.isSafeInteger(version)) throw new Error('Invalid vault');
-        const code = await provision('PUT', key, passphrase, version);
+        const code = await provision('PUT', key, passphrase, version, accountPassword);
         assertActive(ticket);
         this.broadcastLock();
         await this._apply(key, remember, version + 1, ticket);

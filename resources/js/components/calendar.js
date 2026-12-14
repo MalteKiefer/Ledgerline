@@ -995,9 +995,15 @@ export default (labels = {}) => ({
         try {
             const vkBytes = this._sharedKeys[d.vaultId];
             if (!vkBytes) { d.notice = this.labels.share_failed || ''; return; }
+            const expectedVersion = this._sharedVersion[d.vaultId] ?? 0;
             const vkB64 = btoa(String.fromCharCode(...new Uint8Array(vkBytes)));
             const wrapped = await VaultShareCrypto.wrapVaultKeyFor(vkB64, d.resolved.public_key, d.resolved.mlkem_public_key);
-            const res = await fetch(`/vaults/${d.vaultId}/members`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ user_id: d.resolved.user_id, role: this._svServerRole(d.role), wrapped_vault_key: wrapped, recipient_fingerprint: d.resolved.fingerprint }) });
+            const res = await fetch(`/vaults/${d.vaultId}/members`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ user_id: d.resolved.user_id, role: this._svServerRole(d.role), wrapped_vault_key: wrapped, recipient_fingerprint: d.resolved.fingerprint, expected_version: expectedVersion }) });
+            if (res.status === 409) {
+                await this._loadSharedCalendars();
+                d.notice = this.labels.share_conflict || '';
+                return;
+            }
             if (!res.ok) { d.notice = res.status === 422 ? (this.labels.share_already || '') : (this.labels.share_failed || ''); return; }
             d.notice = this.labels.share_sent || '';
             d.resolved = null; d.identifier = '';
@@ -1029,14 +1035,19 @@ export default (labels = {}) => ({
         try {
             const newVkB64 = await VaultShareCrypto.newVaultKey();
             const newVkBytes = Uint8Array.from(atob(newVkB64), (c) => c.charCodeAt(0));
-            const remaining = this.managingVaultMembers.filter((m) => m.id !== memberId && m.status === 'active' && m.public_key);
+            const remaining = this.managingVaultMembers.filter((m) => m.id !== memberId && ['active', 'pending'].includes(m.status));
             await VaultShareCrypto.verifyMembers(remaining);
             const members = await Promise.all(remaining.map(async (m) => ({ user_id: m.user_id, wrapped_vault_key: await VaultShareCrypto.wrapVaultKeyFor(newVkB64, m.public_key, m.mlkem_public_key) })));
             const cal = this.sharedCals.find((c) => c.vaultId === vaultId);
             const manifest = { name: cal ? cal.name : '', color: cal ? cal.color : CALENDAR_COLORS[6], events: this._svStrip(this.sharedEvents[vaultId] || []) };
             const sealed = await VaultShareCrypto.sealVaultManifest(manifest, newVkBytes);
             const res = await fetch(`/vaults/${vaultId}/rotate`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ sealed_manifest: sealed, expected_version: this._sharedVersion[vaultId] ?? 0, members, remove_member_id: memberId }) });
-            if (res.status === 409) { await this._loadSharedCalendars(); window.llToast?.(this.labels.share_conflict || ''); return; }
+            if (res.status === 409) {
+                await this._loadSharedCalendars();
+                this.managingVaultMembers = await apiRequest('GET', `/vaults/${vaultId}/members`);
+                window.llToast?.(this.labels.share_conflict || '');
+                return;
+            }
             if (!res.ok) { window.llToast?.(this.labels.share_failed || ''); return; }
             this._sharedKeys[vaultId] = newVkBytes;
             this._sharedVersion[vaultId] = (await res.json()).version;

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* Require a fresh account password for personal vault passphrase changes, account
+  erasure, device API two-factor management and administrative user mutations.
+  Browser two-factor settings and administrative user management require recent
+  password confirmation. The device API serves enrollment QR data only until
+  confirmation.
+* Preserve every remaining member's key wrap during shared vault rotation.
+  Preserve pending invitations and reject invitations prepared for stale keys.
+
+
 * Use the current PHPUnit option to keep isolated restore runs out of test history.
 
 * Wait for the calendar day grid to become visible before testing keyboard focus.

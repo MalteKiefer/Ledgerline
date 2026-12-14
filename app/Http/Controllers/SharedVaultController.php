@@ -164,7 +164,7 @@ class SharedVaultController extends Controller
 
     /**
      * Atomically rotate the vault key: remove one member, update wrapped keys
-     * for remaining active members, and bump the sealed manifest version.
+     * for remaining active and invited members, and bump the sealed manifest version.
      *
      * The operation is manage-gated and uses optimistic concurrency on the
      * store version to prevent silent clobbers from concurrent writers.
@@ -181,7 +181,7 @@ class SharedVaultController extends Controller
             'sealed_manifest' => ['bail', 'required', 'string', 'max:'.(is_numeric($manifestMax) ? (int) $manifestMax : 0), SealedPayload::Root],
             'expected_version' => ['required', 'integer', 'min:0'],
             'members' => ['required', 'array'],
-            'members.*.user_id' => ['required', 'integer'],
+            'members.*.user_id' => ['required', 'integer', 'distinct'],
             'members.*.wrapped_vault_key' => ['bail', 'required', 'string', 'max:2048', SealedPayload::MemberKey],
             'remove_member_id' => ['required', 'integer'],
         ]);
@@ -213,6 +213,8 @@ class SharedVaultController extends Controller
                 ->lockForUpdate()
                 ->first();
 
+            $this->authorize('manage', $vault);
+
             // Verify remove_member_id belongs to this vault (inside the lock to prevent races).
             $removeMemberRow = SharedVaultMember::where('vault_id', $vault->id)
                 ->where('id', $removeMemberId)
@@ -238,7 +240,7 @@ class SharedVaultController extends Controller
             $incomingUserIds = array_column($members, 'user_id');
 
             if (in_array((int) $removeMemberRow->user_id, $incomingUserIds, true)) {
-                return ['conflict' => false, 'invalid_user' => true, 'removed_in_list' => true];
+                return ['conflict' => false, 'removed_in_list' => true];
             }
 
             $current = (int) ($row?->version ?? 0);
@@ -251,20 +253,24 @@ class SharedVaultController extends Controller
                 ];
             }
 
-            // Collect active member user_ids for incoming-member validation.
-            $activeUserIds = SharedVaultMember::where('vault_id', $vault->id)
-                ->where('status', 'active')
+            // Every remaining active or pending member needs a wrap for the new
+            // key. A pending invite may be accepted immediately after rotation.
+            // Compare exact sets while invitations and acceptance share this lock.
+            $expectedUserIds = SharedVaultMember::where('vault_id', $vault->id)
+                ->whereKeyNot($removeMemberRow->id)
+                ->whereIn('status', ['active', 'pending'])
                 ->pluck('user_id')
                 ->map(fn ($id): int => is_numeric($id) ? (int) $id : 0)
                 ->all();
+            sort($expectedUserIds);
+            sort($incomingUserIds);
 
-            foreach ($members as $entry) {
-                if (! in_array($entry['user_id'], $activeUserIds, true)) {
-                    return [
-                        'conflict' => false,
-                        'invalid_user' => true,
-                    ];
-                }
+            if ($expectedUserIds !== $incomingUserIds) {
+                return [
+                    'conflict' => true,
+                    'version' => $current,
+                    'sealed_manifest' => $row?->sealed_manifest,
+                ];
             }
 
             // Update wrapped vault keys for the remaining members.
@@ -290,7 +296,6 @@ class SharedVaultController extends Controller
 
             return [
                 'conflict' => false,
-                'invalid_user' => false,
                 'version' => $nextVersion,
                 'removed_member_id' => (int) $removeMemberRow->id,
                 'remaining_members' => $remaining,
@@ -318,10 +323,6 @@ class SharedVaultController extends Controller
 
         if ($result['removed_in_list'] ?? false) {
             return response()->json(['error' => 'removed member must not appear in members list'], 422);
-        }
-
-        if ($result['invalid_user'] ?? false) {
-            return response()->json(['error' => 'members contains unknown or inactive user'], 422);
         }
 
         // Revocation: a member was cryptographically rotated out. Highest-priority

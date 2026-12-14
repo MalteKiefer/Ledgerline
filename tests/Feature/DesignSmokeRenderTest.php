@@ -30,7 +30,7 @@ class DesignSmokeRenderTest extends TestCase
             '/settings/files', '/settings/contacts',
         ];
         foreach ($routes as $r) {
-            $this->actingAs($u)->get($r)->assertOk();
+            $this->actingAs($u)->withSession(['auth.password_confirmed_at' => time()])->get($r)->assertOk();
         }
     }
 
@@ -43,7 +43,7 @@ class DesignSmokeRenderTest extends TestCase
             '/settings/backup', '/settings/users', '/settings/groups',
         ];
         foreach ($routes as $r) {
-            $this->actingAs($admin)->get($r)->assertOk();
+            $this->actingAs($admin)->withSession(['auth.password_confirmed_at' => time()])->get($r)->assertOk();
         }
     }
 }

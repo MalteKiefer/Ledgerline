@@ -257,8 +257,8 @@ document.addEventListener('alpine:init', () => {
         },
         async unlock(passphrase, remember = false) { await window.Vault.unlock(passphrase, remember); this._unlockedAt++; },
         async recover(code, remember = false) { await window.Vault.recover(code, remember); this._unlockedAt++; },
-        async changePassphrase(a, b) { const code = await window.Vault.changePassphrase(a, b); this._unlockedAt++; return code; },
-        async setPassphrase(b) { const code = await window.Vault.setPassphrase(b); this._unlockedAt++; return code; },
+        async changePassphrase(current, replacement, accountPassword) { const code = await window.Vault.changePassphrase(current, replacement, accountPassword); this._unlockedAt++; return code; },
+        async setPassphrase(pass, accountPassword) { const code = await window.Vault.setPassphrase(pass, accountPassword); this._unlockedAt++; return code; },
         // Flush any store with a pending debounced save BEFORE the vault key is
         // cleared — otherwise an edit made within the 800ms debounce window right
         // before an idle/manual lock is silently dropped (the lock watcher's reset()

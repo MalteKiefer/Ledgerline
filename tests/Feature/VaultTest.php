@@ -36,11 +36,11 @@ class VaultTest extends TestCase
             $this->getJson(route('gallery.raw', ['blob' => 'b0d33644-f3bf-46d3-8989-54c965739e07']))->assertNotFound();
         }
         $this->postJson(route('vault.store'), $this->payload())->assertCreated();
-        $this->putJson(route('vault.rotate'), $this->payload() + ['expected_version' => 0])->assertOk();
-        for ($i = 2; $i < 60; $i++) {
-            $this->postJson(route('vault.store'), $this->payload())->assertStatus(409);
+        $this->putJson(route('vault.rotate'), $this->payload() + ['current_password' => 'password', 'expected_version' => 0])->assertOk();
+        for ($i = 1; $i < 10; $i++) {
+            $this->putJson(route('vault.rotate'), $this->payload() + ['current_password' => 'password', 'expected_version' => $i])->assertOk();
         }
-        $this->putJson(route('vault.rotate'), $this->payload() + ['expected_version' => 1])->assertTooManyRequests();
+        $this->putJson(route('vault.rotate'), $this->payload() + ['current_password' => 'password', 'expected_version' => 10])->assertTooManyRequests();
     }
 
     public function test_show_reports_unconfigured_then_configured(): void
@@ -72,6 +72,7 @@ class VaultTest extends TestCase
         $this->actingAs($u)->postJson(route('vault.store'), $this->payload())->assertCreated();
 
         $this->actingAs($u)->putJson(route('vault.rotate'), [
+            'current_password' => 'password',
             'expected_version' => 0,
             'salt' => base64_encode(str_repeat('b', 16)), 'kdf_ops' => 3, 'kdf_mem' => 67108864,
             'wrapped_vault_key' => base64_encode(str_repeat('b', 48)), 'wrap_nonce' => base64_encode(str_repeat('b', 24)),
@@ -84,7 +85,7 @@ class VaultTest extends TestCase
     public function test_rotate_without_a_vault_is_404(): void
     {
         $u = User::factory()->create();
-        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['expected_version' => 0])->assertStatus(404);
+        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['current_password' => 'password', 'expected_version' => 0])->assertStatus(404);
     }
 
     public function test_show_exposes_the_version_and_rotate_bumps_it(): void
@@ -93,7 +94,7 @@ class VaultTest extends TestCase
         $this->actingAs($u)->postJson(route('vault.store'), $this->payload())->assertCreated();
 
         $this->actingAs($u)->getJson(route('vault.show'))->assertOk()->assertJson(['version' => 0]);
-        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['expected_version' => 0])->assertOk()->assertJson(['version' => 1]);
+        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['current_password' => 'password', 'expected_version' => 0])->assertOk()->assertJson(['version' => 1]);
     }
 
     public function test_a_stale_expected_version_rotate_is_rejected_with_409(): void
@@ -102,11 +103,11 @@ class VaultTest extends TestCase
         $this->actingAs($u)->postJson(route('vault.store'), $this->payload())->assertCreated();
 
         // First rotate with the correct version → succeeds (version 0 → 1).
-        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['expected_version' => 0])
+        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['current_password' => 'password', 'expected_version' => 0])
             ->assertOk()->assertJson(['version' => 1]);
 
         // A second rotate still on version 0 (stale) is refused — no clobber.
-        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['expected_version' => 0])
+        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['current_password' => 'password', 'expected_version' => 0])
             ->assertStatus(409)->assertJson(['error' => 'version_conflict', 'version' => 1]);
 
         $this->assertSame(1, AuditLog::query()->where('user_id', $u->id)->where('action', 'vault.wrap_rotated')->count());
@@ -133,7 +134,7 @@ class VaultTest extends TestCase
 
         // A native/API client rotating the passphrase WITHOUT resending the recovery
         // wrap must NOT destroy the stored one (the only offline recovery path).
-        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['expected_version' => 0])->assertOk();
+        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['current_password' => 'password', 'expected_version' => 0])->assertOk();
 
         $this->actingAs($u)->getJson(route('vault.show'))
             ->assertOk()
@@ -147,6 +148,7 @@ class VaultTest extends TestCase
         $this->actingAs($u)->postJson(route('vault.store'), $this->payload())->assertCreated();
 
         $this->actingAs($u)->putJson(route('vault.rotate'), array_merge($this->payload(true), [
+            'current_password' => 'password',
             'expected_version' => 0,
             'wrapped_vault_key_recovery' => base64_encode(str_repeat('b', 48)),
             'recovery_nonce' => base64_encode(str_repeat('b', 24)),
@@ -163,7 +165,7 @@ class VaultTest extends TestCase
             $this->postJson(route('vault.store'), [$name => $bad] + $this->payload())->assertUnprocessable();
         }
         $this->postJson(route('vault.store'), $this->payload())->assertCreated();
-        $this->putJson(route('vault.rotate'), $this->payload())->assertUnprocessable();
+        $this->putJson(route('vault.rotate'), $this->payload() + ['current_password' => 'password'])->assertUnprocessable();
         $this->getJson(route('vault.show'))->assertJsonPath('version', 0);
     }
 

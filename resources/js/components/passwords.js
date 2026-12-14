@@ -1168,13 +1168,19 @@ export default (config = {}, labels = {}) => ({
         try {
             const vkBytes = this._sharedKeys[d.vaultId];
             if (! vkBytes) { d.notice = labels.saveFailed || ''; return; }
+            const expectedVersion = this._sharedVersion[d.vaultId] ?? 0;
             const vkB64 = btoa(String.fromCharCode(...new Uint8Array(vkBytes)));
             const wrapped = await VaultShareCrypto.wrapVaultKeyFor(vkB64, d.resolved.public_key, d.resolved.mlkem_public_key);
             const res = await fetch('/vaults/' + d.vaultId + '/members', {
                 method: 'POST',
                 headers: jsonHeaders(),
-                body: JSON.stringify({ user_id: d.resolved.user_id, role: this._clientToServerRole(d.role), wrapped_vault_key: wrapped, recipient_fingerprint: d.resolved.fingerprint }),
+                body: JSON.stringify({ user_id: d.resolved.user_id, role: this._clientToServerRole(d.role), wrapped_vault_key: wrapped, recipient_fingerprint: d.resolved.fingerprint, expected_version: expectedVersion }),
             });
+            if (res.status === 409) {
+                await this._loadSharedVaults();
+                d.notice = labels.saveConflict || '';
+                return;
+            }
             if (res.status === 422 || (res.status >= 300 && res.status < 500)) {
                 const body = await res.json().catch(() => ({}));
                 if (res.status === 422 && body && Object.keys(body).length) {
@@ -1387,9 +1393,9 @@ export default (config = {}, labels = {}) => ({
             // Generate a new vault key for forward secrecy.
             const newVkB64 = await VaultShareCrypto.newVaultKey();
             const newVkBytes = Uint8Array.from(atob(newVkB64), (c) => c.charCodeAt(0));
-            // Remaining active members (exclude the one being removed).
+            // Remaining members, including pending invitations.
             const remaining = this.managingVaultMembers.filter(
-                (m) => m.id !== memberId && m.status === 'active' && m.public_key,
+                (m) => m.id !== memberId && ['active', 'pending'].includes(m.status),
             );
             // Re-wrap the new vault key for each remaining member.
             await VaultShareCrypto.verifyMembers(remaining);
@@ -1410,6 +1416,7 @@ export default (config = {}, labels = {}) => ({
             if (res.status === 409) {
                 // Version conflict: reload vault state and retry once.
                 await this._loadSharedVaults();
+                this.managingVaultMembers = await apiRequest('GET', `/vaults/${vaultId}/members`);
                 window.llToast(labels.saveConflict || '');
                 return;
             }
