@@ -13,7 +13,7 @@
 ARG PHP_BASE=serversideup/php:8.5-fpm-nginx-alpine@sha256:e5bd5da2bcca2977d98ae2b2a445ec0b296711bb6988676fda70ac702bee9919
 
 # --- Front-end assets (Vite build) -----------------------------------------
-FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS assets
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS assets
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
