@@ -26,6 +26,9 @@ final class CheckCloud extends Command
         $disk = config()->string('files.disk');
         $queue = config()->string('queue.default');
         $timeout = max((new RunBackupJob(0))->timeout, (new VerifyBackups)->timeout);
+        if (config('database.redis.client') === 'predis' && ($queue === 'redis' || config('cache.default') === 'redis')) {
+            $this->warn('Long backups may outlive idle Valkey connections. Use CACHE_STORE=database and QUEUE_CONNECTION=database on Cloud.');
+        }
         $checks = [
             'HTTPS and production mode' => app()->isProduction() && ! config('app.debug') && str_starts_with(config()->string('app.url'), 'https://') && filled(config('app.key')),
             'Secure shared sessions' => config('session.secure') && config('session.encrypt') && config('session.http_only') && in_array(config('session.driver'), ['redis', 'database'], true),

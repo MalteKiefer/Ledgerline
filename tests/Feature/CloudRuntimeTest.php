@@ -71,6 +71,12 @@ final class CloudRuntimeTest extends TestCase
         }
     }
 
+    public function test_cloud_check_warns_about_idle_connections_during_long_backups(): void
+    {
+        config(['database.redis.client' => 'predis', 'cache.default' => 'redis', 'queue.default' => 'redis']);
+        $this->artisan('cloud:check')->expectsOutputToContain('Long backups may outlive idle Valkey connections')->assertFailed();
+    }
+
     public function test_local_settings_fail_cloud_check_without_exposing_credentials(): void
     {
         config(['backup.passphrase' => 'private-marker', 'files.disk' => 'local']);

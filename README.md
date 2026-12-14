@@ -918,7 +918,8 @@ or any decrypted value.
 Use an isolated environment with synthetic data for the first deployment.
 Keep separate keys, databases, cache instances and buckets for each environment.
 
-1. Select PHP 8.5, Node 24 and PostgreSQL 18. Build with
+1. Select PHP 8.5, Node 26 and PostgreSQL 18. The tested Cloud image included
+   Imagick, GD and Sodium without extra build add-ons. Build with
    `composer install --no-dev --no-interaction --optimize-autoloader`,
    `npm ci --include=dev` and `npm run build`. Run the existing schema setup
    with `php artisan migrate --force` during deployment. Keep the application
@@ -933,13 +934,16 @@ Keep separate keys, databases, cache instances and buckets for each environment.
 3. Set `APP_ENV=production`, `APP_DEBUG=false`, an HTTPS `APP_URL`,
    `SESSION_SECURE_COOKIE=true`, `SESSION_ENCRYPT=true` and a random `APP_KEY`.
    Confirm HTTPS and client IP detection behind the provider proxy.
-   Use shared Redis compatible storage with `SESSION_DRIVER=redis`,
-   `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`, `REDIS_QUEUE_RETRY_AFTER=3900`
-   and `BACKUP_QUEUE=backups`. Select `REDIS_CLIENT=predis` if phpredis is absent.
+   Attach private Valkey for sessions with `SESSION_DRIVER=redis` and
+   `REDIS_CLIENT=predis`. Use `QUEUE_CONNECTION=database`, `CACHE_STORE=database`,
+   `DB_QUEUE_RETRY_AFTER=3900` and `BACKUP_QUEUE=backups`. This keeps job
+   reservations and scheduler locks in PostgreSQL. With a Valkey lock, a long
+   backup can outlive an idle TLS connection and fail during lock release
+   even when all ten artifacts are valid.
 4. Enable [scheduled tasks](https://laravel.com/cloud/docs/scheduled-tasks)
    every minute and keep workers running. Use a worker for the default queue
    and a dedicated worker equivalent to
-   `php artisan queue:work redis --queue=backups --timeout=3600 --tries=1`.
+   `php artisan queue:work database --queue=backups --timeout=3600 --tries=1`.
    Reserve more than 2 GiB per backup worker. Key derivation alone can use 1 GiB
    outside PHP's memory limit. Benchmark a full batch and verification within
    the one hour job timeout. Avoid deployments during these jobs.
