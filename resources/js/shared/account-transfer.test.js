@@ -2,6 +2,7 @@ import { webcrypto } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Vault, vaultCryptoPrimitives } from '../vault';
 import { exportAccountArchive, importAccountArchive } from './account-transfer';
+import { makeShardedStore } from './sharded-store';
 
 const passphrase = 'portable private archive synthetic key';
 const sourcePhoto = '12345678-1000-4000-8000-012345678901';
@@ -38,7 +39,7 @@ describe('private account transfer', () => {
         const prepareTransferRoot = async changed => ({ ciphertext: Vault.sealManifest({ scope: 'shard/gallery', data: changed }), refs: [] });
         vi.stubGlobal('window', {
             Vault,
-            LLGalleryStore: { readTransferRoot: galleryRoot, prepareTransferRoot },
+            LLGalleryStore: { readTransferRoot: galleryRoot, prepareTransferRoot, assertTransferData: vi.fn() },
         });
         const source = {
             roots: {
@@ -102,11 +103,27 @@ describe('private account transfer', () => {
         const decrypt = async (id, key) => new TextDecoder().decode(Vault.decryptFileWith(await stored.get(id).arrayBuffer(), key, destination));
         expect(await decrypt(photo.originalRef, photo.originalKey)).toBe('photo bytes');
         const { faces } = JSON.parse(await decrypt(photo.metaRef, photo.metaKey));
-        expect(photo.faceCropRefs).toEqual([]);
+        expect(photo.faceCropRefs).toEqual([faces[0].cropRef]);
         expect(await decrypt(faces[0].cropRef, faces[0].cropKey)).toBe('crop bytes');
         expect(() => Vault.unwrapContentKeyWith(photo.originalKey, previous)).toThrow();
         expect(payload.refs[0].ids).toEqual(expect.arrayContaining([photo.originalRef, photo.metaRef, faces[0].cropRef]));
         expect(next).toBe(3);
+    });
+
+    it('rejects unknown shard pointers and portable collections before transferring data', async () => {
+        vi.stubGlobal('window', {
+            Vault: {
+                openManifest: () => ({ scope: 'shard/notes', data: {
+                    v: 3, shardBits: 0, shards: [], newClientCollectionRef: sourcePhoto,
+                } }),
+            },
+        });
+        const store = makeShardedStore({ prefix: '/notes', recordKey: 'notes', collections: [] });
+        await expect(store.readTransferRoot({ version: 1, ciphertext: 'sealed' })).rejects.toThrow('Unsupported pointer');
+        const stage = vi.fn();
+        await expect(store.prepareTransferRoot({ v: 3, notes: [], newClientCollection: [] }, vi.fn(), stage))
+            .rejects.toThrow('Unsupported collection');
+        expect(stage).not.toHaveBeenCalled();
     });
 
     it('stops before opening archives for accounts with owned shared spaces', async () => {

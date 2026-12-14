@@ -29,6 +29,7 @@ use App\Support\Mail\SealedMail;
 use App\Support\SealedStream;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -139,8 +140,12 @@ final class AccountTransferController extends Controller
             if ($prior !== null) {
                 // Refuse to reserve a second physical allocation until the last
                 // run's staging bytes are reclaimed. Empty starts can be replaced.
-                abort_if($prior->completed_at !== null
-                    || AccountTransferObject::query()->where('run_id', $prior->id)->exists(), 409);
+                abort_if($prior->completed_at !== null, 409);
+                if (AccountTransferObject::query()->where('run_id', $prior->id)->exists()) {
+                    throw new HttpResponseException(response()->json([
+                        'error' => 'staging_pending',
+                    ], 409)->header('Cache-Control', 'private, no-store'));
+                }
                 $prior->delete();
             }
 
@@ -203,7 +208,7 @@ final class AccountTransferController extends Controller
 
         $id = (string) Str::uuid();
         DB::transaction(function () use ($request, $run, $module, $user, $id, $size): void {
-            User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $lockedUser = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $record = $this->run($request, $run, true);
             $this->requirePending($record);
             $this->assertEmpty($user->id);
@@ -211,7 +216,7 @@ final class AccountTransferController extends Controller
             abort_if((clone $objects)->count() >= self::MAX_OBJECTS || (clone $objects)->sum('size') + $size > self::MAX_STAGE_BYTES, 413);
             // The aggregate is an integer byte count within MAX_STAGE_BYTES.
             $reservedBytes = (int) $objects->where('module', $module)->sum('size');
-            $this->assertQuota($user, $module, $reservedBytes + $size);
+            $this->assertQuota($lockedUser, $module, $reservedBytes + $size);
             AccountTransferObject::create(['blob' => $id, 'run_id' => $run, 'module' => $module, 'size' => $size, 'ready' => false]);
         });
         // The committed reservation protects the unowned object from sweeps
@@ -311,12 +316,12 @@ final class AccountTransferController extends Controller
         // normal write/reconcile locks so a reference cannot disappear at commit.
         $owner = $user->id;
         $write = fn (): array => DB::transaction(function () use ($request, $owner, $run, $roots, $refs, $mail): array {
-            User::query()->whereKey($owner)->lockForUpdate()->firstOrFail();
+            $lockedUser = User::query()->whereKey($owner)->lockForUpdate()->firstOrFail();
             $record = $this->run($request, $run, true);
             if ($record->completed_at === null) {
                 $this->requirePending($record);
                 $this->assertEmpty($owner);
-                $this->commit($this->requireUser($request), $record, $roots, $refs, $mail);
+                $this->commit($lockedUser, $record, $roots, $refs, $mail);
                 $record->forceFill([
                     'completed_at' => now(), 'expires_at' => now()->addDay(), 'store_count' => count($roots), 'mail_count' => count($mail),
                 ])->saveOrFail();

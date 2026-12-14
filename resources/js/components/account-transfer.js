@@ -55,6 +55,10 @@ export default () => ({
                 this.status = root.dataset.imported;
             }
         } catch (error) {
+            if (direction === 'import' && error.cause?.waitForStaging) {
+                this.status = root.dataset.stagingPending;
+                return;
+            }
             if (direction === 'export' && Number.isSafeInteger(error.cause?.ownedSpaces)) {
                 this.status = root.dataset.ownedSpaces.replace(':count', error.cause.ownedSpaces);
                 return;

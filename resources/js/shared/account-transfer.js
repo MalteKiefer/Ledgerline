@@ -406,6 +406,7 @@ function collectImportPlan(roots, blobs, used) {
         let previous = 0;
         const versions = [...root.history, root.current].map(record => {
             checkTransferRecord(record);
+            if (Object.hasOwn(sharded, root.name)) sharded[root.name]().assertTransferData(record.data);
             if (previous >= record.version) throw new Error('Account store versions are not ordered');
             previous = record.version;
             const { bindings, secondary } = transferReferences(root.name, record.data, true);
@@ -520,10 +521,12 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
                         used.add(identity);
                     }
                     blob.prepareMetadata = async () => {
+                        blob.cropRefs = [];
                         for (const { node, ref, id, disk, key: field } of bindings) {
                             const crop = blobs.get(collectionKey(disk, id));
                             node[field] = destinationWrap(crop, key, vault);
                             node[ref] = crop.destination;
+                            blob.cropRefs.push(crop.destination);
                         }
                         const encrypted = vault.encryptContentWith(encoder.encode(JSON.stringify(data)), {
                             name: 'blob.enc', mime: 'application/octet-stream',
@@ -539,8 +542,11 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
         const opened = await fetch('/account/transfer/begin', {
             method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ current_password: accountPassword }),
         });
-        if (!opened.ok) throw new Error('The transfer could not be authorized');
-        const { id: run } = await opened.json();
+        const reply = await opened.json();
+        if (!opened.ok) {
+            throw new Error('The transfer could not be authorized', { cause: { waitForStaging: reply.error === 'staging_pending' } });
+        }
+        const { id: run } = reply;
         if (typeof run !== 'string' || !uuid.test(run)) throw new Error('Invalid transfer identifier');
         const runPath = '/account/transfer/' + run;
         const preparedMail = await prepareMail(mail, blobs, key, crypto, vault, guard);
@@ -587,6 +593,7 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
                     const blob = blobs.get(collectionKey(disk, id));
                     node[field] = destinationWrap(blob, key, vault);
                     node[ref] = blob.destination;
+                    if (blob.metadata) node.faceCropRefs = [...blob.cropRefs];
                 }
                 for (const { node, ref, disk, id } of secondary) {
                     node[ref] = blobs.get(collectionKey(disk, id)).destination;

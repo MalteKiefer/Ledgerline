@@ -135,7 +135,9 @@ transaction in an empty destination. Unpublished ciphertext is inaccessible
 through normal object routes. Only one physical staging allocation per account
 is permitted. The expiry command reclaims abandoned objects before another
 run can start. Finished receipts expire separately from their owned objects.
-Source data stays in the source account. Retained
+After account deletion, the general orphan sweeps reclaim any remaining
+unowned staging bytes after their configured grace period. Source data stays
+in the source account. Retained
 snapshots with unavailable objects block the export.
 
 An account archive excludes Ledgerline sign-in credentials and device or
