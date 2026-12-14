@@ -156,6 +156,23 @@ try {
     assert.equal(recovery.replace(/\s/g, '').length, 64);
     secrets.push(recovery);
     await modal.locator('button').last().click();
+    await modal.waitFor({ state: 'hidden' });
+    const vaultButton = page.locator('button[data-unlocked-title]');
+    assert.equal(await vaultButton.getAttribute('aria-label'), await vaultButton.getAttribute('data-unlocked-title'));
+    assert.equal(await vaultButton.getAttribute('title'), await vaultButton.getAttribute('data-unlocked-title'));
+    const bellLabel = await page.evaluate(() => {
+        const bell = document.querySelector('[x-data="notificationBell"]');
+        return [window.Alpine.$data(bell).fmt(new Date().toISOString()), bell.dataset.now];
+    });
+    assert.equal(bellLabel[0], bellLabel[1]);
+    await page.evaluate(() => {
+        window.testPrompt = window.Alpine.store('confirm').prompt("Confirm the user's value", { ok: 'Run check' });
+    });
+    await modal.getByText("Confirm the user's value", { exact: true }).waitFor();
+    await modal.locator('[x-model="$store.confirm.input"]').fill('accepted');
+    await modal.getByRole('button', { name: 'Run check' }).click();
+    assert.equal(await page.evaluate(() => window.testPrompt), 'accepted');
+    check();
     if (process.env.LEDGERLINE_SCALE === '1') await checkScale(page, visit, check);
     await visit('/notes');
     await page.waitForFunction(() => window.LLNotesStore.loaded);

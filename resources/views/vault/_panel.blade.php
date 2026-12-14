@@ -1,99 +1,16 @@
 @once
 {{-- Zero-knowledge vault: setup / unlock / recover. All crypto happens in the
      browser via the $store.vault store; the server only holds ciphertext. --}}
-<div x-data="{
-        open: false,
-        mode: 'unlock',
-        rememberDevice: false,
-        pass: '', pass2: '', pass3: '', accountPassword: '', code: '', recovery: '', error: '', busy: false,
-        init() {
-            // No vault yet: prompt setup automatically, once per tab session.
-            @if (! ($serverConfigured ?? true))
-                if (! sessionStorage.getItem('vault.setup-prompted')) {
-                    sessionStorage.setItem('vault.setup-prompted', '1');
-                    this.mode = 'setup';
-                    this.open = true;
-                }
-            @endif
-        },
-        close(saved = false) {
-            if (!this.open || this.busy || (!saved && this.mode === 'recovery')) return;
-            window.Vault.cancelRecovery();
-            this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = this.recovery = '';
-            this.open = false;
-        },
-        panel() {
-            this.mode = $store.vault.configured ? 'unlock' : 'setup';
-            this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = this.recovery = this.error = '';
-            this.open = true;
-        },
-        async doSetup() {
-            if (this.busy) return;
-            this.error = '';
-            if (this.pass.length < 10) { this.error = '{{ __('vault.err_short') }}'; return; }
-            if (this.pass !== this.pass2) { this.error = '{{ __('vault.err_mismatch') }}'; return; }
-            this.busy = true;
-            try { this.recovery = await $store.vault.setup(this.pass, this.rememberDevice); this.mode = 'recovery'; }
-            catch (e) { this.error = '{{ __('vault.err_generic') }}'; }
-            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = ''; }
-        },
-        async doUnlock() {
-            if (this.busy) return;
-            this.error = ''; this.busy = true;
-            try { await $store.vault.unlock(this.pass, this.rememberDevice); this.open = false; }
-            catch (e) { this.error = '{{ __('vault.err_wrong') }}'; }
-            // Don't leave the passphrase resident in component memory after use.
-            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = ''; }
-        },
-        async doRecover() {
-            if (this.busy) return;
-            this.error = ''; this.busy = true;
-            // Recovery unlocks the in-memory key; then FORCE a new passphrase (the
-            // forgotten one is unknown) — this also mints a fresh recovery code.
-            try { await $store.vault.recover(this.code, this.rememberDevice); this.pass = this.pass2 = this.pass3 = ''; this.mode = 'setnew'; }
-            catch (e) { this.error = '{{ __('vault.err_recover') }}'; }
-            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = ''; }
-        },
-        async doSetNew() {
-            if (this.busy) return;
-            this.error = '';
-            if (this.pass.length < 10) { this.error = '{{ __('vault.err_short') }}'; return; }
-            if (this.pass !== this.pass2) { this.error = '{{ __('vault.err_mismatch') }}'; return; }
-            this.busy = true;
-            try { this.recovery = await $store.vault.setPassphrase(this.pass, this.accountPassword); this.mode = 'recovery'; }
-            catch (e) {
-                if (e?.accountPassword) this.error = '{{ __('vault.err_account_password') }}';
-                else this.error = e?.status === 429 ? '{{ __('vault.err_busy') }}' : '{{ __('vault.err_change') }}';
-            }
-            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = ''; }
-        },
-        recoverPanel() {
-            this.mode = 'recover';
-            this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = this.recovery = this.error = '';
-            this.open = true;
-        },
-        changePanel() {
-            this.mode = 'change';
-            this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = this.recovery = this.error = '';
-            this.open = true;
-        },
-        async doChange() {
-            if (this.busy) return;
-            this.error = '';
-            if (this.pass2.length < 10) { this.error = '{{ __('vault.err_short') }}'; return; }
-            // Confirm the NEW passphrase — without this a typo in the new pass is
-            // wrapped unnoticed, so only the recovery code can open the vault after.
-            if (this.pass2 !== this.pass3) { this.error = '{{ __('vault.err_mismatch') }}'; return; }
-            this.busy = true;
-            // A passphrase change also mints a fresh recovery code, shown once.
-            try { this.recovery = await $store.vault.changePassphrase(this.pass, this.pass2, this.accountPassword); this.mode = 'recovery'; }
-            catch (e) {
-                if (e?.accountPassword) this.error = '{{ __('vault.err_account_password') }}';
-                else this.error = e?.status === 429 ? '{{ __('vault.err_busy') }}' : '{{ __('vault.err_change') }}';
-            }
-            finally { this.busy = false; this.pass = this.pass2 = this.pass3 = this.accountPassword = this.code = ''; }
-        },
-     }" @vault-panel.window="panel()" @vault-change.window="changePanel()" @vault-recover.window="recoverPanel()">
+<div x-data="vaultPanel"
+    data-configured="{{ ($serverConfigured ?? true) ? 'true' : 'false' }}"
+    data-err-short="{{ __('vault.err_short') }}"
+    data-err-mismatch="{{ __('vault.err_mismatch') }}"
+    data-err-generic="{{ __('vault.err_generic') }}"
+    data-err-wrong="{{ __('vault.err_wrong') }}"
+    data-err-recover="{{ __('vault.err_recover') }}"
+    data-err-account-password="{{ __('vault.err_account_password') }}"
+    data-err-busy="{{ __('vault.err_busy') }}"
+    data-err-change="{{ __('vault.err_change') }}" @vault-panel.window="panel()" @vault-change.window="changePanel()" @vault-recover.window="recoverPanel()">
 
     {{-- Monochrome padlock: open = unlocked, closed = locked / not set up. --}}
     {{-- No inline padlock here: the Files header renders the lock toggle next to
@@ -140,7 +57,7 @@
                         <p x-show="error" x-text="error" class="mt-2 text-sm text-red-600"></p>
                         <label class="mt-3 flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" x-model="rememberDevice" class="rounded border-gray-300 text-gray-900 focus:ring-0">{{ __('vault.remember_device') }}</label>
                         <div class="mt-4 flex items-center justify-between">
-                            <button type="button" @click="mode = 'recover'; error = ''" class="text-sm text-gray-500 hover:text-gray-900">{{ __('vault.forgot') }}</button>
+                            <button type="button" @click="selectMode('recover')" class="text-sm text-gray-500 hover:text-gray-900">{{ __('vault.forgot') }}</button>
                             <x-button variant="primary" @click="doUnlock()" ::disabled="busy">{{ __('vault.unlock') }}</x-button>
                         </div>
                     </div>
@@ -175,7 +92,7 @@
                         <textarea autocomplete="off" spellcheck="false" x-model="code" rows="2" class="mt-4 block w-full rounded-md border-gray-300 font-mono text-sm shadow-sm focus:border-accent focus:ring-accent"></textarea>
                         <p x-show="error" x-text="error" class="mt-2 text-sm text-red-600"></p>
                         <div class="mt-5 flex items-center justify-between">
-                            <button type="button" @click="mode = 'unlock'; error = ''" class="text-sm text-gray-500 hover:text-gray-900">{{ __('common.cancel') }}</button>
+                            <button type="button" @click="selectMode('unlock')" class="text-sm text-gray-500 hover:text-gray-900">{{ __('common.cancel') }}</button>
                             <x-button variant="primary" @click="doRecover()" ::disabled="busy">{{ __('vault.restore') }}</x-button>
                         </div>
                     </div>
