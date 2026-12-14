@@ -202,6 +202,7 @@ return [
     'share_close' => 'Schließen',
     'share_copy' => 'Link kopieren',
     'share_copied' => 'Link kopiert',
+    'share_conflict' => 'Dieser Link wurde an anderer Stelle geändert. Lade die Seite neu und versuche es erneut.',
     'share_error' => 'Freigabe-Link konnte nicht erstellt werden.',
     // Öffentliche Ansichtsseite
     'share_page_title' => 'Geteiltes Album',

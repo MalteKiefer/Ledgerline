@@ -39,6 +39,7 @@
         uploadMerged: @js(__('gallery.upload_merged')),
         uploadSkipped: @js(__('gallery.upload_skipped')),
         shareError: @js(__('gallery.share_error')),
+        shareConflict: @js(__('gallery.share_conflict')),
         shareCopied: @js(__('gallery.share_copied')),
      })">
 

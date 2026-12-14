@@ -112,7 +112,7 @@ class GalleryShareTest extends TestCase
         $this->get(route('public.share.blob', ['token' => $token, 'ref' => $ref]))->assertForbidden();
 
         $this->actingAs($owner)->putJson(route('gallery.shares.update', $token), [
-            'sealed_manifest' => 'argon2id-v1:'.self::sealed('SEALED', true), 'blob_refs' => [$ref], 'clear_password' => true,
+            'sealed_manifest' => 'argon2id-v1:'.self::sealed('SEALED', true), 'blob_refs' => [$ref], 'clear_password' => true, 'expected_version' => 0,
         ])->assertOk();
         $this->getJson(route('public.share.manifest', $token))->assertOk()->assertJson(['sealed' => 'argon2id-v1:'.self::sealed('SEALED', true)]);
         $this->get(route('public.share.blob', ['token' => $token, 'ref' => $ref]))->assertOk();
@@ -147,6 +147,21 @@ class GalleryShareTest extends TestCase
         $this->getJson(route('public.share.meta', 'doesnotexist'))->assertStatus(404);
     }
 
+    public function test_share_owners_can_refresh_the_current_revision_without_blind_updates(): void
+    {
+        $owner = User::factory()->create();
+        $ref = $this->makeBlob($owner);
+        $token = $this->createShare($owner, [$ref]);
+        $this->getJson(route('gallery.shares.version', $token))->assertExactJson(['version' => 0]);
+
+        $payload = ['sealed_manifest' => self::sealed('UPDATE', true), 'blob_refs' => [$ref]];
+        $this->putJson(route('gallery.shares.update', $token), $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('expected_version');
+        $this->putJson(route('gallery.shares.update', $token), $payload + ['expected_version' => 0])
+            ->assertOk()->assertJsonPath('version', 1);
+        $this->getJson(route('gallery.shares.version', $token))->assertExactJson(['version' => 1]);
+    }
+
     public function test_share_management_is_owner_scoped(): void
     {
         $owner = User::factory()->create();
@@ -157,7 +172,8 @@ class GalleryShareTest extends TestCase
         $this->actingAs($other)->putJson(route('gallery.shares.update', $token), [
             'sealed_manifest' => self::sealed('X', true), 'blob_refs' => [$ref], 'allow_download' => false,
         ])->assertNotFound();
-        $this->actingAs($other)->deleteJson(route('gallery.shares.destroy', $token))->assertNotFound();
+        $this->actingAs($other)->getJson(route('gallery.shares.version', $token))->assertNotFound();
+        $this->deleteJson(route('gallery.shares.destroy', $token))->assertNotFound();
         $this->assertNotNull(PublicShare::where('token', $token)->first());
 
         $this->actingAs($owner)->deleteJson(route('gallery.shares.destroy', $token))->assertOk();

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* Require a matching revision when updating public links. Existing owners can
+  retrieve a revision for links saved before revisions were stored locally.
+* During a remote wipe, permit only wipe notification and self-revocation.
+* Serve selected encrypted album previews through the API with no original
+  download enabled, matching the web viewer.
+
+
 * Require a fresh account password for personal vault passphrase changes, account
   erasure, device API two-factor management and administrative user mutations.
   Browser two-factor settings and administrative user management require recent

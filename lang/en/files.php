@@ -125,6 +125,7 @@ return [
     'share_title' => 'Share',
     'share_intro_file' => 'Create a public link to this file. It is decrypted only in the visitor’s browser — the server never sees the key or the file.',
     'share_intro_folder' => 'Create a public link to this folder and its files. They are decrypted only in the visitor’s browser — the server never sees the key or the files.',
+    'share_conflict' => 'This link changed elsewhere. Reload the page before trying again.',
     'share_error' => 'Could not create the share link.',
     'share_empty' => 'Nothing to share here.',
     'share_copied' => 'Link copied',

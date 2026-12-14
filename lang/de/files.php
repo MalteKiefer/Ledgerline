@@ -125,6 +125,7 @@ return [
     'share_title' => 'Teilen',
     'share_intro_file' => 'Öffentlichen Link zu dieser Datei erstellen. Sie wird nur im Browser des Besuchers entschlüsselt — der Server sieht weder Schlüssel noch Datei.',
     'share_intro_folder' => 'Öffentlichen Link zu diesem Ordner und seinen Dateien erstellen. Sie werden nur im Browser des Besuchers entschlüsselt — der Server sieht weder Schlüssel noch Dateien.',
+    'share_conflict' => 'Dieser Link wurde an anderer Stelle geändert. Lade die Seite neu und versuche es erneut.',
     'share_error' => 'Freigabe-Link konnte nicht erstellt werden.',
     'share_empty' => 'Hier gibt es nichts zu teilen.',
     'share_copied' => 'Link kopiert',

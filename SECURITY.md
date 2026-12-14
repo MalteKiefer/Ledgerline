@@ -37,6 +37,15 @@ replace affected secrets and shares, confirm each revocation, and move contents
 to a fresh independently keyed vault. Prior copies remain readable to holders
 of the original key.
 
+Pending remote wipes restrict a token to the wipe notice and self-revocation.
+No profile data or other authenticated operations remain available during that
+window. Immediate revocation still ends all access.
+
+Public link updates require a matching revision. Preview-only album links contain
+encrypted previews and omit original references. Web and device API both validate
+the published allowlist and ownership. Visible previews can still be saved by
+their recipients.
+
 ## Recovery
 
 Backup workers need pdo_sqlite and writable temporary space for disposable

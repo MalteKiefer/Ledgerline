@@ -2022,15 +2022,17 @@ paths:
       description: >
         Returns the authenticated user's profile, aggregate storage usage (files +
         gallery bytes), and a `wipe` flag that signals the owner has requested a
-        remote wipe of this token. No throttle beyond the default API rate.
+        remote wipe of this token. A device pending wipe receives only the wipe flag.
+        The same token may acknowledge via heartbeat or revoke itself. All other
+        authenticated routes return 401 during the grace period.
       responses:
         "200":
-          description: User payload.
+          description: User payload, or a wipe-only notice when a wipe is pending.
           content:
             application/json:
               schema:
                 type: object
-                required: [user, usage, wipe]
+                required: [wipe]
                 properties:
                   user:
                     $ref: "#/components/schemas/MeUser"
@@ -2801,6 +2803,21 @@ paths:
           description: Rate limit exceeded.
 
   /files/shares/{token}:
+    get:
+      tags: [Files]
+      operationId: filesSharesVersion
+      summary: Read the current revision of an owned share
+      description: Returns a revision for an older saved link with no local version.
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Current revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VersionResponse" }
+        "404": { description: Share not found or not owned by caller. }
+
     put:
       tags: [Files]
       operationId: filesSharesUpdate
@@ -2821,7 +2838,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [sealed_manifest, blob_refs]
+              required: [sealed_manifest, blob_refs, expected_version]
               properties:
                 sealed_manifest:
                   type: string
@@ -2844,11 +2861,8 @@ paths:
                   description: If true, removes the current password protection.
                 expected_version:
                   type: integer
-                  description: >
-                    Optional optimistic-concurrency guard (see the create/update
-                    response version). On mismatch the update is rejected (409)
-                    instead of clobbering a concurrent edit. Omit for the legacy
-                    blind (version-bumping) behaviour.
+                  minimum: 0
+                  description: Required revision used to prepare the update. A different revision returns 409.
       responses:
         "200":
           description: Share updated.
@@ -5034,6 +5048,21 @@ paths:
           description: Rate limit exceeded.
 
   /gallery/shares/{token}:
+    get:
+      tags: [Gallery]
+      operationId: gallerySharesVersion
+      summary: Read the current revision of an owned share
+      description: Returns a revision for an older saved link with no local version.
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Current revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VersionResponse" }
+        "404": { description: Share not found or not owned by caller. }
+
     put:
       tags: [Gallery]
       operationId: gallerySharesUpdate
@@ -5054,7 +5083,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [sealed_manifest, blob_refs]
+              required: [sealed_manifest, blob_refs, expected_version]
               properties:
                 sealed_manifest:
                   type: string
@@ -5077,12 +5106,8 @@ paths:
                   description: If true, removes the current password protection.
                 expected_version:
                   type: integer
-                  description: >
-                    Optional optimistic-concurrency guard: the version the client
-                    based this edit on (from the create/update response). If it does
-                    not match the server's current version the update is rejected
-                    (409) instead of clobbering a concurrent edit. Omit for the
-                    legacy blind (version-bumping) behaviour.
+                  minimum: 0
+                  description: Required revision used to prepare the update. A different revision returns 409.
       responses:
         "200":
           description: Share updated.
@@ -6810,14 +6835,14 @@ paths:
       tags: [PublicShare]
       operationId: publicShareBlob
       summary: Stream a sealed share blob (no auth)
-      description: "Raw ciphertext (client decrypts with the per-blob key from the manifest). Requires allow_download."
+      description: "Raw ciphertext for owner-allowed references. In preview-only albums the manifest and allowlist exclude original references and include previews."
       security: []
       parameters:
         - { name: token, in: path, required: true, schema: { type: string } }
         - { name: ref, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         "200": { description: "Sealed bytes.", content: { application/octet-stream: { schema: { type: string, format: binary } } } }
-        "403": { description: Download disabled or legacy gate. }
+        "403": { description: Original downloads are disabled for this file share, or the link uses a legacy password gate. }
         "404": { description: Not found / expired / ref not in share. }
 
   /store/{module}/history:
