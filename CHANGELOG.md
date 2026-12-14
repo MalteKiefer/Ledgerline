@@ -36,6 +36,7 @@
 
 * Wait for confirmation before marking gallery originals as uploaded, then resume associated scans from the encrypted gallery after reconnecting.
 * Browse older encrypted mail in bounded ranges without sharing search terms with the server.
+  Rewrap documents and their retained file versions when rotating shared folders.
 
 * Guide device and account transfers in the profile. Export the private file tree locally and import supported password records directly from an encrypted Ledgerline export.
 

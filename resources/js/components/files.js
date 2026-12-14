@@ -2700,32 +2700,49 @@ export default (config = {}, labels = {}) => ({
         if (! vaultId) return;
         const vkBytes = this._folderKeys && this._folderKeys[vaultId];
         if (! vkBytes) { window.llToast(labels.saveFailed || ''); return; }
+        const active = () => this.$store.vault.unlocked && this._folderKeys[vaultId] === vkBytes;
+        if (!active()) return;
         this.rotatingFolderKeys = true;
         try {
-            // Generate a new vault key for forward secrecy.
-            const newVkB64 = await VaultShareCrypto.newVaultKey();
-            const newVkBytes = Uint8Array.from(atob(newVkB64), (c) => c.charCodeAt(0));
+            const expectedVersion = this._folderVersion[vaultId] ?? 0;
+            const folder = this.sharedFolders.find((candidate) => candidate.vaultId === vaultId);
+            const tree = this.sharedTree[vaultId];
+            if (!tree) throw new Error('Shared folder is not loaded');
+            const manifest = jsonClone({ name: folder?.name ?? '', folders: tree.folders, files: tree.files });
             // Remaining members, including pending invitations.
             const remaining = this.managingFolderVaultMembers.filter(
                 (m) => m.id !== memberId && ['active', 'pending'].includes(m.status),
             );
+            // Generate a new vault key for forward secrecy.
+            const newVkB64 = await VaultShareCrypto.newVaultKey();
+            const newVkBytes = Uint8Array.from(atob(newVkB64), (c) => c.charCodeAt(0));
             // Re-wrap the new vault key for each remaining member.
             await VaultShareCrypto.verifyMembers(remaining);
             const members = await Promise.all(remaining.map(async (m) => ({
                 user_id: m.user_id,
                 wrapped_vault_key: await VaultShareCrypto.wrapVaultKeyFor(newVkB64, m.public_key, m.mlkem_public_key),
             })));
-            // Re-seal the current folder tree under the new key.
-            const folder = this.sharedFolders.find((sf) => sf.vaultId === vaultId);
-            const tree = this.sharedTree[vaultId] || { folders: [], files: [] };
-            const manifest = { name: folder ? folder.name : '', folders: tree.folders || [], files: tree.files || [] };
+            // The folder manifest and each current or historical content-key wrap
+            // use the folder key. Rotate both layers before publishing the root.
+            for (const file of manifest.files) {
+                for (const version of [file, ...(file.versions ?? [])]) {
+                    if (!version.blob) continue;
+                    const rawKey = Vault.unwrapContentKeyWith(version.encFileKey, vkBytes);
+                    try {
+                        version.encFileKey = Vault.sealContentKeyWith(rawKey, newVkBytes);
+                    } finally {
+                        rawKey.fill(0);
+                    }
+                }
+            }
             const sealed = await VaultShareCrypto.sealVaultManifest(manifest, newVkBytes);
-            const expectedVersion = this._folderVersion[vaultId] ?? 0;
+            if (!active()) return;
             const res = await fetch('/vaults/' + vaultId + '/rotate', {
                 method: 'POST',
                 headers: jsonHeaders(),
                 body: JSON.stringify({ sealed_manifest: sealed, expected_version: expectedVersion, members, remove_member_id: memberId }),
             });
+            if (!active()) return;
             if (res.status === 409) {
                 // Version conflict: reload folder state and let the caller retry.
                 await this._loadSharedFolders();
@@ -2735,9 +2752,11 @@ export default (config = {}, labels = {}) => ({
             }
             if (! res.ok) { window.llToast(labels.saveFailed || ''); return; }
             const { version } = await res.json();
+            if (!active()) return;
             // Update in-memory state with the new key and version.
             this._folderKeys[vaultId] = newVkBytes;
             this._folderVersion[vaultId] = version;
+            this.sharedTree[vaultId] = { folders: manifest.folders, files: manifest.files };
             this.managingFolderVaultMembers = this.managingFolderVaultMembers.filter((m) => m.id !== memberId);
             window.llToast(labels.memberRemoved || '');
         } catch (_e) {
