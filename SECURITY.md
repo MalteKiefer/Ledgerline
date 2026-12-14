@@ -137,8 +137,11 @@ is permitted. The expiry command reclaims abandoned objects before another
 run can start. Finished receipts expire separately from their owned objects.
 After account deletion, the general orphan sweeps reclaim any remaining
 unowned staging bytes after their configured grace period. Source data stays
-in the source account. Retained
-snapshots with unavailable objects block the export.
+in the source account. Retained snapshots with unavailable objects block the
+export. For imported snapshots the server records the association between the
+opaque snapshot and its encrypted object IDs. Automatic and individual blob
+deletion keep those objects until the last corresponding snapshot is pruned.
+Full account removal still removes owned objects.
 
 An account archive excludes Ledgerline sign-in credentials and device or
 integration authorizations. Reissue grants and public links using the new

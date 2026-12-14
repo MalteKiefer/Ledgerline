@@ -41,8 +41,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /**
  * Move encrypted roots between vaults. The browser handles all key changes.
  *
- * @phpstan-type ImportHistory array{version: int, ciphertext: string, saved_at: ?string}
- * @phpstan-type ImportRoot array{store: string, version: int, ciphertext: string, history: list<ImportHistory>}
+ * @phpstan-type ImportHistory array{version: int, ciphertext: string, saved_at: ?string, refs: array}
+ * @phpstan-type ImportRoot array{store: string, version: int, ciphertext: string, refs: array, history: list<ImportHistory>}
  * @phpstan-type ImportRefs array{module: string, ids: list<string>}
  * @phpstan-type ImportMail array{id: string, folder: string, saved_at: ?string, trashed: bool, sealed_key: string, dedup: string, envelope: ?string, envelope_key: ?string}
  */
@@ -53,6 +53,8 @@ final class AccountTransferController extends Controller
     private const MAX_STAGE_BYTES = 384 * 1024 * 1024;
 
     private const MAX_OBJECTS = 5000;
+
+    private const MAX_HISTORY_REFERENCES = 100000;
 
     /** @var array<string, class-string<FilesStore|GalleryStore|NotesStore|InvoicesStore|PasswordsStore|ContactsStore>> */
     private const SHARDED = [
@@ -272,13 +274,14 @@ final class AccountTransferController extends Controller
         /** @var array{roots: list<ImportRoot>, refs: list<ImportRefs>, mail: list<ImportMail>} $data */
         $data = $request->validate([
             'roots' => ['present', 'array', 'list', 'max:20'],
-            'roots.*' => ['required', 'array:store,version,ciphertext,history'],
+            'roots.*' => ['required', 'array:store,version,ciphertext,history,refs'],
             'roots.*.store' => ['required', 'distinct', 'string', Rule::in([
                 ...array_keys(self::SHARDED),
                 ...array_map(static fn (string $key): string => 'store:'.$key, ModuleStoreController::MODULES),
             ])],
             'roots.*.version' => ['required', 'integer:strict', 'min:1', 'max:2147483646'],
             'roots.*.ciphertext' => ['required', 'string', 'max:67108864', SealedPayload::Root],
+            'roots.*.refs' => ['present', 'array', 'list', 'max:8'],
             'refs' => ['present', 'array', 'list', 'max:8'],
             'refs.*' => ['required', 'array:module,ids'],
             'refs.*.module' => ['required', 'distinct', 'string', Rule::in([...array_keys(self::SHARDED), 'explore'])],
@@ -295,10 +298,11 @@ final class AccountTransferController extends Controller
             'mail.*.envelope' => ['present', 'nullable', 'string', 'max:65536'],
             'mail.*.envelope_key' => ['present', 'nullable', 'string', 'max:2048', SealedPayload::MemberKey],
             'roots.*.history' => ['present', 'array', 'list', 'max:100'],
-            'roots.*.history.*' => ['required', 'array:version,ciphertext,saved_at'],
+            'roots.*.history.*' => ['required', 'array:version,ciphertext,saved_at,refs'],
             'roots.*.history.*.version' => ['required', 'integer:strict', 'min:1', 'max:2147483646'],
             'roots.*.history.*.ciphertext' => ['required', 'string', 'max:67108864', SealedPayload::Root],
             'roots.*.history.*.saved_at' => ['present', 'nullable', 'date'],
+            'roots.*.history.*.refs' => ['present', 'array', 'list', 'max:8'],
         ]);
         $roots = $data['roots'];
         $mail = $data['mail'];
@@ -381,6 +385,23 @@ final class AccountTransferController extends Controller
             abort_unless($object->ready && ($claimed[$object->blob] ?? null) === $object->module, 422);
             $totals[$object->module] = ($totals[$object->module] ?? 0) + $object->size;
         }
+        $referenceCount = 0;
+        $historyRefs = [];
+        $seen = [];
+        foreach ($roots as $root) {
+            $previous = 0;
+            foreach ([...$root['history'], $root] as $entry) {
+                abort_if($entry['version'] <= $previous || $entry['version'] > $root['version'], 422);
+                $previous = $entry['version'];
+                $historyRefs[$root['store']][$previous] = $this->historyRefs($entry['refs'], $claimed);
+                $referenceCount += count($historyRefs[$root['store']][$previous]);
+                abort_if($referenceCount > self::MAX_HISTORY_REFERENCES, 413);
+                $seen += $historyRefs[$root['store']][$previous];
+            }
+        }
+        foreach ($claimed as $id => $module) {
+            abort_if($module !== 'mail' && ! isset($seen[$id]), 422);
+        }
         foreach ($totals as $module => $size) {
             $this->assertQuota($user, $module, $size);
         }
@@ -411,14 +432,12 @@ final class AccountTransferController extends Controller
         }
         foreach ($roots as $root) {
             $name = $root['store'];
-            $previous = 0;
             foreach ($root['history'] as $entry) {
-                abort_unless($entry['version'] > $previous && $entry['version'] < $root['version'], 422);
-                $previous = $entry['version'];
-                StoreHistory::create([
+                $snapshot = StoreHistory::create([
                     'user_id' => $owner, 'module' => $name, 'version' => $entry['version'],
                     'ciphertext' => $entry['ciphertext'], 'created_at' => $entry['saved_at'],
                 ]);
+                $this->preserveSnapshot($snapshot, $historyRefs[$name][$entry['version']]);
             }
             $record = ['user_id' => $owner, 'version' => $root['version'], 'ciphertext' => $root['ciphertext']];
             if (isset(self::SHARDED[$name])) {
@@ -427,7 +446,41 @@ final class AccountTransferController extends Controller
             } else {
                 ModuleStore::query()->create($record + ['module' => substr($name, 6)]);
             }
-            StoreHistory::create($record + ['module' => $name, 'created_at' => now()]);
+            $snapshot = StoreHistory::create($record + ['module' => $name, 'created_at' => now()]);
+            $this->preserveSnapshot($snapshot, $historyRefs[$name][$root['version']]);
+        }
+    }
+
+    /**
+     * @param  array<mixed>  $groups
+     * @param  array<string, string>  $claimed
+     * @return array<string, string>
+     */
+    private function historyRefs(array $groups, array $claimed): array
+    {
+        $refs = [];
+        foreach ($groups as $group) {
+            abort_unless(is_array($group) && count($group) === 2 && is_string($group['module'] ?? null)
+                && $group['module'] !== 'mail' && is_array($group['ids'] ?? null)
+                && array_is_list($group['ids']) && count($group['ids']) <= self::MAX_OBJECTS, 422);
+            foreach ($group['ids'] as $id) {
+                abort_unless(is_string($id) && ($claimed[$id] ?? null) === $group['module'] && ! isset($refs[$id]), 422);
+                $refs[$id] = $group['module'];
+            }
+        }
+
+        return $refs;
+    }
+
+    /** @param array<string, string> $refs */
+    private function preserveSnapshot(StoreHistory $snapshot, array $refs): void
+    {
+        $rows = [];
+        foreach ($refs as $id => $module) {
+            $rows[] = ['store_history_id' => $snapshot->id, 'module' => $module, 'blob' => $id];
+        }
+        foreach (array_chunk($rows, 300) as $chunk) {
+            DB::table('transfer_history_blobs')->insert($chunk);
         }
     }
 

@@ -276,7 +276,7 @@ abstract class BlobStoreController extends Controller
                 $version = GalleryStore::query()->whereKey($lockId)->first(['version'])?->version ?? 0;
                 abort_if((int) $version !== $request->integer('version'), 409, 'Gallery index changed');
             }
-            (clone $this->scopeLedger($request))
+            $this->reclaimableLedger($request)
                 ->where('created_at', '<', $grace)
                 ->orderBy('blob')
                 ->chunkById(500, function (Collection $rows) use ($live, $disk, $prefix, $lockId): void {
@@ -799,8 +799,13 @@ abstract class BlobStoreController extends Controller
         // Owner-scope the lookup and always answer identically (idempotent), so a
         // foreign or missing blob is indistinguishable — no 403-vs-200 ownership
         // oracle, mirroring raw()'s uniform-404 pattern.
-        $row = (clone $this->scopeLedger($request))->where('blob', $blob)->first();
-        if ($row !== null) {
+        return $this->withUserLock($this->reconcileLockId($request), function () use ($request, $blob): JsonResponse {
+            $row = $this->reclaimableLedger($request)->where('blob', $blob)->first();
+            if ($row === null) {
+                $retained = $this->scopeLedger($request)->where('blob', $blob)->exists();
+
+                return response()->json(['deleted' => ! $retained]);
+            }
             $size = $row->getAttribute('size');
             $this->disk()->delete($this->module().'/'.$blob);
             $row->delete();
@@ -810,8 +815,21 @@ abstract class BlobStoreController extends Controller
                 'user_id' => $this->ownerId($request),
                 'reason' => 'client_delete',
             ]);
-        }
 
-        return response()->json(['deleted' => true]);
+            return response()->json(['deleted' => true]);
+        });
+    }
+
+    /**
+     * @return Builder<TModel>
+     */
+    private function reclaimableLedger(Request $request): Builder
+    {
+        $ledger = $this->scopeLedger($request);
+        $blob = $ledger->getModel()->qualifyColumn('blob');
+
+        return $ledger->whereNotExists(DB::table('transfer_history_blobs')
+            ->where('module', $this->module())
+            ->whereColumn('blob', $blob));
     }
 }

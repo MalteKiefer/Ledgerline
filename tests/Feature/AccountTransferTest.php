@@ -60,7 +60,8 @@ final class AccountTransferTest extends TestCase
         $transfer = $this->transfer();
         $transfer['roots'][] = [
             'store' => 'store:calendar', 'version' => 1, 'ciphertext' => self::sealed('new calendar'),
-            'history' => [['version' => 1, 'ciphertext' => self::sealed('duplicate version'), 'saved_at' => null]],
+            'refs' => [],
+            'history' => [['version' => 1, 'ciphertext' => self::sealed('duplicate version'), 'saved_at' => null, 'refs' => []]],
         ];
         $this->postJson(route('account.transfer.receive', $run), $transfer)->assertUnprocessable();
         $this->assertDatabaseCount('module_stores', 0);
@@ -140,10 +141,43 @@ final class AccountTransferTest extends TestCase
         $this->assertDatabaseCount('file_blobs', 0);
         config(['files.quota_mb' => 0]);
 
-        $this->postJson(route('account.transfer.receive', $run), array_replace($this->transfer(), [
+        $transfer = array_replace($this->transfer(), [
             'refs' => [['module' => 'files', 'ids' => [$first]]],
-        ]))->assertOk();
+        ]);
+        $transfer['roots'][0]['refs'] = $transfer['refs'];
+        $this->postJson(route('account.transfer.receive', $run), $transfer)->assertOk();
         $this->assertDatabaseCount('file_blobs', 1);
+    }
+
+    public function test_a_transferred_blob_is_kept_until_its_last_retained_root_expires(): void
+    {
+        $disk = Storage::fake(config('files.disk'));
+        $owner = $this->setUpVault();
+        $run = $this->begin();
+        $blob = $this->post(route('account.transfer.stage', [$run, 'files']), [
+            'file' => self::sealedUpload(1),
+        ], ['Accept' => 'application/json'])->assertCreated()->json('id');
+        $transfer = $this->transfer();
+        $transfer['roots'][0]['store'] = 'files';
+        $transfer['refs'] = [['module' => 'files', 'ids' => [$blob]]];
+        $transfer['roots'][0]['history'][0]['refs'] = [['module' => 'gallery', 'ids' => [$blob]]];
+        $this->postJson(route('account.transfer.receive', $run), $transfer)->assertUnprocessable();
+        $this->assertDatabaseCount('store_history', 0);
+        $this->assertDatabaseCount('file_blobs', 0);
+        $transfer['roots'][0]['history'][0]['refs'] = $transfer['refs'];
+        $this->postJson(route('account.transfer.receive', $run), $transfer)->assertOk();
+        $this->assertDatabaseCount('transfer_history_blobs', 1);
+
+        config(['files.blob_orphan_grace_hours' => 0]);
+        $this->travel(2)->minutes();
+        $this->postJson(route('files.blobs.reconcile'), ['blobs' => [], 'allow_empty' => true])->assertOk();
+        $this->deleteJson(route('files.blob.destroy', $blob))->assertOk()->assertJsonPath('deleted', false);
+        $disk->assertExists('files/'.$blob);
+
+        StoreHistory::query()->where('user_id', $owner->id)->where('version', 1)->delete();
+        $this->assertDatabaseCount('transfer_history_blobs', 0);
+        $this->postJson(route('files.blobs.reconcile'), ['blobs' => [], 'allow_empty' => true])->assertOk();
+        $disk->assertMissing('files/'.$blob);
     }
 
     public function test_mail_and_its_ownership_publish_with_the_receipt(): void
@@ -212,7 +246,8 @@ final class AccountTransferTest extends TestCase
         return [
             'roots' => [[
                 'store' => 'store:todos', 'version' => 2, 'ciphertext' => self::sealed('new root'),
-                'history' => [['version' => 1, 'ciphertext' => self::sealed('old root'), 'saved_at' => '2026-01-01T04:00:00Z']],
+                'refs' => [],
+                'history' => [['version' => 1, 'ciphertext' => self::sealed('old root'), 'saved_at' => '2026-01-01T04:00:00Z', 'refs' => []]],
             ]],
             'refs' => [],
             'mail' => [],

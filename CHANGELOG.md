@@ -17,7 +17,8 @@
   and rotation under its WebAssembly-only evaluation policy.
 * Move supported private vault content to an independent account through an
   encrypted archive. Include retained snapshots, sealed media and archived
-  mail. Publish only after verifying the destination copies.
+  mail. Publish only after verifying the destination copies and keep their
+  encrypted attachments until the corresponding imported snapshots expire.
 
 * Bound raw blob batches by bytes and time, and emit only complete frames.
 * Aggregate backup history in the database and briefly cache storage gauges.
