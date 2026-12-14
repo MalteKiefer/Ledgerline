@@ -1209,6 +1209,53 @@ incomplete. Keep them until a new backup has passed a restore drill.
    with the passphrase and again with the recovery code. Verify that documents
    and media can be decrypted before allowing writes.
 
+### Synthetic load on Laravel Cloud
+
+Run the drill from the application root of an authorized temporary Cloud
+environment with PostgreSQL 18 or newer, `psql`, `pg_dump`, Sodium, SQLite PDO,
+and two distinct private S3 disks. The PostgreSQL role needs CREATE DATABASE.
+Allow at least 2 GiB of runtime memory for the backup key derivation and
+temporary disk space for streamed archives. Use the existing environment's
+compute and buckets only if they were explicitly designated for this test.
+
+The drill uses two new PostgreSQL databases and a random, exclusively locked
+namespace within the designated buckets. It never restores into the connected
+application database or inspects its application tables. It creates two
+encrypted archive generations using the scheduler dispatch command and a
+database-backed queue worker. A bounded sequence of background database writes
+exercises the first backup's snapshot boundary. The drill restores that first
+generation after verifying both batches.
+Each restored object is read back from S3 and compared with the source
+inventory. The final JSON records the synthetic workload, archive durations,
+RTO and RPO observations, native Sodium unlock results and cleanup status.
+
+Start with a 256 MiB smoke run and use a new run ID for the 1 GiB exercise.
+Check available credit, the remaining test window and peak runtime memory
+before increasing the workload. Use an outer timeout and retain the run ID for
+cleanup if the process is interrupted. Set trial thresholds separately from
+approved production objectives.
+
+```sh
+drill_id=$(php -r 'echo bin2hex(random_bytes(8));')
+LEDGERLINE_RESTORE_DRILL_ENABLED=1 timeout --kill-after=20s 30m \
+  php scripts/cloud-restore-drill.php --confirm=isolated-synthetic \
+  --run-id="$drill_id" --archive-disk=archives --objects=1000 --mib=256 \
+  --rto-seconds=1800 --rpo-seconds=86400
+```
+
+If the runner was stopped before it could complete cleanup, wait for the
+process to exit and use the exact same run ID and archive disk:
+
+```sh
+LEDGERLINE_RESTORE_DRILL_ENABLED=1 php scripts/cloud-restore-drill.php \
+  --confirm=isolated-synthetic --run-id="$drill_id" --archive-disk=archives --cleanup
+```
+
+Use the released client checks in the local restore and browser suites to
+complement the native synthetic Cloud unlock tests. Review the exact release
+candidate and the configured production topology separately. See
+[Security and release checks](SECURITY.md#recovery).
+
 ## Deletion & crypto-shred
 
 Deleting live records and their keys cannot erase prior database dumps,
