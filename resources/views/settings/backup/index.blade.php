@@ -178,7 +178,8 @@
                     @csrf
                     <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('settings.backup_decrypt') }}</h3>
                     <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ __('settings.backup_decrypt_hint') }}</p>
-                    <input type="password" name="passphrase" required autocomplete="off" placeholder="{{ __('settings.backup_passphrase') }}"
+                    <label for="backup-decrypt-passphrase" class="mt-3 block text-sm font-medium">{{ __('settings.backup_passphrase') }}</label>
+                    <input id="backup-decrypt-passphrase" type="password" name="passphrase" required autocomplete="off"
                         class="mt-3 block w-full rounded-md border-gray-300 dark:border-gray-700 text-sm shadow-sm focus:border-accent focus:ring-accent">
                     <div class="mt-4 flex justify-end gap-2">
                         <x-button variant="secondary" @click="decrypt.open = false">{{ __('common.cancel') }}</x-button>
@@ -199,7 +200,8 @@
                     <div class="mt-4 rounded-md border border-gray-200 dark:border-gray-800 p-3">
                         <p class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ __('settings.backup_verify_step') }}</p>
                         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('settings.backup_verify_hint') }}</p>
-                        <input x-show="restore.run && restore.run.needsPassphrase" type="password" x-model="verifyPass" autocomplete="off" placeholder="{{ __('settings.backup_passphrase') }}"
+                        <label for="backup-verify-passphrase" x-show="restore.run && restore.run.needsPassphrase" class="mt-2 block text-sm font-medium">{{ __('settings.backup_passphrase') }}</label>
+                        <input id="backup-verify-passphrase" x-show="restore.run && restore.run.needsPassphrase" type="password" x-model="verifyPass" autocomplete="off"
                             class="mt-2 block w-full rounded-md border-gray-300 dark:border-gray-700 text-sm shadow-sm focus:border-accent focus:ring-accent">
                         <x-button variant="secondary" size="sm" icon="shield" @click="runVerify()" ::disabled="verifyBusy" class="mt-2">
                             <span x-text="verifyBusy ? '{{ __('settings.backup_verifying') }}' : '{{ __('settings.backup_verify') }}'"></span>

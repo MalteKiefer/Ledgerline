@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* Keep action menus in the dialog focus order and label bookmark, backup and
+  public share fields. Clarify public sign-in and incomplete share links.
+  Explain the next steps before a manually shared invitation is accepted.
+* Use a script policy without dynamic evaluation on credential entry pages.
+  Deny private outbound integration targets by default on Laravel Cloud.
+* Stage release extension archives for signing without updating published
+  assets. Verify the detached signature before loading an unpacked extension.
+* Observe local browser test uploads without intercepting and replaying them.
+
 * Use the current PHPUnit option to keep isolated restore runs out of test history.
 
 * Wait for the calendar day grid to become visible before testing keyboard focus.

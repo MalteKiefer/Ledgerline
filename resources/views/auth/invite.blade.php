@@ -9,6 +9,7 @@
               action="{{ route('invite.store', $invite) }}" data-secret-link="{{ route('invite.check', $invite) }}" data-success="{{ route('dashboard') }}"
               data-invalid="{{ __('auth_ui.invite_invalid') }}" data-failure="{{ __('vault.err_generic') }}">
             @csrf
+            <p class="text-sm text-gray-600 dark:text-gray-400">{{ __('auth_ui.invite_purpose') }}</p>
             <div>
                 <label for="password" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{{ __('auth_ui.password') }}</label>
                 <input id="password" name="password" type="password" autocomplete="new-password" required autofocus

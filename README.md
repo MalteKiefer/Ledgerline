@@ -699,7 +699,7 @@ passwords are processed in the client.
 | `OPS_AUDIT_RETENTION_DAYS` | Retention for the security audit log. | `365` | no |
 | `OPS_ACCESS_LOG_RETENTION_DAYS` | Retention for the device access-trail log. | `30` | no |
 | `OPS_BACKUP_STALE_HOURS` | Alert threshold for a stale backup. | `48` | no |
-| `SECURITY_BLOCK_PRIVATE_HOSTS` | Extra SSRF hardening: block private/link-local hosts on outbound calls. | `false` | no |
+| `SECURITY_BLOCK_PRIVATE_HOSTS` | Block private, loopback and reserved outbound targets. Link-local targets are always refused. | `true` on Laravel Cloud, `false` elsewhere | no |
 
 ### Docker / compose tuning
 
@@ -927,10 +927,28 @@ vault-unlock.
 ## Browser extension
 
 Download **ledgerline-extension-vX.Y.Z.zip** for the exact server version from
-[Releases](https://github.com/MalteKiefer/Ledgerline/releases). Extract it.
+[Releases](https://github.com/MalteKiefer/Ledgerline/releases), along with its
+`.zip.asc` signature. Obtain the maintainer's OpenPGP key from a trusted source
+and check its primary fingerprint
+`336E CBAC 4D91 0106 B8EF A52A FC35 51CF 9509 CF4A`. With that key available,
+verify the archive before extraction:
+
+```sh
+gpg --verify ledgerline-extension-vX.Y.Z.zip.asc ledgerline-extension-vX.Y.Z.zip
+```
+
+Confirm that the signature is valid and made by the expected key. Extract the ZIP.
 In Chromium open chrome://extensions, enable Developer mode, select Load
 unpacked and choose the directory containing manifest.json.
 
+When updating, download and verify the archive matching the new server release,
+replace the unpacked files and select Reload on the extension card. Pair again
+if the extension reports that its device session has expired.
+
+Maintainers build on the signed release tag. The Actions run stages a ZIP for
+review and signing. Sign the exact ZIP locally, verify it, and attach the ZIP and
+its detached signature to the same draft release before publishing. A workflow
+rerun produces an Actions artifact and cannot replace published files.
 
 Manifest V3, all code shipped in-package (no remote code, strict extension CSP,
 no `eval`). It **reuses the exact same crypto** as the web client (shared
@@ -1018,6 +1036,9 @@ Keep separate keys, databases, cache instances and buckets for each environment.
 3. Set `APP_ENV=production`, `APP_DEBUG=false`, an HTTPS `APP_URL`,
    `SESSION_SECURE_COOKIE=true`, `SESSION_ENCRYPT=true` and a random `APP_KEY`.
    Confirm HTTPS and client IP detection behind the provider proxy.
+   Keep `SECURITY_BLOCK_PRIVATE_HOSTS=true` for internet-facing integration
+   targets. To connect a private service intentionally, review network egress
+   and access controls before setting an explicit override.
    Use `SESSION_DRIVER=database` or attach private Valkey with `SESSION_DRIVER=redis` and
    `REDIS_CLIENT=predis`. Use `QUEUE_CONNECTION=database`, `CACHE_STORE=database`,
    `DB_QUEUE_RETRY_AFTER=3900` and `BACKUP_QUEUE=backups`. This keeps job
@@ -1216,12 +1237,14 @@ erasure procedure.
 
 ## Supply chain & static analysis
 
-- Dependencies pinned (exact versions + Docker image digests), kept at latest
-  stable; `composer audit` + `npm audit` (both trees) run **blocking** in CI.
+- Lockfiles and Docker image digests pin builds. Both the Composer audit
+  and the npm audit for runtime dependencies are blocking CI steps.
 - **PHPStan level 10 (max)** + Pint + Vitest + ESLint + the full test suite gate
   every change; **Rector** dry-run report; **gitleaks** secret scan over the full
   git history (blocking) + a local `pre-push` hook; **Trivy** fs scan; **SBOMs**
-  in both SPDX and CycloneDX. A red security-scan job blocks release.
+  in both SPDX and CycloneDX. The branch rules prevent merging a pull request
+  with a failed required check on `main` or `develop`. Production release
+  approval is recorded separately in [security and release checks](SECURITY.md).
 
 ---
 

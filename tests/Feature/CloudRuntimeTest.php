@@ -31,10 +31,14 @@ final class CloudRuntimeTest extends TestCase
         $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
         $disk=config('filesystems.disks.private-test');
         echo json_encode([$disk['bucket'],$disk['stream_reads'],$disk['throw'],$disk['request_checksum_calculation'],
-            $app->bound(Illuminate\Foundation\Cloud\ExceptionReporter::class)]);
+            $app->bound(Illuminate\Foundation\Cloud\ExceptionReporter::class),config('security.block_private_hosts')]);
         CODE;
-        $process = new Process([PHP_BINARY, '-r', $script], base_path(), ['FILES_DISK' => 'private-test', 'APP_ENV' => 'testing', 'APP_CONFIG_CACHE' => sys_get_temp_dir().'/'.bin2hex(random_bytes(12))]);
-        $this->assertSame('["private",true,true,"when_required",false]', $process->mustRun()->getOutput());
+        $environment = ['FILES_DISK' => 'private-test', 'APP_ENV' => 'testing', 'APP_CONFIG_CACHE' => sys_get_temp_dir().'/'.bin2hex(random_bytes(12))];
+        $default = new Process([PHP_BINARY, '-r', $script], base_path(), $environment + ['SECURITY_BLOCK_PRIVATE_HOSTS' => false]);
+        $this->assertSame('["private",true,true,"when_required",false,true]', $default->mustRun()->getOutput());
+
+        $override = new Process([PHP_BINARY, '-r', $script], base_path(), $environment + ['SECURITY_BLOCK_PRIVATE_HOSTS' => 'false']);
+        $this->assertSame('["private",true,true,"when_required",false,false]', $override->mustRun()->getOutput());
     }
 
     public function test_queue_is_deduplicated_per_job_and_scheduler_uses_shared_mutexes(): void

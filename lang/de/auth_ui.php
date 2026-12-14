@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     // Login
     'login_title' => 'Anmelden',
-    'login_subtitle' => 'Melde dich bei deinem Ledgerline-Konto an.',
+    'login_subtitle' => 'Verwalte Dateien, Fotos und Termine in deiner eigenen persönlichen Cloud.',
     'email' => 'E-Mail',
     'password' => 'Kontopasswort',
     'remember' => 'Angemeldet bleiben',
@@ -56,6 +56,7 @@ return [
     // Invite / reset link (mail-independent)
     'invite_title' => 'Passwort festlegen',
     'invite_subtitle' => 'Wähle ein Passwort für :email.',
+    'invite_purpose' => 'Diese Einladung gibt dir Zugang zu dieser Ledgerline Instanz. Lege hier dein Kontopasswort fest. Nach der Anmeldung wählst du eine eigene Passphrase für deinen verschlüsselten Tresor.',
     'invite_password_hint' => 'Mindestens 12 Zeichen.',
     'invite_button' => 'Passwort setzen und anmelden',
     'invite_invalid' => 'Dieser Link ist ungültig, abgelaufen oder wurde bereits verwendet.',

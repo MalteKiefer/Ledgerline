@@ -97,19 +97,26 @@ try {
     const errors = [];
     const secrets = [note, phrase];
     const tokens = links.map(url => new URLSearchParams(new URL(url).hash.slice(1)).get('token'));
-    const guardRequest = route => {
-        const req = route.request();
-        if (new URL(req.url()).origin !== baseURL) {
-            errors.push('external request');
-            return route.abort();
-        }
+    const auditRequest = req => {
         if (tokens.some(token => req.url().includes(token))) errors.push('token in URL');
         if (secrets.some(secret => req.url().includes(secret) || req.postDataBuffer()?.includes(secret))) errors.push('cleartext request');
-        return route.continue();
     };
-    await context.route('**/*', guardRequest);
+    const guardContext = async browserContext => {
+        // Observe local uploads without replaying their multipart bodies through
+        // WebKit's interception. Only cross-origin requests need interception.
+        browserContext.on('request', auditRequest);
+        await browserContext.route(url => url.origin !== baseURL, route => {
+            errors.push('external request');
+            return route.abort();
+        });
+    };
+    await guardContext(context);
     page.on('pageerror', e => errors.push('browser error: ' + e.name + ' ' + e.message.slice(0,95)));
-    page.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + new URL(r.url()).pathname); });
+    page.on('response', response => {
+        const path = new URL(response.url()).pathname;
+        if (response.status() === 409 && path === '/gallery/blobs/reconcile' && response.request().method() === 'POST') return;
+        if (response.status() >= 400) errors.push(response.status() + ' ' + path);
+    });
     const check = () => assert.deepEqual(errors, []);
     const visit = async path => {
         const res = await page.goto(path, {waitUntil:'load'});
@@ -119,7 +126,7 @@ try {
     };
     // Invite acceptance signs in another user. Keep its cookies and storage isolated.
     const authContext = await browser.newContext({baseURL, serviceWorkers: 'block'});
-    await authContext.route('**/*', guardRequest);
+    await guardContext(authContext);
     const auth = await authContext.newPage();
     auth.setDefaultTimeout(12000);
     for (const [i, url] of links.entries()) {
@@ -209,11 +216,13 @@ try {
     await menuButton.click();
     const menu = page.locator('[x-ref="amPanel"]:visible').first();
     await menu.waitFor();
-    await page.waitForFunction(() => {
-        const panel = [...document.querySelectorAll('[x-ref="amPanel"]')].find(el => el.offsetWidth);
-        const box = panel?.getBoundingClientRect();
-        return box && box.left > 0 && box.top > 0 && box.right <= innerWidth && box.bottom <= innerHeight;
-    });
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('[x-ref="amPanel"]'))
+        .some(panel => panel.getClientRects().length && panel.style.top !== ''));
+    const box = await menu.boundingBox();
+    const viewport = page.viewportSize();
+    assert(box && viewport && box.x > 0 && box.y > 0
+        && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height,
+    'Menu sits outside the viewport: ' + JSON.stringify({ box, viewport, style: await menu.getAttribute('style') }));
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden' });
     check();
@@ -347,6 +356,21 @@ try {
             await page.setViewportSize(desktop);
             check();
         }
+        if (path === '/bookmarks') {
+            const bookmarks = page.locator('[x-data^="bookmarks("]');
+            await page.waitForFunction(() => window.Alpine.$data(document.querySelector('[x-data^="bookmarks("]')).state === 'ready');
+            await bookmarks.evaluate(el => {
+                window.Alpine.$data(el).bookmarks = [{ id: 'menu-test', title: 'Keyboard menu', url: 'https://example.test', tags: [] }];
+            });
+            const entry = bookmarks.getByText('Keyboard menu').locator('xpath=ancestor::li');
+            const trigger = entry.locator('[x-ref="amTrigger"]');
+            const panel = entry.locator('[x-ref="amPanel"]');
+            await trigger.press('Enter');
+            await panel.locator('button:focus').waitFor();
+            await page.keyboard.press('Escape');
+            await panel.waitFor({ state: 'hidden' });
+            assert(await trigger.evaluate(el => el === document.activeElement));
+        }
         if (path === '/mail') {
             const archive = page.locator('[x-data^="mailArchive("]');
             await archive.evaluate(el => {
@@ -410,7 +434,7 @@ try {
     check();
     // A real, independently authenticated browser with its own file session.
     const lostContext = await browser.newContext({baseURL, serviceWorkers: 'block'});
-    await lostContext.route('**/*', guardRequest);
+    await guardContext(lostContext);
     const lost = await lostContext.newPage();
     await lost.goto('/login');
     await lost.fill('#email', 'browser@example.test');

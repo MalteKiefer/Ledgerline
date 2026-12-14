@@ -64,9 +64,11 @@ final class SecurityHeaders
         // Encrypted blob responses already carry a stricter sandbox policy.
         $hot = app()->environment('local') && Vite::isRunningHot();
         if (! $hot && ! $response->headers->has('Content-Security-Policy')) {
+            $authPage = $request->routeIs('login', 'register', 'password.request', 'password.reset',
+                'password.confirm', 'verification.notice', 'two-factor.login', 'invite.show');
             $response->headers->set(
                 'Content-Security-Policy',
-                implode('; ', $this->appPolicy($request->routeIs('explore'), $request->routeIs('gallery.index')))
+                implode('; ', $this->appPolicy($request->routeIs('explore'), $request->routeIs('gallery.index'), $authPage))
             );
         }
 
@@ -78,7 +80,7 @@ final class SecurityHeaders
      *
      * @return list<string>
      */
-    private function appPolicy(bool $explore, bool $gallery): array
+    private function appPolicy(bool $explore, bool $gallery, bool $authPage): array
     {
         return [
             "default-src 'self'",
@@ -86,14 +88,14 @@ final class SecurityHeaders
             // blob: so the in-app PDF viewer can render a file (an
             // <object> pointing at a client-generated blob: URL); no remote
             // plugin content is allowed.
-            'object-src blob:',
+            $authPage ? "object-src 'none'" : 'object-src blob:',
             "frame-ancestors 'none'",
             "form-action 'self'",
             // The only inline script is the theme bootstrap (allowed via its
             // exact hash), so 'unsafe-inline' stays dropped. 'unsafe-eval'
             // remains because stock Alpine evaluates x-* expressions via the
             // Function constructor; cross-origin scripts stay forbidden.
-            "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
+            $authPage ? "script-src 'self'" : "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
             "style-src 'self' 'unsafe-inline'",
             // App content is same-origin (encrypted /raw blobs -> blob: URLs,
             // avatars, QR as data:). Explore and Gallery load street tiles.

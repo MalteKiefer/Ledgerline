@@ -58,6 +58,16 @@ final class SecurityHeadersTest extends TestCase
         $this->assertStringNotContainsString('photon.komoot.io', (string) $this->get('/files')->headers->get('Content-Security-Policy'));
     }
 
+    public function test_guest_credential_pages_forbid_dynamic_script_evaluation(): void
+    {
+        foreach (['/login', '/forgot-password'] as $path) {
+            $policy = (string) $this->get($path)->assertOk()->headers->get('Content-Security-Policy');
+            $this->assertStringContainsString("script-src 'self';", $policy);
+            $this->assertStringNotContainsString('unsafe-eval', $policy);
+            $this->assertStringContainsString("object-src 'none'", $policy);
+        }
+    }
+
     public function test_only_html_opts_out_of_edge_transformations(): void
     {
         $html = $this->get('/login')->assertOk();
