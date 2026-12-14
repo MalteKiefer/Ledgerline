@@ -20,7 +20,8 @@
   mail. Publish only after verifying the destination copies and keep their
   encrypted attachments until the corresponding imported snapshots expire.
 * Apply the strict script policy to account details, device pairing,
-  account export, two-factor settings and session management.
+  account export, two-factor settings and session management. These
+  routes also block frames and plugin objects.
 * Give password confirmation its own rate limit so regular device polling
   does not exhaust credential confirmation attempts.
 

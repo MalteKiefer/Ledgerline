@@ -100,6 +100,8 @@ final class SecurityHeadersTest extends TestCase
             $policy = (string) $response->headers->get('Content-Security-Policy');
             $this->assertStringContainsString("script-src 'self' 'wasm-unsafe-eval' ", $policy);
             $this->assertStringNotContainsString("'unsafe-eval'", $policy);
+            $this->assertStringContainsString("object-src 'none'", $policy);
+            $this->assertStringContainsString("frame-src 'none'", $policy);
         }
     }
 

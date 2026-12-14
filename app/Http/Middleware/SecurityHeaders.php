@@ -84,9 +84,10 @@ final class SecurityHeaders
     private function appPolicy(?string $shell, bool $publicShare, bool $streetMaps): array
     {
         $appShell = $shell !== null;
+        $classicShell = $shell === 'classic';
         $script = match (true) {
             $shell === 'strict' => "script-src 'self' 'wasm-unsafe-eval' ".ThemeBootstrap::cspHash(),
-            $shell === 'classic' => "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
+            $classicShell => "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
             $publicShare => "script-src 'self' 'wasm-unsafe-eval'",
             default => "script-src 'self'",
         };
@@ -97,7 +98,7 @@ final class SecurityHeaders
             // blob: so the in-app PDF viewer can render a file (an
             // <object> pointing at a client-generated blob: URL); no remote
             // plugin content is allowed.
-            $appShell ? 'object-src blob:' : "object-src 'none'",
+            $classicShell ? 'object-src blob:' : "object-src 'none'",
             "frame-ancestors 'none'",
             "form-action 'self'",
             $script,
@@ -116,7 +117,7 @@ final class SecurityHeaders
             // blob: so the in-app PDF viewer works: some browsers render an
             // <object>/<embed> PDF through an internal frame from a
             // client-generated blob: URL.
-            $appShell ? "frame-src 'self' blob:" : ($publicShare ? 'frame-src blob:' : "frame-src 'none'"),
+            $classicShell ? "frame-src 'self' blob:" : ($publicShare ? 'frame-src blob:' : "frame-src 'none'"),
         ];
     }
 }
