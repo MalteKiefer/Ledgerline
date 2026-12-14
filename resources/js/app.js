@@ -320,6 +320,7 @@ function toast(message, url = null) {
 window.llToast = toast;
 
 const pageModules = {
+    accountTransfer: () => import('./components/account-transfer'),
     vaultGallery: () => import('./components/gallery'),
     vaultFiles: () => import('./components/files'),
     calendar: () => import('./components/calendar'),

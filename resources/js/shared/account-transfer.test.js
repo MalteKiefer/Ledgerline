@@ -1,0 +1,114 @@
+import { webcrypto } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Vault, vaultCryptoPrimitives } from '../vault';
+import { exportAccountArchive, importAccountArchive } from './account-transfer';
+
+const passphrase = 'portable private archive synthetic key';
+const sourcePhoto = '12345678-1000-4000-8000-012345678901';
+const sourceMeta = '12345678-1000-4000-8000-012345678902';
+const sourceCrop = '12345678-1000-4000-8000-012345678903';
+
+afterEach(() => {
+    Vault.vk = null;
+    vi.unstubAllGlobals();
+});
+
+describe('private account transfer', () => {
+    it('authenticates the archive, rekeys photo metadata and crops, and publishes versioned roots', async () => {
+        vi.stubGlobal('crypto', webcrypto);
+        vi.stubGlobal('document', { querySelector: () => null });
+        const primitives = await vaultCryptoPrimitives();
+        const previous = Vault.vk = primitives.randomBytes(32);
+        const destination = primitives.randomBytes(32);
+        const progress = vi.fn();
+        const guard = vi.fn();
+        const wrap = (bytes, name) => Vault.encryptContent(bytes, { name, mime: 'application/octet-stream' });
+        const wrapText = (text, name) => wrap(new TextEncoder().encode(text), name);
+        const original = wrapText('photo bytes', 'photo.jpg');
+        const crop = wrapText('crop bytes', 'face.jpg');
+        const metadata = wrapText(JSON.stringify({ faces: [{ cropRef: sourceCrop, cropKey: crop.encFileKey }] }), 'meta.enc');
+        const data = {
+            v: 3, photos: [{
+                originalRef: sourcePhoto, originalKey: original.encFileKey,
+                metaRef: sourceMeta, metaKey: metadata.encFileKey, faceCropRefs: [sourceCrop],
+                share: { token: 'source public link' },
+            }],
+        };
+        const galleryRoot = async root => Vault.openManifest(root.ciphertext).data;
+        const prepareTransferRoot = async changed => ({ ciphertext: Vault.sealManifest({ scope: 'shard/gallery', data: changed }), refs: [] });
+        vi.stubGlobal('window', {
+            Vault,
+            LLGalleryStore: { readTransferRoot: galleryRoot, prepareTransferRoot },
+        });
+        const source = {
+            roots: {
+                gallery: { version: 4, ciphertext: Vault.sealManifest({ scope: 'shard/gallery', data }) },
+            },
+            history: {
+                gallery: [{
+                    version: 2, saved_at: '2026-01-01T04:00:00Z',
+                    ciphertext: Vault.sealManifest({ scope: 'shard/gallery', data }),
+                }],
+            },
+            mail: 0, owned_spaces: 0,
+        };
+        const empty = { roots: {}, history: {}, mail: 0, owned_spaces: 0 };
+        const stored = new Map([
+            [sourcePhoto, original.blob], [sourceMeta, metadata.blob], [sourceCrop, crop.blob],
+        ]);
+        let next = 0;
+        let payload = null;
+        vi.stubGlobal('fetch', vi.fn(async (path, request) => {
+            if (path === '/account/transfer' && request.method === 'POST') {
+                payload = JSON.parse(request.body);
+                return Response.json({ stores: 1, mail: 0 });
+            }
+            if (path === '/account/transfer') return Response.json(Vault.vk === previous ? source : empty);
+            if (path === '/gallery/upload') {
+                const id = '98765432-2000-4000-8000-01234567890' + ++next;
+                stored.set(id, request.body.get('file'));
+                return Response.json({ id });
+            }
+            if (path.startsWith('/gallery/raw/')) return new Response(stored.get(path.split('/').pop()));
+            throw new Error('Unsupported request ' + path);
+        }));
+        const archive = await exportAccountArchive(passphrase, guard, progress);
+        Vault.vk = destination;
+        const last = new Uint8Array(await archive.slice(-1).arrayBuffer());
+        last[0] ^= 1;
+        const tampered = new Blob([archive.slice(0, -1), last]);
+        await expect(importAccountArchive(tampered, passphrase, 'login password', guard, progress)).rejects.toThrow();
+        expect(next).toBe(0);
+        await expect(importAccountArchive(archive, passphrase, 'login password', guard, progress)).resolves.toBe(1);
+
+        const gallery = payload.roots[0];
+        expect(gallery.version).toBe(4);
+        expect(gallery.history.map(row => row.version)).toEqual([2]);
+        const historical = Vault.openManifest(gallery.history[0].ciphertext).data.photos[0];
+        const photo = Vault.openManifest(gallery.ciphertext).data.photos[0];
+        expect(historical.originalRef).toBe(photo.originalRef);
+        expect(Vault.unwrapContentKeyWith(historical.originalKey, destination))
+            .toEqual(Vault.unwrapContentKeyWith(photo.originalKey, destination));
+        expect(photo.share).toBeUndefined();
+        expect(photo.originalRef).not.toBe(sourcePhoto);
+        const decrypt = async (id, key) => new TextDecoder().decode(Vault.decryptFileWith(await stored.get(id).arrayBuffer(), key, destination));
+        expect(await decrypt(photo.originalRef, photo.originalKey)).toBe('photo bytes');
+        const { faces } = JSON.parse(await decrypt(photo.metaRef, photo.metaKey));
+        expect(photo.faceCropRefs).toEqual([faces[0].cropRef]);
+        expect(await decrypt(faces[0].cropRef, faces[0].cropKey)).toBe('crop bytes');
+        expect(() => Vault.unwrapContentKeyWith(photo.originalKey, previous)).toThrow();
+        expect(payload.refs[0].ids).toEqual(expect.arrayContaining([photo.originalRef, photo.metaRef, faces[0].cropRef]));
+        expect(next).toBe(3);
+    });
+
+    it('stops before opening archives for accounts with owned shared spaces', async () => {
+        vi.stubGlobal('crypto', webcrypto);
+        vi.stubGlobal('window', { Vault });
+        vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+            roots: {}, history: {}, mail: 0, owned_spaces: 2,
+        })));
+        await expect(exportAccountArchive(passphrase, vi.fn(), vi.fn())).rejects.toMatchObject({
+            cause: { ownedSpaces: 2 },
+        });
+    });
+});

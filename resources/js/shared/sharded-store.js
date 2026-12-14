@@ -116,12 +116,38 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
 
         newId() { return _newId(); },
 
+        // Account transfer uses detached instances so reading history or
+        // staging destination shards cannot mutate a live page's manifest.
+        async readTransferRoot(snapshot) {
+            const detached = makeShardedStore({ prefix, recordKey, collections });
+            const state = await detached._fetchServerState(snapshot);
+            if (detached.degraded) throw new Error('The saved snapshot contains unavailable shards');
+            return state.data;
+        },
+
+        async prepareTransferRoot(data, guard) {
+            const detached = makeShardedStore({ prefix, recordKey, collections });
+            const seal = detached._sealBlob.bind(detached);
+            detached._sealBlob = async bytes => {
+                guard();
+                const result = await seal(bytes);
+                guard();
+                return result;
+            };
+            const root = await detached._buildRoot(data);
+            guard();
+            return {
+                ciphertext: window.Vault.sealManifest({ scope: 'shard' + prefix, data: root }),
+                refs: detached.shardRefs(),
+            };
+        },
+
         // Fetch + decrypt the current server root into a plain state object WITHOUT
         // touching this.data — reused by load() and the 409 rebase. Sets the store's
         // shard descriptors + degraded flags (a load-like read). Returns
         // { version, data:{v,recordKey:[],<collections>}, shards, shardBits, collDesc }.
-        async _fetchServerState() {
-            const d = await getJson(prefix + '/store');
+        async _fetchServerState(snapshot = null) {
+            const d = snapshot ?? await getJson(prefix + '/store');
             if (!Number.isSafeInteger(d?.version) || d.version < 0 || (!d.ciphertext && d.version !== 0)) throw new Error('Invalid sealed root response');
             const root = d.ciphertext ? readRoot('shard' + prefix, window.Vault.openManifest(d.ciphertext)) : this._blank();
             const state = { version: d.version ?? 0, data: this._blank(), shards: [], shardBits: 0, collDesc: {} };

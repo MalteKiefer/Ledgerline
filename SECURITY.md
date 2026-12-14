@@ -113,11 +113,20 @@ Gallery ZIP exports decrypt on the unlocked device and contain plaintext origina
 The browser keeps the archive within its size limits and discards it if an original is unavailable.
 
 Profile transfer guidance distinguishes signing in to the same vault from moving
-supported module data into a different vault. File and gallery ZIP exports are
-plaintext. The supported password import opens an independently protected
-Ledgerline export in the browser and saves the records into the destination
-vault. Shared content, passkeys in password exports and account credentials
-are not silently migrated.
+private records into a separately initialized vault. Account archives use
+Argon2id and an authenticated manifest. The browser verifies the encrypted
+objects, rewraps their keys and prepares the destination roots. An authenticated,
+password-confirmed request publishes those roots and archived mail together in
+an empty destination. Source data stays in the source account. Retained
+snapshots with unavailable objects block the export.
+
+An account archive excludes Ledgerline sign-in credentials and device or
+integration authorizations. Reissue grants and public links using the new
+account. An owned shared space blocks export. Keep the source account to retain
+the shared space and its history. The workflow verifies at most 256 MiB of
+encrypted objects, up to 128 MiB per object, 2,000 archived emails and a
+16 MiB server root index. Larger accounts require a separate transfer path.
+Download the archive to a trusted device and use a separate strong passphrase.
 
 Gallery scan intents are stored inside the encrypted photo index. The unlocked
 browser resumes these jobs and decrypts images locally. The mail ledger exposes

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Move supported private vault content to an independent account through an
+  encrypted archive. Include retained snapshots, sealed media and archived
+  mail. Publish only after verifying the destination copies.
+
 * Bound raw blob batches by bytes and time, and emit only complete frames.
 * Aggregate backup history in the database and briefly cache storage gauges.
 * Deliver calendar phone pushes on a retryable queue independently of the bell.
