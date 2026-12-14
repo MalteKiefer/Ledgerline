@@ -112,6 +112,40 @@ final class AccountTransferTest extends TestCase
         $disk->assertMissing('files/'.$id);
     }
 
+    public function test_reference_limit_applies_across_modules_before_publication(): void
+    {
+        $this->setUpVault();
+        $run = $this->begin();
+        $ids = array_fill(0, 2501, (string) Str::uuid());
+        $this->postJson(route('account.transfer.receive', $run), array_replace($this->transfer(), [
+            'refs' => [['module' => 'files', 'ids' => $ids], ['module' => 'gallery', 'ids' => $ids]],
+        ]))->assertUnprocessable();
+        $this->getJson(route('account.transfer.status', $run))->assertJsonPath('state', 'pending');
+        $this->assertDatabaseCount('module_stores', 0);
+    }
+
+    public function test_staging_counts_previous_objects_against_the_current_quota(): void
+    {
+        Storage::fake(config('files.disk'));
+        config(['files.quota_mb' => 1]);
+        $this->setUpVault();
+        $run = $this->begin();
+        $first = $this->post(route('account.transfer.stage', [$run, 'files']), [
+            'file' => self::sealedUpload(900),
+        ], ['Accept' => 'application/json'])->assertCreated()->json('id');
+        $this->post(route('account.transfer.stage', [$run, 'files']), [
+            'file' => self::sealedUpload(200),
+        ], ['Accept' => 'application/json'])->assertStatus(413);
+        $this->assertDatabaseCount('account_transfer_objects', 1);
+        $this->assertDatabaseCount('file_blobs', 0);
+        config(['files.quota_mb' => 0]);
+
+        $this->postJson(route('account.transfer.receive', $run), array_replace($this->transfer(), [
+            'refs' => [['module' => 'files', 'ids' => [$first]]],
+        ]))->assertOk();
+        $this->assertDatabaseCount('file_blobs', 1);
+    }
+
     public function test_mail_and_its_ownership_publish_with_the_receipt(): void
     {
         Storage::fake(config('files.disk'));

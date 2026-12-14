@@ -7,7 +7,8 @@ export default () => ({
     completed: 0,
     total: 0,
 
-    get locked() { return !this.$store.vault.unlocked; },
+    get locked() { return this.$store.vault.ready && !this.$store.vault.unlocked; },
+    get unavailable() { return this.busy || !this.$store.vault.ready; },
     get hasProgress() { return this.busy && this.total > 0; },
 
     openVault() { this.$dispatch('vault-panel'); },

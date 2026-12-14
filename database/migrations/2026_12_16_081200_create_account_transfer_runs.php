@@ -25,6 +25,7 @@ return new class extends Migration
             $table->string('module', 20);
             $table->unsignedBigInteger('size');
             $table->boolean('ready')->default(false);
+            $table->index(['run_id', 'module']);
         });
     }
 

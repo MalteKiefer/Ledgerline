@@ -209,7 +209,9 @@ final class AccountTransferController extends Controller
             $this->assertEmpty($user->id);
             $objects = AccountTransferObject::query()->where('run_id', $record->id);
             abort_if((clone $objects)->count() >= self::MAX_OBJECTS || (clone $objects)->sum('size') + $size > self::MAX_STAGE_BYTES, 413);
-            $this->assertQuota($user, $module, $objects->where('module', $module)->sum('size') + $size);
+            // The aggregate is an integer byte count within MAX_STAGE_BYTES.
+            $reservedBytes = (int) $objects->where('module', $module)->sum('size');
+            $this->assertQuota($user, $module, $reservedBytes + $size);
             AccountTransferObject::create(['blob' => $id, 'run_id' => $run, 'module' => $module, 'size' => $size, 'ready' => false]);
         });
         // The committed reservation protects the unowned object from sweeps
@@ -250,6 +252,17 @@ final class AccountTransferController extends Controller
 
         abort_if(strlen($request->getContent()) > self::MAX_ROOT_BYTES, 413);
         abort_if(array_diff(array_keys($request->all()), ['roots', 'refs', 'mail']) !== [], 422);
+        $incoming = $request->input('refs');
+        if (is_array($incoming)) {
+            abort_if(count($incoming) > 8, 422);
+            $total = 0;
+            foreach ($incoming as $group) {
+                if (is_array($group) && isset($group['ids']) && is_array($group['ids'])) {
+                    $total += count($group['ids']);
+                }
+            }
+            abort_if($total > self::MAX_OBJECTS, 422);
+        }
         // Laravel infers an untyped array even with strict nested validation.
         /** @var array{roots: list<ImportRoot>, refs: list<ImportRefs>, mail: list<ImportMail>} $data */
         $data = $request->validate([
@@ -264,7 +277,7 @@ final class AccountTransferController extends Controller
             'refs' => ['present', 'array', 'list', 'max:8'],
             'refs.*' => ['required', 'array:module,ids'],
             'refs.*.module' => ['required', 'distinct', 'string', Rule::in([...array_keys(self::SHARDED), 'explore'])],
-            'refs.*.ids' => ['required', 'array', 'list', 'max:2000'],
+            'refs.*.ids' => ['required', 'array', 'list', 'max:'.self::MAX_OBJECTS],
             'refs.*.ids.*' => ['uuid'],
             'mail' => ['present', 'array', 'list', 'max:2000'],
             'mail.*' => ['required', 'array:id,folder,saved_at,trashed,sealed_key,dedup,envelope,envelope_key'],

@@ -573,6 +573,13 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
 
         const manifest = [];
         const refs = new Map();
+        // Preflight authenticated every descriptor, including crop objects that
+        // are referenced only from sealed gallery metadata.
+        for (const blob of blobs.values()) {
+            if (blob.module === 'mail') continue;
+            if (!refs.has(blob.module)) refs.set(blob.module, new Set());
+            refs.get(blob.module).add(blob.destination);
+        }
         for (const store of plan) {
             const history = [];
             for (const { record, bindings, secondary } of store.versions) {
@@ -580,14 +587,9 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
                     const blob = blobs.get(collectionKey(disk, id));
                     node[field] = destinationWrap(blob, key, vault);
                     node[ref] = blob.destination;
-                    if (!refs.has(disk)) refs.set(disk, new Set());
-                    refs.get(disk).add(blob.destination);
                 }
                 for (const { node, ref, disk, id } of secondary) {
                     node[ref] = blobs.get(collectionKey(disk, id)).destination;
-                    if (disk === 'mail') continue;
-                    if (!refs.has(disk)) refs.set(disk, new Set());
-                    refs.get(disk).add(node[ref]);
                 }
                 const staged = await prepareRoot(store.name, record.data, vault, guard, stageBlob);
                 history.push({ version: record.version, ciphertext: staged.ciphertext, saved_at: record.saved_at });

@@ -30,7 +30,7 @@ describe('private account transfer', () => {
         const data = {
             v: 3, photos: [{
                 originalRef: sourcePhoto, originalKey: original.encFileKey,
-                metaRef: sourceMeta, metaKey: metadata.encFileKey, faceCropRefs: [sourceCrop],
+                metaRef: sourceMeta, metaKey: metadata.encFileKey, faceCropRefs: [],
                 share: { token: 'source public link' },
             }],
         };
@@ -102,7 +102,7 @@ describe('private account transfer', () => {
         const decrypt = async (id, key) => new TextDecoder().decode(Vault.decryptFileWith(await stored.get(id).arrayBuffer(), key, destination));
         expect(await decrypt(photo.originalRef, photo.originalKey)).toBe('photo bytes');
         const { faces } = JSON.parse(await decrypt(photo.metaRef, photo.metaKey));
-        expect(photo.faceCropRefs).toEqual([faces[0].cropRef]);
+        expect(photo.faceCropRefs).toEqual([]);
         expect(await decrypt(faces[0].cropRef, faces[0].cropKey)).toBe('crop bytes');
         expect(() => Vault.unwrapContentKeyWith(photo.originalKey, previous)).toThrow();
         expect(payload.refs[0].ids).toEqual(expect.arrayContaining([photo.originalRef, photo.metaRef, faces[0].cropRef]));

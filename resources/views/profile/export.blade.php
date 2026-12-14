@@ -33,7 +33,7 @@
                         <input type="password" name="confirm" autocomplete="new-password" minlength="12" maxlength="4096" required
                             class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700">
                     </label>
-                    <x-button type="submit" variant="primary" ::disabled="busy">{{ __('account.archive_export') }}</x-button>
+                    <x-button type="submit" variant="primary" ::disabled="unavailable">{{ __('account.archive_export') }}</x-button>
                 </form>
 
                 <form @submit.prevent="restoreArchive" class="space-y-4">
@@ -52,7 +52,7 @@
                         <input type="password" name="current_password" autocomplete="current-password" maxlength="4096" required
                             class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700">
                     </label>
-                    <x-button type="submit" variant="primary" ::disabled="busy">{{ __('account.archive_import') }}</x-button>
+                    <x-button type="submit" variant="primary" ::disabled="unavailable">{{ __('account.archive_import') }}</x-button>
                 </form>
             </div>
 
