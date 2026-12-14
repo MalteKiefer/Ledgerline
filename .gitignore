@@ -77,3 +77,9 @@ docs/superpowers/
 /backend/database/*.sqlite
 /backend/database/*.sqlite-journal
 /backend/bootstrap/cache/*.php
+
+# Local analysis and handover
+graphify-out/
+HANDOVER.md
+/frontend/coverage/
+/backend/lang/php_*.json
