@@ -72,19 +72,7 @@
     </x-page-heading>
 
     {{-- Locked --}}
-    <template x-if="state === 'locked'">
-      <div class="mx-auto mt-16 max-w-md ll-card !p-8 text-center">
-        <x-icon name="lock-closed" class="mx-auto h-8 w-8 text-gray-400" />
-        <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">{{ __('explore.locked') }}</p>
-        <x-button variant="primary" icon="lock-open" @click="$dispatch('vault-panel')" class="mt-5">
-          <span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span>
-        </x-button>
-      </div>
-    </template>
-
-    <template x-if="state === 'error'">
-      <p class="mx-auto mt-16 max-w-md rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950 p-6 text-center text-sm text-red-700 dark:text-red-300">{{ __('explore.load_failed') }}</p>
-    </template>
+    <x-vault-state :hint="__('explore.locked')" retry="state = 'boot'; _boot()" />
 
     {{-- Ready --}}
     <template x-if="state === 'ready'">
@@ -95,17 +83,12 @@
           {{-- Map --}}
           <div class="ll-card !p-0 overflow-hidden">
             <div class="relative z-10 border-b border-black/[0.06] dark:border-white/10 p-2">
-              <div class="relative">
-                <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"><x-icon name="magnifying-glass" class="h-4 w-4" /></span>
-                <input type="text" role="searchbox" autocomplete="off" spellcheck="false" x-model="searchQuery" @input="resetSearch()" @keydown.enter.prevent="runSearch()"
-                  :placeholder="@js(__('explore.search_ph'))"
-                  class="w-full rounded-xl border border-black/[0.08] dark:border-white/10 bg-white dark:bg-[#1c1c1e] py-2 pl-9 pr-36 text-sm focus:border-accent focus:ring-accent">
-                <div class="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
-                  <button type="button" x-show="searchQuery.trim()" @click="searchQuery=''; resetSearch()" class="flex h-6 w-6 items-center justify-center rounded-full text-gray-400 transition hover:bg-black/5 dark:hover:bg-white/10" :title="@js(__('common.cancel'))"><x-icon name="x-mark" class="h-4 w-4" /></button>
-                  <x-button variant="primary" size="sm" @click="runSearch()" ::disabled="!searchQuery.trim()">
-                    {{ __('explore.search_go') }}
-                  </x-button>
-                </div>
+              <div class="flex items-center gap-2">
+                <x-search-field class="flex-1" autocomplete="off" spellcheck="false" x-model="searchQuery"
+                    @input="resetSearch()" @keydown.enter.prevent="runSearch()" :placeholder="__('explore.search_ph')" />
+                <x-button variant="primary" size="sm" @click="runSearch()" ::disabled="!searchQuery.trim()">
+                  {{ __('explore.search_go') }}
+                </x-button>
               </div>
               <div x-show="canSearchPlace" x-cloak class="mt-2 flex flex-wrap items-center gap-2 px-1 text-xs">
                 <button type="button" @click="searchPlace()" :disabled="!!_placeRequest" class="font-semibold text-accent underline disabled:opacity-50">
@@ -156,9 +139,7 @@
               {{-- Search --}}
               <div x-show="placedMedia.length" class="border-b border-black/[0.06] dark:border-white/10 px-3 py-2">
                 <div class="relative">
-                  <x-icon name="magnifying-glass" class="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                  <input type="search" x-model="mediaQuery" placeholder="{{ __('explore.search_media') }}"
-                    class="w-full rounded-lg border-0 bg-black/[0.04] dark:bg-white/10 py-1.5 pl-8 pr-3 text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400 focus:ring-2 focus:ring-accent">
+                  <x-search-field x-model="mediaQuery" :placeholder="__('explore.search_media')" class="w-full" />
                 </div>
               </div>
 
@@ -248,9 +229,7 @@
                      in-progress route isn't cluttered by existing tours. --}}
                 <div x-show="tracks.length && ! planning" class="border-b border-black/[0.06] dark:border-white/10 px-3 py-2">
                   <div class="relative">
-                    <x-icon name="magnifying-glass" class="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                    <input type="search" x-model="trackQuery" placeholder="{{ __('explore.search_tracks') }}"
-                      class="w-full rounded-lg border-0 bg-black/[0.04] dark:bg-white/10 py-1.5 pl-8 pr-3 text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400 focus:ring-2 focus:ring-accent">
+                    <x-search-field x-model="trackQuery" :placeholder="__('explore.search_tracks')" class="w-full" />
                   </div>
                 </div>
 
@@ -327,25 +306,11 @@
                       </template>
                     </div>
                     {{-- Actions: rename / GPX download / delete, in a 3-dot menu --}}
-                    <div class="relative mt-0.5 shrink-0" x-data="{ open: false }" @keydown.escape.window="open = false">
-                      <x-icon-button name="ellipsis" @click="open = ! open"
-                        title="{{ __('explore.track_actions') }}" aria-label="{{ __('explore.track_actions') }}" ::aria-expanded="open" />
-                      <div x-show="open" x-cloak @click.outside="open = false"
-                        class="absolute right-0 z-20 mt-1 w-48 overflow-hidden rounded-xl border border-black/[0.08] dark:border-white/10 bg-white dark:bg-[#1c1c1e] py-1 shadow-lg">
-                        <button type="button" @click="open = false; startRename(selectedTrack)"
-                          class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 transition hover:bg-accent/5 hover:text-accent">
-                          <x-icon name="pencil" class="h-4 w-4" />{{ __('explore.edit_name') }}
-                        </button>
-                        <button type="button" @click="open = false; downloadGpx(selectedTrack)"
-                          class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 transition hover:bg-accent/5 hover:text-accent">
-                          <x-icon name="arrow-down-tray" class="h-4 w-4" />{{ __('explore.download_gpx') }}
-                        </button>
-                        <button type="button" @click="open = false; deleteTrack(selectedTrack)"
-                          class="flex w-full items-center gap-2.5 border-t border-black/[0.06] dark:border-white/10 px-3 py-2 text-left text-sm text-red-600 dark:text-red-400 transition hover:bg-red-500/10">
-                          <x-icon name="trash" class="h-4 w-4" />{{ __('explore.delete_track') }}
-                        </button>
-                      </div>
-                    </div>
+                    <x-action-menu :aria-label="__('explore.track_actions')">
+                        <x-action-menu-item icon="pencil" @click="startRename(selectedTrack)">{{ __('explore.edit_name') }}</x-action-menu-item>
+                        <x-action-menu-item icon="arrow-down-tray" @click="downloadGpx(selectedTrack)">{{ __('explore.download_gpx') }}</x-action-menu-item>
+                        <x-action-menu-item icon="trash" danger @click="deleteTrack(selectedTrack)">{{ __('explore.delete_track') }}</x-action-menu-item>
+                    </x-action-menu>
                   </div>
 
                   {{-- Full stats table --}}
@@ -449,9 +414,8 @@
 
         {{-- Settings modal --}}
         <template x-teleport="body">
-          <div x-show="settingsOpen" x-cloak class="fixed inset-0 z-[1100] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="settingsOpen = false">
-            <div class="absolute inset-0 bg-gray-900/40" @click="settingsOpen = false"></div>
-            <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
+          <x-dialog show="settingsOpen" close="settingsOpen = false">
+            <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
               <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('explore.settings') }}</h3>
               <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">{{ __('explore.settings_hint') }}</p>
               <div class="mt-4 space-y-3">
@@ -469,24 +433,22 @@
                 <x-button variant="primary" @click="saveSettings()">{{ __('explore.save') }}</x-button>
               </div>
             </div>
-          </div>
+          </x-dialog>
         </template>
 
         {{-- Assign-to-tour modal: search/autocomplete + source filter over tracks --}}
         <template x-teleport="body">
-          <div x-show="assignFor" x-cloak class="fixed inset-0 z-[1100] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeAssign()">
-            <div class="absolute inset-0 bg-gray-900/40" @click="closeAssign()"></div>
-            <div class="relative flex max-h-[80vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="assignFor" close="closeAssign()">
+            <div class="relative flex max-h-[80vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/10 px-5 py-4">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('explore.assign_to_track') }}</h3>
                 <x-icon-button name="x-mark" size="sm" @click="closeAssign()" aria-label="{{ __('explore.close') }}" />
               </div>
               <div class="space-y-3 px-5 py-4">
                 {{-- Autocomplete search --}}
-                <input type="search" x-model="assignQuery" x-ref="assignSearch"
+                <x-search-field x-model="assignQuery" x-ref="assignSearch" class="w-full"
                   x-effect="if (assignFor) $nextTick(() => $refs.assignSearch && $refs.assignSearch.focus())"
-                  placeholder="{{ __('explore.search_tracks') }}"
-                  class="block w-full rounded-lg border-gray-300 dark:border-white/10 dark:bg-white/5 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                  :placeholder="__('explore.search_tracks')" />
                 {{-- Source filter chips --}}
                 <div class="flex flex-wrap gap-1.5">
                   @foreach (['all','imported','planned','recorded'] as $src)
@@ -523,23 +485,20 @@
                 <x-button variant="secondary" @click="closeAssign()">{{ __('explore.close') }}</x-button>
               </div>
             </div>
-          </div>
+          </x-dialog>
         </template>
 
         {{-- Photo picker (track detail → add photos): choose from ALL photos,
              including ones with no GPS that never show in the map media list. --}}
         <template x-teleport="body">
-          <div x-show="photoPickerFor" x-cloak class="fixed inset-0 z-[1100] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closePhotoPicker()">
-            <div class="absolute inset-0 bg-gray-900/40" @click="closePhotoPicker()"></div>
-            <div class="relative flex max-h-[80vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="photoPickerFor" close="closePhotoPicker()">
+            <div class="relative flex max-h-[80vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/10 px-5 py-4">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('explore.add_photos') }}</h3>
                 <x-icon-button name="x-mark" size="sm" @click="closePhotoPicker()" aria-label="{{ __('explore.close') }}" />
               </div>
               <div class="px-5 py-4">
-                <input type="search" x-model="photoPickerQuery"
-                  placeholder="{{ __('explore.search_photos') }}"
-                  class="block w-full rounded-lg border-gray-300 dark:border-white/10 dark:bg-white/5 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                <x-search-field x-model="photoPickerQuery" :placeholder="__('explore.search_photos')" class="w-full" />
               </div>
               <div class="min-h-0 flex-1 overflow-y-auto border-t border-black/[0.06] dark:border-white/10 p-3">
                 <div class="grid grid-cols-4 gap-2 sm:grid-cols-5">
@@ -562,7 +521,7 @@
                 <x-button variant="primary" @click="closePhotoPicker()">{{ __('explore.done') }}</x-button>
               </div>
             </div>
-          </div>
+          </x-dialog>
         </template>
 
       </div>

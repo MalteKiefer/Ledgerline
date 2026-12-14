@@ -94,14 +94,13 @@
          Upload and opens this panel via the vault-panel window event. --}}
 
     <template x-teleport="body">
-        <div x-show="open" x-cloak class="fixed inset-0 z-[1100] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="close()">
-            <div class="absolute inset-0 bg-gray-900/40" @click="close()"></div>
+        <x-dialog x-id="['vault-title']" ::aria-labelledby="$id('vault-title')" show="open" close="close()">
             <div class="relative w-full max-w-md rounded-2xl border border-black/[0.06] bg-white p-6 shadow-xl">
 
                 {{-- Set up --}}
                 <template x-if="mode === 'setup'">
                     <div>
-                        <h3 class="text-base font-semibold text-gray-900">{{ __('vault.setup_title') }}</h3>
+                        <h3 :id="$id('vault-title')" class="text-base font-semibold text-gray-900">{{ __('vault.setup_title') }}</h3>
                         <p class="mt-2 text-sm text-gray-600">{{ __('vault.setup_hint') }}</p>
                         <input type="password" x-model="pass" placeholder="{{ __('vault.passphrase') }}" class="mt-4 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
                         <input type="password" x-model="pass2" placeholder="{{ __('vault.passphrase_confirm') }}" class="mt-2 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
@@ -117,7 +116,7 @@
                 {{-- Recovery code (shown once) --}}
                 <template x-if="mode === 'recovery'">
                     <div>
-                        <h3 class="text-base font-semibold text-gray-900">{{ __('vault.recovery_title') }}</h3>
+                        <h3 :id="$id('vault-title')" class="text-base font-semibold text-gray-900">{{ __('vault.recovery_title') }}</h3>
                         <p class="mt-2 text-sm text-gray-600">{{ __('vault.recovery_hint') }}</p>
                         <pre class="mt-3 select-all whitespace-pre-wrap break-all rounded-md bg-gray-100 p-3 font-mono text-sm text-gray-900" x-text="recovery"></pre>
                         <div class="mt-5 flex justify-end">
@@ -129,7 +128,7 @@
                 {{-- Unlock --}}
                 <template x-if="mode === 'unlock'">
                     <div>
-                        <h3 class="text-base font-semibold text-gray-900">{{ __('vault.unlock_title') }}</h3>
+                        <h3 :id="$id('vault-title')" class="text-base font-semibold text-gray-900">{{ __('vault.unlock_title') }}</h3>
                         <p class="mt-2 text-sm text-gray-600">{{ __('vault.unlock_hint') }}</p>
                         <input type="password" x-model="pass" @keydown.enter="doUnlock()" placeholder="{{ __('vault.passphrase') }}" class="mt-4 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
                         <p x-show="error" x-text="error" class="mt-2 text-sm text-red-600"></p>
@@ -144,7 +143,7 @@
                 {{-- Change passphrase --}}
                 <template x-if="mode === 'change'">
                     <div>
-                        <h3 class="text-base font-semibold text-gray-900">{{ __('vault.change_title') }}</h3>
+                        <h3 :id="$id('vault-title')" class="text-base font-semibold text-gray-900">{{ __('vault.change_title') }}</h3>
                         <p class="mt-2 text-sm text-gray-600">{{ __('vault.change_hint') }}</p>
                         <input type="password" x-model="pass" placeholder="{{ __('vault.change_current') }}" class="mt-4 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
                         <input type="password" x-model="pass2" placeholder="{{ __('vault.change_new') }}" class="mt-2 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
@@ -160,7 +159,7 @@
                 {{-- Recover --}}
                 <template x-if="mode === 'recover'">
                     <div>
-                        <h3 class="text-base font-semibold text-gray-900">{{ __('vault.recover_title') }}</h3>
+                        <h3 :id="$id('vault-title')" class="text-base font-semibold text-gray-900">{{ __('vault.recover_title') }}</h3>
                         <p class="mt-2 text-sm text-gray-600">{{ __('vault.recover_hint') }}</p>
                         <textarea autocomplete="off" spellcheck="false" x-model="code" rows="2" class="mt-4 block w-full rounded-md border-gray-300 font-mono text-sm shadow-sm focus:border-accent focus:ring-accent"></textarea>
                         <p x-show="error" x-text="error" class="mt-2 text-sm text-red-600"></p>
@@ -174,7 +173,7 @@
                 {{-- After a recovery unlock: set a NEW passphrase (the old one is unknown). --}}
                 <template x-if="mode === 'setnew'">
                     <div>
-                        <h3 class="text-base font-semibold text-gray-900">{{ __('vault.setnew_title') }}</h3>
+                        <h3 :id="$id('vault-title')" class="text-base font-semibold text-gray-900">{{ __('vault.setnew_title') }}</h3>
                         <p class="mt-2 text-sm text-gray-600">{{ __('vault.setnew_hint') }}</p>
                         <input type="password" x-model="pass" placeholder="{{ __('vault.change_new') }}" class="mt-4 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
                         <input type="password" x-model="pass2" @keydown.enter="doSetNew()" placeholder="{{ __('vault.passphrase_confirm') }}" class="mt-2 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
@@ -186,7 +185,7 @@
                 </template>
 
             </div>
-        </div>
+        </x-dialog>
     </template>
 </div>
 @endonce

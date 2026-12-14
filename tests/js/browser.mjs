@@ -135,6 +135,18 @@ try {
     assert((await stored).ok());
     await visit('/files');
     await page.waitForFunction(text => window.LLFilesStore.data?.files.some(item => item.name === text + '.txt'), note);
+    const menuButton = page.locator('[x-ref="amTrigger"]:visible').first();
+    await menuButton.click();
+    const menu = page.locator('[x-ref="amPanel"]:visible').first();
+    await menu.waitFor();
+    await page.waitForFunction(() => {
+        const panel = [...document.querySelectorAll('[x-ref="amPanel"]')].find(el => el.offsetWidth);
+        const box = panel?.getBoundingClientRect();
+        return box && box.left > 0 && box.top > 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    });
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+    check();
     await visit('/gallery');
     await page.waitForFunction(() => window.LLGalleryStore.loaded);
     const png = await page.evaluate(() => {
@@ -208,6 +220,10 @@ try {
             await tray.getByText('Test failure').waitFor();
             assert.deepEqual(await tray.locator('progress:visible').evaluateAll((bars) => bars.map(b => [b.value, b.max])),
                 [[2, 4], [1, 3], [42, 100]]);
+            await page.evaluate(() => window.llToast('Transfer status'));
+            await page.getByText('Transfer status').waitFor();
+            await page.waitForFunction(() => document.querySelector('[data-toasts]').getBoundingClientRect().bottom
+                < document.querySelector('[data-upload-tray]').getBoundingClientRect().top);
             const toggle = tray.locator('button[aria-expanded]');
             await toggle.click();
             await tray.locator('progress').first().waitFor({ state: 'hidden' });
@@ -226,12 +242,55 @@ try {
             await tray.waitFor({ state: 'hidden' });
             check();
         }
+        if (path === '/todos') {
+            const desktop = page.viewportSize();
+            await page.setViewportSize({ width: 390, height: 844 });
+            const sidebar = page.locator('[\\@click="$store.nav.toggleSidebar()"]:visible').first();
+            await sidebar.click();
+            const sheet = page.locator('[role="dialog"][x-dialog="$store.nav.sidebarOpen"]');
+            await sheet.waitFor();
+            await page.waitForFunction(() => document.activeElement?.getAttribute('x-dialog') === '$store.nav.sidebarOpen');
+            await page.keyboard.press('Escape');
+            await sheet.waitFor({ state: 'hidden' });
+            const add = page.locator('[\\@click="newTask()"]:visible').first();
+            await add.click();
+            const editor = page.locator('[role="dialog"][x-dialog="editorOpen"]');
+            await editor.waitFor();
+            await page.waitForFunction(() => document.querySelector('[x-dialog="editorOpen"]')?.contains(document.activeElement));
+            const bounds = await editor.locator('.ll-dialog-wide').boundingBox();
+            assert(bounds.width >= 340 && bounds.x + bounds.width <= 390);
+            await page.keyboard.press('Escape');
+            await editor.waitFor({ state: 'hidden' });
+            assert(await add.evaluate(el => el === document.activeElement));
+            await page.setViewportSize(desktop);
+            check();
+        }
+        if (path === '/calendar') {
+            const calendar = page.locator('[x-data^="calendar("]');
+            await calendar.evaluate(el => window.Alpine.$data(el).openShareDialog(1));
+            const input = page.locator('[x-model="shareDialog.identifier"]:visible');
+            await input.fill('test@example.test');
+            await calendar.evaluate(el => Object.assign(window.Alpine.$data(el).shareDialog, {
+                resolved: { fingerprint: 'test-fingerprint' }, fingerprintStatus: 'new',
+            }));
+            await page.getByText('test-fingerprint').waitFor();
+            await input.fill('new@example.test');
+            await page.getByText('test-fingerprint').waitFor({ state: 'hidden' });
+            await page.keyboard.press('Escape');
+            await input.waitFor({ state: 'hidden' });
+            check();
+        }
         if (path === '/explore') {
             await page.locator('[x-ref="map"] img.leaflet-tile-loaded').first().waitFor();
         }
     }
     await visit('/notes');
     await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);
+    const search = page.locator('input[type=search][x-model="query"]:visible').first();
+    await search.fill('missing-note-' + note);
+    await page.getByText(/^(Keine Treffer|No matches)\.$/).first().waitFor();
+    await search.fill('');
+    check();
     const second = await context.newPage();
     await second.goto(baseURL + '/notes');
     await second.waitForFunction(() => window.Alpine?.store('vault')?.ready);

@@ -11,20 +11,7 @@
     {{-- Zero-knowledge gate: bookmarks decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
 
-    <template x-if="state === 'locked'">
-        <div class="mx-auto mt-16 max-w-md ll-card !p-8 text-center">
-            <x-icon name="lock-closed" class="mx-auto h-8 w-8 text-gray-400" />
-            <p class="mt-3 text-sm text-gray-600 dark:text-gray-400"
-               x-text="$store.vault.configured ? @js(__('vault.unlock_hint')) : @js(__('vault.setup_hint'))"></p>
-            <x-button variant="primary" icon="lock-open" class="mt-5" @click="$dispatch('vault-panel')">
-                <span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span>
-            </x-button>
-        </div>
-    </template>
-
-    <template x-if="state === 'error'">
-        <p class="mx-auto mt-16 max-w-md rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950 p-6 text-center text-sm text-red-700 dark:text-red-300">{{ __('bookmarks.save_failed') }}</p>
-    </template>
+    <x-vault-state />
 
     <template x-if="state === 'ready'">
       <div>
@@ -38,25 +25,15 @@
 
         <div class="mt-6 flex flex-col gap-4 md:flex-row" style="min-height: calc(100vh - 18rem);">
             {{-- Sidebar --}}
-        <div class="md:hidden">
-            <button type="button" @click="$store.nav.toggleSidebar()"
-                class="flex min-h-11 w-full items-center gap-2 rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] px-3 text-sm font-medium text-gray-700 dark:text-gray-300 shadow-sm">
-                <x-icon name="bars-3" class="h-4 w-4 text-gray-400 dark:text-gray-500" />
-                <span>{{ __('common.sections') }}</span>
-            </button>
-        </div>
-        <aside class="hidden w-full shrink-0 space-y-4 self-start md:block md:w-64">
+        <x-module-sidebar class="md:w-64">
             @include('bookmarks._sidebar_content')
-        </aside>
-        <x-sheet side="left" store="sidebarOpen" :title="__('common.sections')">
-            <div class="space-y-4">@include('bookmarks._sidebar_content')</div>
-        </x-sheet>
+        </x-module-sidebar>
 
             {{-- Main --}}
             <section class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
-                    <input type="search" x-model="query" placeholder="{{ __('bookmarks.search') }}" class="w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
-                    <x-button variant="danger" class="shrink-0" x-show="view === 'trash' && trashCount" @click="emptyTrash()">{{ __('bookmarks.empty_trash') }}</x-button>
+                    <x-search-field x-model="query" :placeholder="__('bookmarks.search')" class="w-full" />
+                    <x-button variant="danger" size="sm" icon="trash" class="shrink-0" x-show="view === 'trash' && trashCount" @click="emptyTrash()">{{ __('bookmarks.empty_trash') }}</x-button>
                 </div>
 
                 <ul class="mt-4 space-y-2">
@@ -100,7 +77,7 @@
                         </li>
                     </template>
                 </ul>
-                <p x-show="! filtered.length" class="mt-10 text-center text-sm text-gray-500 dark:text-gray-400">{{ __('bookmarks.empty') }}</p>
+                <x-list-empty filtered="query.trim() || activeTag || (view !== 'all' && view !== 'trash')" :message="__('bookmarks.empty')" class="px-4 py-8" x-show="! filtered.length" />
             </section>
         </div>
       </div>
@@ -108,8 +85,7 @@
 
     {{-- Folder editor modal (create / subfolder / edit + colour + icon) --}}
     <template x-teleport="body">
-        <div x-show="folderEditor.open" x-cloak class="fixed inset-0 z-[1050] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="folderEditor.open = false">
-            <div class="absolute inset-0 bg-gray-900/50" @click="folderEditor.open = false"></div>
+        <x-dialog show="folderEditor.open" close="folderEditor.open = false" layer="z-[1050]">
             <div class="relative w-full max-w-sm rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="folderEditor.id ? @js(__('bookmarks.folder_edit_title')) : @js(__('bookmarks.folder_new_title'))"></h3>
                 <div class="mt-4 space-y-4">
@@ -149,14 +125,13 @@
                     <x-button variant="primary" @click="saveFolder()">{{ __('common.save') }}</x-button>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
 
     {{-- Full icon palette (secondary modal) --}}
     <template x-teleport="body">
-        <div x-show="moreIconsOpen" x-cloak class="fixed inset-0 z-[1060] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="moreIconsOpen = false">
-            <div class="absolute inset-0 bg-gray-900/50" @click="moreIconsOpen = false"></div>
-            <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
+        <x-dialog show="moreIconsOpen" close="moreIconsOpen = false" layer="z-[1060]">
+            <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('bookmarks.all_icons') }}</h3>
                 <div class="mt-4 grid max-h-[60vh] grid-cols-6 gap-1.5 overflow-y-auto sm:grid-cols-8">
                     <button type="button" @click="folderEditor.icon = ''; moreIconsOpen = false" :class="! folderEditor.icon ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'" class="flex aspect-square items-center justify-center rounded" title="{{ __('bookmarks.folder_none') }}">
@@ -172,14 +147,13 @@
                     <x-button variant="secondary" @click="moreIconsOpen = false">{{ __('common.close') }}</x-button>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
 
     {{-- Editor modal --}}
     <template x-teleport="body">
-        <div x-show="editorOpen" x-cloak class="fixed inset-0 z-[1050] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeEditor()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="closeEditor()"></div>
-            <div class="relative flex max-h-[92vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl" x-show="editing">
+        <x-dialog show="editorOpen" close="closeEditor()" layer="z-[1050]">
+            <div class="relative flex max-h-[92vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl" x-show="editing">
                 <div class="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 px-5 py-3">
                     <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="editing?.id ? @js(__('bookmarks.edit_title')) : @js(__('bookmarks.add_title'))"></h3>
                     <x-icon-button name="x-mark" tone="gray" size="sm" @click="closeEditor()" aria-label="{{ __('bookmarks.cancel') }}" />
@@ -227,7 +201,7 @@
                     <x-button variant="primary" @click="saveBookmark()">{{ __('bookmarks.save') }}</x-button>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
   </div>
 </x-layouts.app>

@@ -12,7 +12,7 @@ import { fetchBlobBuffer } from '../shared/blob-io.js';
 export default (config) => ({
     config: config || {},
     keys: [],
-    state: 'loading', // loading | locked | ready
+    state: 'loading', // loading | locked | ready | error
     busy: false,
     error: '',
     mode: 'list', // list | import | generate
@@ -52,17 +52,23 @@ export default (config) => ({
     async init() {
         this._store = window.LLModuleStore?.mailkeys;
         const boot = async () => {
-            if (this.$store.vault?.unlocked && this._store) {
-                try { await this._store.load(); this.keys = [...(this._store.data.keys || [])]; this.state = 'ready'; } catch { this.state = 'ready'; }
-            } else {
+            if (!this.$store.vault?.unlocked) {
+                this.keys = [];
                 this.state = 'locked';
+                return;
+            }
+            try {
+                await this._store.load();
+                if (!this.$store.vault.unlocked) return;
+                this.keys = [...(this._store.data.keys || [])];
+                this.state = 'ready';
+            } catch {
+                this.state = this.$store.vault.unlocked ? 'error' : 'locked';
             }
         };
-        this.$watch(() => this.$store.vault?.unlocked, (v) => { if (v) boot(); });
+        this.$watch(() => this.$store.vault?.unlocked, boot);
         await boot();
     },
-
-    unlock() { this.$dispatch('vault-panel'); },
 
     _persist() {
         this._store.data.keys = this.keys.map((k) => ({ ...k }));

@@ -50,7 +50,7 @@
                         </form>
                         <div class="mt-2">
                             <form method="POST" action="{{ route('settings.groups.destroy', $g) }}"
-                                  x-on:submit="if (! confirm(@js(__('settings.groups_delete_confirm')))) $event.preventDefault()">
+                                  data-confirm="{{ __('settings.groups_delete_confirm') }}">
                                 @csrf @method('DELETE')
                                 <x-button variant="danger" size="sm" type="submit">{{ __('settings.groups_delete') }}</x-button>
                             </form>

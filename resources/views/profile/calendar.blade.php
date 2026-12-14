@@ -74,12 +74,7 @@
                 school_label: @js(__('calendar.school_label')),
              })">
             @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
-            <template x-if="state === 'locked'">
-                <div class="py-4 text-center">
-                    <p class="text-sm text-gray-500 dark:text-gray-400">{{ __('vault.unlock_hint') }}</p>
-                    <x-button variant="primary" class="mt-3" icon="lock-open" @click="$dispatch('vault-panel')">{{ __('vault.unlock') }}</x-button>
-                </div>
-            </template>
+            <x-vault-state :compact="true" />
             <div x-show="state === 'ready'" x-cloak>
                 @include('calendar._feeds')
             </div>

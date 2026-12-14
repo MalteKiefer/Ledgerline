@@ -57,20 +57,7 @@
     {{-- Zero-knowledge gate: health data decrypts with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
 
-    <template x-if="state === 'locked'">
-        <div class="mx-auto mt-16 max-w-md ll-card !p-8 text-center">
-            <x-icon name="lock-closed" class="mx-auto h-8 w-8 text-gray-400" />
-            <p class="mt-3 text-sm text-gray-600 dark:text-gray-400"
-               x-text="$store.vault.configured ? @js(__('vault.unlock_hint')) : @js(__('vault.setup_hint'))"></p>
-            <x-button variant="primary" class="mt-5" icon="lock-open" @click="$dispatch('vault-panel')">
-                <span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span>
-            </x-button>
-        </div>
-    </template>
-
-    <template x-if="state === 'error'">
-        <p class="mx-auto mt-16 max-w-md rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950 p-6 text-center text-sm text-red-700 dark:text-red-300">{{ __('health.save_failed') }}</p>
-    </template>
+    <x-vault-state />
 
     <template x-if="state === 'ready'">
       <div>
@@ -613,9 +600,7 @@
 
     {{-- ===== ADD / EDIT MEASUREMENT MODAL ===== --}}
     <template x-if="editorOpen">
-      <div class="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-4"
-           @keydown.escape.window="closeEditor()">
-        <div class="fixed inset-0 bg-black/40 backdrop-blur-sm" @click="closeEditor()"></div>
+      <x-dialog show="editorOpen" close="closeEditor()" position="items-end sm:items-center" shade="bg-black/40 backdrop-blur-sm">
         <div class="relative w-full max-w-sm rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl space-y-4">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">
                 <span x-text="editing ? @js(__('health.edit_measurement')) : @js(__('health.add_measurement'))"></span>
@@ -685,14 +670,12 @@
                 </x-button>
             </div>
         </div>
-      </div>
+      </x-dialog>
     </template>
 
     {{-- ===== FASTING EDIT MODAL ===== --}}
     <template x-if="fastEditorOpen">
-      <div class="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-4"
-           @keydown.escape.window="closeFastEditor()">
-        <div class="fixed inset-0 bg-black/40 backdrop-blur-sm" @click="closeFastEditor()"></div>
+      <x-dialog show="fastEditorOpen" close="closeFastEditor()" position="items-end sm:items-center" shade="bg-black/40 backdrop-blur-sm">
         <div class="relative w-full max-w-sm rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl space-y-4">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('health.fasting_edit') }}</h3>
 
@@ -737,7 +720,7 @@
                 </x-button>
             </div>
         </div>
-      </div>
+      </x-dialog>
     </template>
 
   </div>

@@ -15,7 +15,7 @@ import { formatBytes } from '../shared/file-categories';
 import { activeFast, fastProgress, formatDuration, formatDurationHMS, templateLabel } from '../shared/health-fasting';
 
 export default (config = {}, labels = {}) => ({
-    state: 'boot', // boot | locked | ready
+    state: 'boot', // boot | locked | ready | error
     _mut: 0,
     galleryReady: false,
     usage: { files: null, gallery: null },
@@ -77,14 +77,19 @@ export default (config = {}, labels = {}) => ({
         while (! vault.ready) { await new Promise((r) => setTimeout(r, 20)); }
         if (! vault.unlocked) { this.state = 'locked'; return; }
 
-        await Promise.all(['todos', 'contacts', 'health', 'bookmarks']
-            .map((m) => (window.LLModuleStore[m].loaded ? null : window.LLModuleStore[m].load())));
-        if (! window.LLFilesStore.loaded) await window.LLFilesStore.load();
-        // Notes + passwords + invoices graduated to sharded stores (spec §3b).
-        if (! window.LLNotesStore.loaded) await window.LLNotesStore.load();
-        if (! window.LLPasswordsStore.loaded) await window.LLPasswordsStore.load();
-        if (! window.LLInvoicesStore.loaded) await window.LLInvoicesStore.load();
-
+        try {
+            await Promise.all(['todos', 'contacts', 'health', 'bookmarks']
+                .map((m) => (window.LLModuleStore[m].loaded ? null : window.LLModuleStore[m].load())));
+            if (! window.LLFilesStore.loaded) await window.LLFilesStore.load();
+            // Notes + passwords + invoices graduated to sharded stores (spec §3b).
+            if (! window.LLNotesStore.loaded) await window.LLNotesStore.load();
+            if (! window.LLPasswordsStore.loaded) await window.LLPasswordsStore.load();
+            if (! window.LLInvoicesStore.loaded) await window.LLInvoicesStore.load();
+        } catch {
+            this.state = vault.unlocked ? 'error' : 'locked';
+            return;
+        }
+        if (! vault.unlocked) { this.state = 'locked'; return; }
         this.state = 'ready';
         try { this.galleryReady = await bootGalleryStore(this.$store); } catch (_e) { this.galleryReady = false; }
         this._loadUsage();

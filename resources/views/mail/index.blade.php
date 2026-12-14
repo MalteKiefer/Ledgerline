@@ -75,8 +75,7 @@
                             <span>{{ __('mail.search_content') }}</span>
                         </label>
                     </label>
-                    <input type="search" x-model="fText" placeholder="{{ __('mail.filter_search_ph') }}"
-                           class="block w-full rounded-lg border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1c1c1e] py-1.5 text-sm focus:border-accent focus:ring-accent">
+                    <x-search-field x-model="fText" :placeholder="__('mail.filter_search_ph')" class="w-full" />
                 </div>
                 <div>
                     <label class="mb-1 block text-[11px] uppercase tracking-wide text-gray-500">{{ __('mail.date_from') }}</label>
@@ -191,9 +190,8 @@
 
         {{-- Message / attachments modal --}}
         <template x-teleport="body">
-            <div x-show="open" x-cloak class="fixed inset-0 z-[1100] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeMessage()">
-                <div class="absolute inset-0 bg-gray-900/50" @click="closeMessage()"></div>
-                <div class="relative flex max-h-[90vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+            <x-dialog show="open" close="closeMessage()">
+                <div class="relative flex max-h-[90vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
                     <div class="flex items-start justify-between gap-3 border-b border-gray-100 dark:border-gray-800 px-5 py-3">
                         <div class="min-w-0">
                             <h3 class="truncate text-base font-semibold text-gray-900 dark:text-gray-100" x-text="open?.subject"></h3>
@@ -276,7 +274,7 @@
                         </x-button>
                     </div>
                 </div>
-            </div>
+            </x-dialog>
         </template>
     </div>
   </div>

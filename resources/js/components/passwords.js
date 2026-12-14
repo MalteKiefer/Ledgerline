@@ -1,3 +1,4 @@
+import { recipientDialog, resolveRecipient } from '../shared/share-recipient';
 import { scanBreachList } from '../shared/breach-list';
 // Password manager (ZK). Extracted from app.js.
 import { zkModule } from '../shared/zk-module';
@@ -70,7 +71,7 @@ export default (config = {}, labels = {}) => ({
     _strengthTimer: null, // debounce handle
     genLangs: ['en', 'de', 'es', 'fr', 'it'],
     pendingInvites: [],  // [{vault_id, member_id, role, wrapped_vault_key}]
-    shareDialog: { open: false, vaultId: null, identifier: '', role: 'read', lookingUp: false, resolved: null, fingerprintStatus: null, sharing: false, notice: '' },
+    shareDialog: recipientDialog(),
     managingVaultId: null, // vault id open in the members panel
     managingVaultMembers: [], // [{id, user_id, role, status, recipient_fingerprint, public_key}]
     managingVaultLoading: false,
@@ -674,7 +675,7 @@ export default (config = {}, labels = {}) => ({
     },
     async toggleFavorite(x) { x.favorite = ! x.favorite; try { await this._persist(x); } catch (e) { window.llToast(labels.saveFailed || ''); } },
     async trash(x) {
-        if (! confirm(labels.deleteConfirm)) return;
+        if (! await this.$store.confirm.ask(labels.deleteConfirm)) return;
         x.trashed = new Date().toISOString();
         if (x.shared && x.vaultId) {
             // Shared item: update the in-memory array reactively.
@@ -716,10 +717,10 @@ export default (config = {}, labels = {}) => ({
         const all = ids.length && ids.every((id) => this.selectedIds.includes(id));
         this.selectedIds = all ? this.selectedIds.filter((id) => ! ids.includes(id)) : [...new Set([...this.selectedIds, ...ids])];
     },
-    bulkDelete() {
+    async bulkDelete() {
         if (! this.selectedIds.length) return;
         const permanent = this.view === 'trash';
-        if (permanent && ! confirm(labels.bulkPurgeConfirm)) return;
+        if (permanent && ! await this.$store.confirm.ask(labels.bulkPurgeConfirm)) return;
         const ids = new Set(this.selectedIds);
         if (permanent) {
             for (let i = this.items.length - 1; i >= 0; i--) if (ids.has(this.items[i].id)) this.items.splice(i, 1);
@@ -1141,47 +1142,15 @@ export default (config = {}, labels = {}) => ({
 
     /* ---- Vault sharing (manager) ---- */
     openShareDialog(vaultId) {
-        this.shareDialog = { open: true, vaultId, identifier: '', role: 'read', lookingUp: false, resolved: null, fingerprintStatus: null, sharing: false, notice: '' };
+        this.shareDialog = recipientDialog(vaultId, true);
     },
     closeShareDialog() { this.shareDialog = { ...this.shareDialog, open: false }; },
     async lookUpRecipient() {
-        const d = this.shareDialog; if (! d.vaultId || ! d.identifier.trim()) return;
-        d.lookingUp = true; d.resolved = null; d.fingerprintStatus = null; d.notice = '';
-        try {
-            const res = await fetch('/vaults/' + d.vaultId + '/resolve-recipient', {
-                method: 'POST',
-                headers: jsonHeaders(),
-                body: JSON.stringify({ identifier: d.identifier.trim() }),
-            });
-            if (res.status === 422) { d.notice = labels.recipientNotFound || ''; return; }
-            if (! res.ok) { d.notice = labels.saveFailed || ''; return; }
-            const data = await res.json();
-            // Verify server fingerprint matches client-computed one.
-            const computed = await VaultShareCrypto.fingerprint(data.public_key, data.mlkem_public_key);
-            if (computed !== data.fingerprint) {
-                d.notice = (labels.fingerprintChangedWarn || '') + ' (server/client mismatch)';
-                return;
-            }
-            d.resolved = data; // {user_id, public_key, fingerprint}
-            // TOFU check: look up stored fingerprint in the shared sharing manifest.
-            if (!window.LLModuleStore.sharing.loaded) await window.LLModuleStore.sharing.load();
-            const store = window.LLModuleStore.sharing.data;
-            store.knownFingerprints = store.knownFingerprints || {};
-            const stored = store.knownFingerprints[data.user_id];
-            if (! stored) {
-                d.fingerprintStatus = 'new'; // show fingerprint for out-of-band verification
-            } else if (stored === data.fingerprint) {
-                d.fingerprintStatus = 'verified';
-            } else {
-                d.fingerprintStatus = 'changed';
-                d.notice = labels.fingerprintChangedWarn || '';
-                d.resolved = null; // block share
-            }
-        } finally { d.lookingUp = false; }
+        return resolveRecipient(this.shareDialog, labels);
     },
     async confirmShare() {
         const d = this.shareDialog;
-        if (! d.resolved || d.fingerprintStatus === 'changed') return;
+        if (!d.resolved || d.sharing || !['new', 'verified'].includes(d.fingerprintStatus)) return;
         if (d.fingerprintStatus === 'new') {
             // Store fingerprint in the shared sharing manifest on confirmation.
             if (!window.LLModuleStore.sharing.loaded) await window.LLModuleStore.sharing.load();

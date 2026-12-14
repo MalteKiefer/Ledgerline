@@ -21,6 +21,8 @@
         uploadUnreadable: @js(__('files.upload_unreadable')),
         types: @js($typeLabels),
         stale: @js(__('files.vault_stale')),
+        recipientNotFound: @js(__('files.folder_recipient_not_found')),
+        fingerprintChangedWarn: @js(__('files.folder_fingerprint_changed')),
         saveFailed: @js(__('files.save_failed')),
         uploadFailed: @js(__('files.upload_failed')),
         downloadFailed: @js(__('files.download_failed')),
@@ -72,42 +74,15 @@
          unlocked. Setup/unlock/recover all happen in this panel (client-side). --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
 
-    <template x-if="state === 'locked'">
-        <div class="mx-auto mt-16 max-w-md ll-card !p-8 text-center">
-            <x-icon name="lock-closed" class="mx-auto h-8 w-8 text-gray-400" />
-            <p class="mt-3 text-sm text-gray-600 dark:text-gray-400"
-               x-text="$store.vault.configured ? @js(__('vault.unlock_hint')) : @js(__('vault.setup_hint'))"></p>
-            <x-button variant="primary" icon="lock-open" @click="$dispatch('vault-panel')" class="mt-5">
-                <span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span>
-            </x-button>
-        </div>
-    </template>
-
-    <template x-if="state === 'error'">
-        <div class="mx-auto mt-16 max-w-md rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950 p-6 text-center text-sm text-red-700 dark:text-red-300">
-            <p>{{ __('files.save_failed') }}</p>
-            {{-- Recover from a transient load failure without a full page reload,
-                 so the client isn't stuck in 'error' (which blocks all persists). --}}
-            <x-button variant="danger" size="sm" icon="arrow-path" @click="state = 'boot'; load()" class="mt-3">{{ __('files.retry') }}</x-button>
-        </div>
-    </template>
+    <x-vault-state retry="state = 'boot'; load()" />
 
     <template x-if="state === 'ready'">
       <div class="flex flex-col gap-4 md:flex-row">
         {{-- Sidebar: mobile trigger + desktop rail + slide-over (like calendar/contacts) --}}
-        <div class="md:hidden">
-            <button type="button" @click="$store.nav.toggleSidebar()"
-                class="flex min-h-11 w-full items-center gap-2 rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] px-3 text-sm font-medium text-gray-700 dark:text-gray-300 shadow-sm">
-                <x-icon name="bars-3" class="h-4 w-4 text-gray-400 dark:text-gray-500" />
-                <span x-text="({files:@js(__('files.all_files')),favorites:@js(__('files.favorites')),recent:@js(__('files.recent')),shared:@js(__('files.shared')),trash:@js(__('files.trash'))})[view]"></span>
-            </button>
-        </div>
-        <aside class="hidden w-full shrink-0 space-y-4 self-start ll-card !p-3 md:block md:w-56">
+        <x-module-sidebar class="ll-card !p-3 md:w-56" :title="__('messages.nav.files')">
+            <x-slot:trigger><span x-text="({files:@js(__('files.all_files')),favorites:@js(__('files.favorites')),recent:@js(__('files.recent')),shared:@js(__('files.shared')),trash:@js(__('files.trash'))})[view]"></span></x-slot:trigger>
             @include('files._sidebar_content')
-        </aside>
-        <x-sheet side="left" store="sidebarOpen" :title="__('messages.nav.files')">
-            <div class="space-y-4">@include('files._sidebar_content')</div>
-        </x-sheet>
+        </x-module-sidebar>
 
         {{-- Main --}}
         <div class="min-w-0 flex-1">
@@ -141,15 +116,14 @@
                         title="{{ __('files.new_folder') }}" aria-label="{{ __('files.new_folder') }}" />
                 </template>
 <template x-if="trashView && trashCount > 0">
-                    <x-button variant="danger" icon="trash" @click="emptyTrash()">{{ __('files.empty_trash') }}</x-button>
+                    <x-button variant="danger" size="sm" icon="trash" class="shrink-0" @click="emptyTrash()">{{ __('files.empty_trash') }}</x-button>
                 </template>
             </div>
         </div>
 
         {{-- Search (client-side, over the decrypted manifest) + sort --}}
         <div class="mt-6 flex flex-wrap items-center gap-3">
-            <input type="search" x-model="query" @input="_debounceSearch()" @search="_debounceSearch()" placeholder="{{ __('files.search') }}"
-                class="w-full sm:w-64 rounded-md border-gray-300 dark:border-gray-700 text-sm shadow-sm focus:border-accent focus:ring-accent">
+            <x-search-field x-model="query" @input="_debounceSearch()" @search="_debounceSearch()" :placeholder="__('files.search')" class="w-full sm:w-64" />
             <div class="flex items-center gap-1 text-sm">
                 <select x-model="sortKey" aria-label="{{ __('files.sort_by') }}" class="rounded-md border-gray-300 dark:border-gray-700 py-1.5 text-sm shadow-sm focus:border-accent focus:ring-accent">
                     <option value="name">{{ __('files.sort_name') }}</option>
@@ -196,7 +170,7 @@
         {{-- Browser --}}
         <div class="mt-4 ll-card !p-0 overflow-hidden">
             <template x-if="rows.length === 0">
-                <x-empty-state class="px-4 py-10" x-text="trashView ? '{{ __('files.trash_empty') }}' : '{{ __('files.empty_explorer') }}'" />
+                <x-list-empty filtered="_q.trim() || activeTag || (view !== 'files' && view !== 'trash')" :message="__('files.empty_explorer')" class="px-4 py-8" />
             </template>
             {{-- Grid view: image thumbnails, icon fallback --}}
             <template x-if="layout === 'grid' && rows.length > 0">
@@ -225,14 +199,7 @@
                                 </button>
                                 <span class="min-w-0 flex-1 truncate text-xs text-gray-700 dark:text-gray-300" :title="row.name" x-text="row.name"></span>
                                 <span x-show="row.share" x-cloak title="{{ __('files.shared_badge') }}" class="shrink-0 text-gray-400 dark:text-gray-500"><x-icon name="share" class="h-3.5 w-3.5" /></span>
-                                <div class="relative shrink-0" x-data="{ menu: false, menuStyle: '', toggleMenu(e) { this.menu = ! this.menu; if (! this.menu) return; const r = e.currentTarget.getBoundingClientRect(); const left = Math.max(8, r.right - 176); this.menuStyle = `top: ${r.bottom + 4}px; left: ${left}px;`; this.$nextTick(() => { const h = this.$refs.menu?.offsetHeight ?? 0; if (r.bottom + 4 + h > window.innerHeight - 8 && r.top - h - 4 > 8) this.menuStyle = `top: ${r.top - h - 4}px; left: ${left}px;`; }); } }">
-                                    <button type="button" @click="toggleMenu($event)" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300" :aria-label="@js(__('files.actions'))"><x-icon name="ellipsis" class="h-4 w-4" /></button>
-                                    <template x-teleport="body">
-                                        <div x-ref="menu" x-show="menu" x-cloak @click.outside="menu = false" @scroll.window="menu = false" :style="menuStyle" class="fixed z-[60] w-44 rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] py-1 text-left text-sm shadow-lg">
-                                            @include('files._row_menu')
-                                        </div>
-                                    </template>
-                                </div>
+                                @include('files._row_menu')
                                 </div>
                                 <span class="truncate text-[10px] text-gray-400 dark:text-gray-500" x-text="rowLabel(row)"></span>
                             </div>
@@ -282,7 +249,7 @@
                         </tr>
                     </template>
                     <template x-for="row in rows" :key="row.kind + row.id">
-                        <tr class="cursor-pointer hover:bg-accent/5" x-data="{ menu: false, menuStyle: '', toggleMenu(e) { this.menu = ! this.menu; if (! this.menu) return; const r = e.currentTarget.getBoundingClientRect(); const left = Math.max(8, r.right - 176); this.menuStyle = `top: ${r.bottom + 4}px; left: ${left}px;`; this.$nextTick(() => { const h = this.$refs.menu?.offsetHeight ?? 0; if (r.bottom + 4 + h > window.innerHeight - 8 && r.top - h - 4 > 8) this.menuStyle = `top: ${r.top - h - 4}px; left: ${left}px;`; }); } }"
+                        <tr class="cursor-pointer hover:bg-accent/5"
                             :draggable="renaming === row.id ? 'false' : 'true'"
                             @dragstart.stop="onDragStart($event, row)" @dragend="onDragEnd()"
                             @dragover="if (row.kind === 'folder' && dragItem && !(dragItem.kind === 'folder' && dragItem.id === row.id)) $event.preventDefault()"
@@ -331,16 +298,7 @@
                                     <x-icon-button name="eye" size="lg" x-show="row.kind === 'file'" @click="openFile(row)" title="{{ __('files.preview') }}" aria-label="{{ __('files.preview') }}" />
                                     <x-icon-button name="info" size="lg" @click="openInfo(row)" title="{{ __('files.info') }}" aria-label="{{ __('files.info') }}" />
                                     <x-icon-button name="arrow-down-tray" size="lg" x-show="row.kind === 'file'" @click="download(row)" title="{{ __('files.download') }}" aria-label="{{ __('files.download') }}" />
-                                    <div class="relative inline-block text-left">
-                                        <x-icon-button name="ellipsis" size="lg" @click="toggleMenu($event)" @keydown.escape="menu = false" aria-label="{{ __('files.actions') }}" />
-                                        {{-- Teleported to the body so the table's overflow-x-auto wrapper cannot
-                                             clip the menu (which would hide it and force a scrollbar). --}}
-                                        <template x-teleport="body">
-                                        <div x-ref="menu" x-show="menu" x-cloak @click.outside="menu = false" @keydown.escape.window="menu = false" @scroll.window="menu = false" @resize.window="menu = false" :style="menuStyle" class="fixed z-[60] w-44 rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] py-1 text-left text-sm shadow-lg">
-                                            @include('files._row_menu')
-                                        </div>
-                                        </template>
-                                    </div>
+                                    @include('files._row_menu')
                                 </div>
                             </td>
                         </tr>
@@ -369,9 +327,8 @@
 
     {{-- Move modal --}}
     <template x-teleport="body">
-        <div x-show="moveOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="moveOpen = false">
-            <div class="absolute inset-0 bg-gray-900/40" @click="moveOpen = false"></div>
-            <div class="relative flex max-h-[80vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+        <x-dialog show="moveOpen" close="moveOpen = false" layer="z-[950]">
+            <div class="relative flex max-h-[80vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
                 <h3 class="border-b border-gray-100 dark:border-gray-800 px-6 py-4 text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('files.move_title') }} <span class="text-gray-400 dark:text-gray-500">(<span x-text="moveRefs.length"></span>)</span></h3>
                 <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
                     <label class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent/5">
@@ -390,15 +347,14 @@
                     <x-button variant="primary" @click="applyMove()">{{ __('files.move_here') }}</x-button>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
 
     {{-- Viewer / editor: image, PDF or editable text, decrypted in the browser --}}
     <template x-teleport="body">
-        <div x-show="viewer.open" x-cloak class="fixed inset-0 z-[1050] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeViewer()"
+        <x-dialog show="viewer.open" close="closeViewer()" layer="z-[1050]" shade="bg-gray-900/60"
             @keydown.arrow-left.window="viewerHasGallery && viewerStep(-1)" @keydown.arrow-right.window="viewerHasGallery && viewerStep(1)">
-            <div class="absolute inset-0 bg-gray-900/60" @click="closeViewer()"></div>
-            <div class="relative flex max-h-[92vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+            <div class="relative flex max-h-[92vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
                 <div class="flex items-center justify-between gap-3 border-b border-gray-100 dark:border-gray-800 px-5 py-3">
                     <h3 class="truncate text-base font-semibold text-gray-900 dark:text-gray-100" x-text="viewer.row?.name"></h3>
                     <div class="flex shrink-0 items-center gap-3">
@@ -458,14 +414,13 @@
                     <p x-show="viewer.kind === 'none'" x-cloak class="py-10 text-center text-sm text-gray-500 dark:text-gray-400">{{ __('files.encrypted_no_preview') }}</p>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
 
     {{-- Tags modal --}}
     <template x-teleport="body">
-        <div x-show="tagsOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="tagsOpen = false">
-            <div class="absolute inset-0 bg-gray-900/40" @click="tagsOpen = false"></div>
-            <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
+        <x-dialog show="tagsOpen" close="tagsOpen = false" layer="z-[950]">
+            <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('files.edit_tags') }}</h3>
                 <x-tag-field list="file-tags" :placeholder="__('files.tags_placeholder')" class="mt-4" />
                 <datalist id="file-tags">
@@ -476,14 +431,13 @@
                     <x-button variant="primary" @click="applyTags()">{{ __('files.save') }}</x-button>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
 
     {{-- Versions modal --}}
     <template x-teleport="body">
-        <div x-show="versions.open" x-cloak class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4" role="dialog" aria-modal="true" @keydown.escape.window="versions.open = false">
-            <div class="absolute inset-0 bg-gray-900/40" @click="versions.open = false"></div>
-            <div class="relative my-16 w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+        <x-dialog show="versions.open" close="versions.open = false" layer="z-[950]" position="items-start">
+            <div class="relative my-16 ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
                 <h3 class="border-b border-gray-100 dark:border-gray-800 px-6 py-4 text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('files.versions') }} <span class="text-gray-400 dark:text-gray-500" x-text="versions.row?.name"></span></h3>
                 <div class="max-h-[60vh] overflow-y-auto px-6 py-4">
                     <p x-show="!versions.loading && !versions.list.length" x-cloak class="text-sm text-gray-500 dark:text-gray-400">{{ __('files.versions_none') }}</p>
@@ -506,14 +460,13 @@
                     <x-button variant="secondary" @click="versions.open = false">{{ __('common.close') }}</x-button>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
 
     {{-- Information modal --}}
     <template x-teleport="body">
-        <div x-show="infoOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="infoOpen = false">
-            <div class="absolute inset-0 bg-gray-900/40" @click="infoOpen = false"></div>
-            <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl" x-show="infoRow">
+        <x-dialog show="infoOpen" close="infoOpen = false" layer="z-[950]">
+            <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl" x-show="infoRow">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('files.info_title') }}</h3>
                 <dl class="mt-4 divide-y divide-gray-100 dark:divide-gray-800 text-sm">
                     <div class="flex justify-between gap-4 py-2">
@@ -570,14 +523,13 @@
                     <x-button variant="secondary" @click="infoOpen = false">{{ __('common.close') }}</x-button>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
 
     {{-- Public share link for a file or folder (zero-knowledge; key in the fragment) --}}
     <template x-teleport="body">
-        <div x-show="share.open" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeShare()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="closeShare()"></div>
-            <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
+        <x-dialog show="share.open" close="closeShare()" layer="z-[960]">
+            <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
                 <div class="flex items-start justify-between gap-2">
                     <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('files.share_title') }} <span class="font-normal text-gray-500 dark:text-gray-400" x-text="share.name"></span></h3>
                     <x-icon-button name="x-mark" @click="closeShare()" aria-label="{{ __('gallery.share_close') }}" />
@@ -615,13 +567,12 @@
                     </div>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
 
     {{-- Migrate a Markdown file to a note --}}
     <template x-teleport="body">
-        <div x-show="migrateOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="migrateOpen = false">
-            <div class="absolute inset-0 bg-gray-900/40" @click="migrateOpen = false"></div>
+        <x-dialog show="migrateOpen" close="migrateOpen = false" layer="z-[950]">
             <div class="relative w-full max-w-md rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('files.migrate_title') }}</h3>
                 <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
@@ -636,13 +587,12 @@
                     <x-button variant="primary" @click="applyMigrate()" ::disabled="migrateBusy">{{ __('files.migrate_confirm') }}</x-button>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
 
     {{-- Delete confirm --}}
     <template x-teleport="body">
-        <div x-show="deleteOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="deleteOpen = false">
-            <div class="absolute inset-0 bg-gray-900/40" @click="deleteOpen = false"></div>
+        <x-dialog show="deleteOpen" close="deleteOpen = false" layer="z-[950]">
             <div class="relative w-full max-w-md rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 shadow-xl">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('common.confirm_title') }}</h3>
                 <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
@@ -655,14 +605,12 @@
                     <x-button variant="primary" @click="applyDelete(false)">{{ __('files.move_to_trash') }}</x-button>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     </template>
 
     {{-- New folder modal --}}
     <template x-teleport="body">
-        <div x-show="newFolderModal" x-cloak class="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-4"
-             role="dialog" aria-modal="true" @keydown.escape.window="newFolderModal = false">
-            <div class="fixed inset-0 bg-black/40 backdrop-blur-sm" @click="newFolderModal = false"></div>
+        <x-dialog show="newFolderModal" close="newFolderModal = false" layer="z-[950]" position="items-end sm:items-center" shade="bg-black/40 backdrop-blur-sm">
             <div class="relative w-full max-w-sm rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl space-y-4">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('files.new_folder') }}</h3>
                 <div>
@@ -693,5 +641,5 @@
 
 
     @include('files._shared_dialogs')
-  </div>
+  </x-dialog>
 </x-layouts.app>

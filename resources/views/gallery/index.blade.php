@@ -62,14 +62,7 @@
       </x-slot:actions>
     </x-page-heading>
 
-    <template x-if="state === 'locked'">
-      <div class="mx-auto mt-16 flex max-w-md flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 dark:border-gray-700 p-12 text-center">
-        <div class="flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800"><x-icon name="lock-closed" class="h-7 w-7 text-gray-400" /></div>
-        <p class="mt-4 text-sm text-gray-500 dark:text-gray-400" x-text="$store.vault.configured ? @js(__('vault.unlock_hint')) : @js(__('vault.setup_hint'))"></p>
-        <x-button variant="primary" @click="$dispatch('vault-panel')" class="mt-5"><span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span></x-button>
-      </div>
-    </template>
-    <template x-if="state === 'error'"><p class="mt-8 text-center text-sm text-red-500">{{ __('gallery.load_failed') }}</p></template>
+    <x-vault-state retry="state = 'boot'; load()" />
 
     <div x-show="state === 'ready'" x-cloak class="mt-6 flex gap-6">
       {{-- Sidebar --}}
@@ -177,11 +170,7 @@
         <div x-show="view === 'library'">
           {{-- Search (metadata + CLIP content, all client-side) --}}
           <div class="relative mb-4" x-show="libraryPhotos.length || isSearching">
-            <x-icon name="magnifying-glass" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            <input type="search" x-model="query" @input="runSearch()" placeholder="{{ __('gallery.search_placeholder') }}"
-                class="w-full rounded-lg border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] py-2 pl-9 pr-9 text-sm shadow-sm focus:border-accent focus:ring-accent">
-            <button type="button" x-show="query" @click="clearSearch()" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"><x-icon name="x-mark" class="h-4 w-4" /></button>
-            <x-icon name="arrow-path" x-show="searching" x-cloak class="absolute right-9 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-gray-400" />
+            <x-search-field x-model="query" @input="runSearch()" :placeholder="__('gallery.search_placeholder')" class="w-full" busy="searching" />
           </div>
 
           <div x-cloak x-show="query.trim() && libraryPhotos.length" class="mb-4 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
@@ -310,10 +299,7 @@
         <div x-show="view === 'trash'">
           <div class="mb-4 flex items-center justify-between gap-3">
             <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.trash') }} <span class="ml-1 text-sm font-normal tabular-nums text-gray-400" x-text="trashCount()"></span></h2>
-            <button type="button" x-show="trashCount()" @click="emptyTrash()"
-                class="inline-flex items-center gap-1.5 rounded-lg bg-red-500 px-3 py-1.5 text-sm font-medium text-white shadow-sm transition hover:bg-red-600">
-              <x-icon name="trash" class="h-4 w-4" />{{ __('gallery.empty_trash') }}
-            </button>
+            <x-button variant="danger" size="sm" icon="trash" class="shrink-0" x-show="trashCount()" @click="emptyTrash()">{{ __('gallery.empty_trash') }}</x-button>
           </div>
           <template x-if="! trashCount()"><x-empty-state class="mt-10">{{ __('gallery.trash_empty') }}</x-empty-state></template>
           <div class="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6">
@@ -682,8 +668,7 @@
     <x-upload-tray :gallery="true" />
 
     {{-- Viewer with info panel --}}
-    <div x-show="viewer.open" x-cloak @keydown.escape.window="if (!loc.open) closeViewer()"
-        class="fixed inset-0 z-[950] flex bg-black/90" @click.self="closeViewer()">
+    <x-media-viewer>
       <button type="button" @click="closeViewer()" class="absolute right-4 top-4 z-10 text-white/70 hover:text-white"><x-icon name="x-mark" class="h-7 w-7" /></button>
       <div class="flex flex-1 items-center justify-center p-4" x-ref="vstage" @resize.window="_fitViewer()" @click.self="closeViewer()">
         <template x-if="viewer.kind === 'loading'"><x-icon name="arrow-path" class="h-8 w-8 animate-spin text-white/60" /></template>
@@ -806,12 +791,11 @@
         <a x-show="viewer.photo?.lat != null && viewer.photo?.lng != null" class="block mt-1 text-right text-xs text-gray-500 underline"
            href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
       </aside>
-    </div>
+    </x-media-viewer>
 
     {{-- Public album share link (zero-knowledge; the key lives in the URL fragment) --}}
-    <div x-show="share.open" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeShare()">
-      <div class="absolute inset-0 bg-black/60" @click="closeShare()"></div>
-      <div class="relative w-full w-[50vw] max-w-[50vw] rounded-xl bg-white dark:bg-gray-900 p-5 shadow-xl">
+    <x-dialog show="share.open" close="closeShare()" layer="z-[960]" shade="bg-black/60">
+      <div class="relative ll-dialog-wide rounded-xl bg-white dark:bg-gray-900 p-5 shadow-xl">
         <div class="flex items-start justify-between gap-2">
           <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.share_album') }}</h3>
           <button type="button" @click="closeShare()" class="rounded-lg p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"><x-icon name="x-mark" class="h-5 w-5" /></button>
@@ -855,18 +839,16 @@
           </div>
         </div>
       </div>
-    </div>
+    </x-dialog>
 
     {{-- Location picker (Leaflet): click the map to set the photo's place --}}
-    <div x-show="loc.open" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeLocPicker()">
-      <div class="absolute inset-0 bg-black/60" @click="closeLocPicker()"></div>
+    <x-dialog show="loc.open" close="closeLocPicker()" layer="z-[960]" shade="bg-black/60">
       <div class="relative w-full max-w-4xl max-h-[92dvh] overflow-y-auto rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
         <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.edit_location') }}</h3>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.location_hint') }}</p>
         <div class="relative z-[1100] mt-3">
           <form @submit.prevent="geoSearch()" class="flex gap-2">
-            <input type="search" x-model="geoQuery" placeholder="{{ __('gallery.search_place') }}"
-                class="w-full rounded-lg border border-gray-200 dark:border-gray-700 dark:bg-gray-800 px-3 py-1.5 text-sm text-gray-700 dark:text-gray-300">
+            <x-search-field x-model="geoQuery" :placeholder="__('gallery.search_place')" class="w-full" />
             <button type="submit" :disabled="geoBusy || ! geoQuery.trim()" class="inline-flex shrink-0 items-center rounded-lg bg-gray-100 dark:bg-gray-800 px-3 py-1.5 text-sm text-gray-700 dark:text-gray-300 disabled:opacity-40"><x-icon name="magnifying-glass" class="h-4 w-4" /></button>
           </form>
           <div x-show="geoResults.length" x-cloak class="absolute z-[1101] mt-1 max-h-52 w-full overflow-y-auto rounded-lg border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-1 shadow-lg">
@@ -889,11 +871,10 @@
           </div>
         </div>
       </div>
-    </div>
+    </x-dialog>
 
     <!-- Bulk date/time picker -->
-    <div x-show="dateModal" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeBulkDate()">
-      <div class="absolute inset-0 bg-black/60" @click="closeBulkDate()"></div>
+    <x-dialog show="dateModal" close="closeBulkDate()" layer="z-[960]" shade="bg-black/60">
       <div class="relative w-full max-w-sm rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
         <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.bulk_date') }}</h3>
         <input type="datetime-local" x-model="bulkDate" class="mt-3 w-full rounded-lg border border-gray-200 dark:border-gray-700 dark:bg-gray-800 px-3 py-2 text-sm text-gray-700 dark:text-gray-300">
@@ -902,13 +883,12 @@
           <x-button type="button" @click="bulkApplyDate()">{{ __('common.save') }}</x-button>
         </div>
       </div>
-    </div>
+    </x-dialog>
 
     {{-- Merge people: pick another person to fold into the current one --}}
     {{-- Add the selected photos to an album --}}
-    <div x-show="albumPicker" x-cloak class="fixed inset-0 z-[965] flex items-center justify-center p-4" @keydown.escape.window="albumPicker = false">
-      <div class="absolute inset-0 bg-black/60" @click="albumPicker = false"></div>
-      <div class="relative w-full w-[50vw] max-w-[50vw] rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
+    <x-dialog show="albumPicker" close="albumPicker = false" layer="z-[965]" shade="bg-black/60">
+      <div class="relative ll-dialog-wide rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
         <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.add_to_album') }}</h3>
         <p x-show="! albums.length" x-cloak class="mt-3 text-sm text-gray-500 dark:text-gray-400">{{ __('gallery.no_albums') }}</p>
         <div class="mt-3 max-h-72 space-y-1 overflow-y-auto">
@@ -925,15 +905,14 @@
           <x-button variant="secondary" type="button" @click="albumPicker = false">{{ __('common.cancel') }}</x-button>
         </div>
       </div>
-    </div>
+    </x-dialog>
 
     {{-- Assign a manually tagged face to a person (existing or new) --}}
-    <div x-show="assignPicker" x-cloak class="fixed inset-0 z-[975] flex items-center justify-center p-4" @keydown.escape.window="closeAssign()">
-      <div class="absolute inset-0 bg-black/60" @click="closeAssign()"></div>
-      <div class="relative w-full w-[50vw] max-w-[50vw] rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
+    <x-dialog show="assignPicker" close="closeAssign()" layer="z-[975]" shade="bg-black/60">
+      <div class="relative ll-dialog-wide rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
         <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.assign_heading') }}</h3>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.assign_hint') }}</p>
-        <input type="search" x-model="assignQuery" placeholder="{{ __('gallery.person_name') }}" class="mt-3 w-full rounded-md border-gray-200 dark:border-gray-700 dark:bg-gray-800 text-sm shadow-sm focus:border-accent focus:ring-accent">
+        <x-search-field x-model="assignQuery" :placeholder="__('gallery.person_name')" class="w-full mt-3" />
         <button type="button" x-show="assignQuery.trim().length" x-cloak @click="assignToNew()" class="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-gray-900 dark:bg-gray-100 px-3 py-1.5 text-sm font-medium text-white dark:text-gray-900 hover:bg-gray-800 dark:hover:bg-white">
           <x-icon name="user-plus" class="h-4 w-4" /><span x-text="'{{ __('gallery.assign_new') }}: ' + assignQuery.trim()"></span>
         </button>
@@ -953,14 +932,13 @@
           <x-button variant="secondary" type="button" @click="closeAssign()">{{ __('common.cancel') }}</x-button>
         </div>
       </div>
-    </div>
+    </x-dialog>
 
-    <div x-show="mergePicker" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeMergePicker()">
-      <div class="absolute inset-0 bg-black/60" @click="closeMergePicker()"></div>
-      <div class="relative w-full w-[50vw] max-w-[50vw] rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
+    <x-dialog show="mergePicker" close="closeMergePicker()" layer="z-[960]" shade="bg-black/60">
+      <div class="relative ll-dialog-wide rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
         <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.merge_heading') }}</h3>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.merge_hint') }}</p>
-        <input type="search" x-model="mergeQuery" placeholder="{{ __('gallery.person_name') }}" class="mt-3 w-full rounded-md border-gray-200 dark:border-gray-700 dark:bg-gray-800 text-sm shadow-sm focus:border-accent focus:ring-accent">
+        <x-search-field x-model="mergeQuery" :placeholder="__('gallery.person_name')" class="w-full mt-3" />
         <p x-show="! mergeCandidates().length" x-cloak class="mt-3 text-sm text-gray-500 dark:text-gray-400">{{ __('gallery.merge_none') }}</p>
         <div class="mt-3 grid max-h-80 grid-cols-3 gap-3 overflow-y-auto sm:grid-cols-4">
           <template x-for="pp in mergeCandidates()" :key="pp.id">
@@ -979,12 +957,11 @@
           <x-button variant="secondary" type="button" @click="closeMergePicker()">{{ __('common.cancel') }}</x-button>
         </div>
       </div>
-    </div>
+    </x-dialog>
 
     {{-- Reassign a photo's face to another person --}}
-    <div x-show="reassignFor" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeReassign()">
-      <div class="absolute inset-0 bg-black/60" @click="closeReassign()"></div>
-      <div class="relative w-full w-[50vw] max-w-[50vw] rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
+    <x-dialog show="reassignFor" close="closeReassign()" layer="z-[960]" shade="bg-black/60">
+      <div class="relative ll-dialog-wide rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
         <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.reassign_heading') }}</h3>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.reassign_hint') }}</p>
         <p x-show="! mergeCandidates().length" x-cloak class="mt-3 text-sm text-gray-500 dark:text-gray-400">{{ __('gallery.merge_none') }}</p>
@@ -1005,15 +982,14 @@
           <x-button variant="secondary" type="button" @click="closeReassign()">{{ __('common.cancel') }}</x-button>
         </div>
       </div>
-    </div>
+    </x-dialog>
 
     {{-- Link a person to a contact (loads the /store manifest lazily) --}}
-    <div x-show="linkPicker" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeLinkPicker()">
-      <div class="absolute inset-0 bg-black/60" @click="closeLinkPicker()"></div>
-      <div class="relative w-full w-[50vw] max-w-[50vw] rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
+    <x-dialog show="linkPicker" close="closeLinkPicker()" layer="z-[960]" shade="bg-black/60">
+      <div class="relative ll-dialog-wide rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
         <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.link_heading') }}</h3>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.link_hint') }}</p>
-        <input type="search" x-model="linkQuery" placeholder="{{ __('contacts.search') }}" class="mt-3 w-full rounded-md border-gray-200 dark:border-gray-700 dark:bg-gray-800 text-sm shadow-sm focus:border-accent focus:ring-accent">
+        <x-search-field x-model="linkQuery" :placeholder="__('contacts.search')" class="w-full mt-3" />
         <p x-show="! linkSuggestions().length" x-cloak class="mt-3 text-sm text-gray-500 dark:text-gray-400">{{ __('gallery.link_none') }}</p>
         <div class="mt-3 max-h-80 divide-y divide-gray-100 dark:divide-gray-800 overflow-y-auto">
           <template x-for="c in linkSuggestions()" :key="c.id">
@@ -1027,12 +1003,11 @@
           <x-button variant="secondary" type="button" @click="closeLinkPicker()">{{ __('common.cancel') }}</x-button>
         </div>
       </div>
-    </div>
+    </x-dialog>
 
     {{-- After linking: choose which of the person's photos becomes the contact avatar (then crop) --}}
-    <div x-show="avatarChoose" x-cloak class="fixed inset-0 z-[970] flex items-center justify-center p-4" @keydown.escape.window="closeAvatarChoose()">
-      <div class="absolute inset-0 bg-black/60" @click="closeAvatarChoose()"></div>
-      <div class="relative w-full w-[50vw] max-w-[50vw] rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
+    <x-dialog show="avatarChoose" close="closeAvatarChoose()" layer="z-[970]" shade="bg-black/60">
+      <div class="relative ll-dialog-wide rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
         <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.link_choose_photo') }}</h3>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.link_choose_hint') }}</p>
         <div class="mt-3 grid max-h-80 grid-cols-3 gap-3 overflow-y-auto sm:grid-cols-4">
@@ -1046,6 +1021,6 @@
           <x-button variant="secondary" type="button" @click="closeAvatarChoose()">{{ __('gallery.link_skip_photo') }}</x-button>
         </div>
       </div>
-    </div>
+    </x-dialog>
   </div>
 </x-layouts.app>

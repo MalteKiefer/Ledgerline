@@ -134,13 +134,13 @@
                                 </form>
                                 @if ($u->two_factor_confirmed_at)
                                     <form method="POST" action="{{ route('settings.users.reset2fa', $u) }}"
-                                          x-on:submit="if (! confirm(@js(__('settings.users_2fa_reset_confirm')))) $event.preventDefault()">
+                                          data-confirm="{{ __('settings.users_2fa_reset_confirm') }}">
                                         @csrf
                                         <x-action-menu-item icon="shield" type="submit">{{ __('settings.users_2fa_reset') }}</x-action-menu-item>
                                     </form>
                                 @endif
                                 <form method="POST" action="{{ route('settings.users.destroy', $u) }}"
-                                      x-on:submit="if (! confirm(@js(__('settings.users_delete_confirm')))) $event.preventDefault()">
+                                      data-confirm="{{ __('settings.users_delete_confirm') }}">
                                     @csrf @method('DELETE')
                                     <x-action-menu-item icon="trash" danger type="submit">{{ __('settings.users_delete') }}</x-action-menu-item>
                                 </form>

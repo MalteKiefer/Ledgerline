@@ -78,9 +78,13 @@ export function zkModule(cfg) {
         },
 
         async _initZk() {
-            await this._bootAssign();
+            const boot = async () => {
+                try { await this._bootAssign(); }
+                catch { this.state = this.$store.vault.unlocked ? 'error' : 'locked'; }
+            };
+            await boot();
             this.$watch('$store.vault.unlocked', async (on) => {
-                if (on && this.state !== 'ready') await this._bootAssign();
+                if (on && this.state !== 'ready') await boot();
                 if (! on) {
                     this.state = 'locked';
                     this.query = this.activeTag = this.tagDraft = this.tagsValue = '';

@@ -71,15 +71,7 @@
     {{-- Zero-knowledge gate: secrets decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
 
-    <template x-if="state === 'locked'">
-        <div class="mx-auto mt-16 max-w-md ll-card !p-8 text-center">
-            <x-icon name="lock-closed" class="mx-auto h-8 w-8 text-gray-400" />
-            <p class="mt-3 text-sm text-gray-600 dark:text-gray-400" x-text="$store.vault.configured ? @js(__('vault.unlock_hint')) : @js(__('vault.setup_hint'))"></p>
-            <x-button variant="primary" icon="lock-open" @click="$dispatch('vault-panel')" class="mt-5">
-                <span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span>
-            </x-button>
-        </div>
-    </template>
+    <x-vault-state />
 
     <template x-if="state === 'ready'">
       <div>
@@ -207,8 +199,7 @@
             <div class="p-3">
               <div class="mb-2 flex items-center gap-2">
                 <div class="relative min-w-0 flex-1">
-                  <x-icon name="magnifying-glass" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                  <input type="search" x-model="query" placeholder="{{ __('passwords.search') }}" class="w-full rounded-lg border-gray-200 bg-gray-50 py-2 pl-9 pr-3 text-sm focus:border-gray-400 focus:bg-white focus:ring-0 dark:border-gray-700 dark:bg-gray-800 dark:focus:bg-gray-900">
+                  <x-search-field x-model="query" :placeholder="__('passwords.search')" class="w-full" />
                 </div>
                 <select x-show="view === 'list'" x-model="filterType" title="{{ __('passwords.filter_type') }}" class="shrink-0 rounded-lg border-gray-200 bg-gray-50 py-2 pl-2 pr-7 text-sm focus:border-accent focus:ring-accent dark:border-gray-700 dark:bg-gray-800">
                   <option value="">{{ __('passwords.all') }}</option>
@@ -223,7 +214,7 @@
               {{-- Trash view header: count + empty-trash --}}
               <div x-show="view === 'trash'" x-cloak class="mb-2 flex items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-2">
                 <span class="text-xs text-gray-500 dark:text-gray-400"><span x-text="trashCount"></span> {{ __('passwords.trash') }}</span>
-                <button type="button" x-show="trashCount" @click="emptyTrash()" class="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-red-300 dark:border-red-800 px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-500/10"><x-icon name="trash" class="h-3.5 w-3.5" />{{ __('passwords.empty_trash') }}</button>
+                <x-button variant="danger" size="sm" icon="trash" class="shrink-0" x-show="trashCount" @click="emptyTrash()">{{ __('passwords.empty_trash') }}</x-button>
               </div>
               {{-- Read-only notice for shared vaults --}}
               <x-alert variant="info" x-show="isSharedVault(filterFolder) && sharedVaultRole(filterFolder) === 'read'" x-cloak class="mb-2 flex items-center gap-2 text-xs">
@@ -270,7 +261,7 @@
                 </div>
               </div>
               <div class="max-h-[70vh] overflow-y-auto">
-                <template x-if="! filtered.length"><p class="px-2 py-6 text-center text-sm text-gray-400">{{ __('passwords.empty') }}</p></template>
+                <template x-if="! filtered.length"><x-list-empty filtered="query.trim() || filterType || filterFolder || filterTag" :message="__('passwords.empty')" class="px-4 py-8" /></template>
                 <template x-for="x in filtered" :key="x.id">
                   <div class="group flex items-center gap-1.5 rounded-lg pl-1.5 pr-2" :class="(isSelected(x.id) || (current && current.id === x.id)) ? 'bg-accent/10 text-accent' : 'hover:bg-accent/5'"
                        draggable="true"
@@ -651,40 +642,14 @@
         </div>
 
         {{-- Share vault dialog (manager only) --}}
-        <div x-show="shareDialog.open" x-cloak class="fixed inset-0 z-[961] flex items-center justify-center p-4" @keydown.escape.window="closeShareDialog()">
-          <div class="absolute inset-0 bg-gray-900/50" @click="closeShareDialog()"></div>
-          <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
+        <x-dialog show="shareDialog.open" close="closeShareDialog()" layer="z-[961]">
+          <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
             <div class="flex items-center justify-between">
               <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('passwords.share_vault') }}</h3>
               <button type="button" @click="closeShareDialog()" class="rounded p-1 text-gray-400 hover:bg-accent/5"><x-icon name="x-mark" class="h-5 w-5" /></button>
             </div>
             <div class="mt-4 space-y-3">
-              <div>
-                <label class="block text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('passwords.recipient_identifier') }}</label>
-                <div class="mt-1 flex items-center gap-2">
-                  <input type="text" x-model="shareDialog.identifier" @keydown.enter="lookUpRecipient()" placeholder="{{ __('passwords.recipient_identifier') }}" class="block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm focus:border-accent focus:ring-accent">
-                  <x-button variant="primary" @click="lookUpRecipient()" ::disabled="shareDialog.lookingUp || ! shareDialog.identifier.trim()" class="shrink-0" x-text="shareDialog.lookingUp ? '…' : '{{ __('passwords.look_up') }}'" />
-                </div>
-              </div>
-              <template x-if="shareDialog.resolved && shareDialog.fingerprintStatus !== 'changed'">
-                <div class="space-y-3">
-                  <div class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 text-xs">
-                    <p class="font-medium text-gray-500 dark:text-gray-400">{{ __('passwords.fingerprint') }}</p>
-                    <p class="mt-1 break-all font-mono text-gray-900 dark:text-gray-100" x-text="shareDialog.resolved && shareDialog.resolved.fingerprint"></p>
-                    <p x-show="shareDialog.fingerprintStatus === 'new'" class="mt-1 text-amber-600 dark:text-amber-400">{{ __('passwords.fingerprint_verify') }}</p>
-                    <p x-show="shareDialog.fingerprintStatus === 'verified'" class="mt-1 flex items-center gap-1 text-green-600 dark:text-green-400"><x-icon name="check-circle" class="h-3.5 w-3.5" /><span>{{ __('passwords.role_manage') !== '' ? '' : '' }}Verified</span></p>
-                  </div>
-                  <div>
-                    <label class="block text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('passwords.recipient') }}</label>
-                    <select x-model="shareDialog.role" class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm focus:border-accent focus:ring-accent">
-                      <option value="read">{{ __('passwords.role_read') }}</option>
-                      <option value="edit">{{ __('passwords.role_edit') }}</option>
-                      <option value="manage">{{ __('passwords.role_manage') }}</option>
-                    </select>
-                  </div>
-                </div>
-              </template>
-              <p x-show="shareDialog.notice" x-cloak class="rounded-lg bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" x-text="shareDialog.notice"></p>
+              <x-share-recipient />
             </div>
             <div class="mt-5 flex justify-end gap-2">
               <button type="button" @click="closeShareDialog()" class="rounded-md px-4 py-2 text-sm font-medium text-gray-500 hover:bg-accent/5">{{ __('passwords.cancel') }}</button>
@@ -693,12 +658,11 @@
               </x-button>
             </div>
           </div>
-        </div>
+        </x-dialog>
 
         {{-- Password generator modal --}}
-        <div x-show="gen.open" x-cloak class="fixed inset-0 z-[961] flex items-center justify-center p-4" @keydown.escape.window="gen.open = false">
-          <div class="absolute inset-0 bg-gray-900/50" @click="gen.open = false"></div>
-          <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
+        <x-dialog show="gen.open" close="gen.open = false" layer="z-[961]">
+          <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('passwords.generate') }}</h3>
 
             {{-- Live preview --}}
@@ -769,12 +733,11 @@
               <x-button variant="primary" @click="applyGen()" x-text="gen.target ? '{{ __('passwords.generate_apply') }}' : '{{ __('passwords.copy') }}'" />
             </div>
           </div>
-        </div>
+        </x-dialog>
 
         {{-- Import modal --}}
-        <div x-show="importOpen" x-cloak class="fixed inset-0 z-[961] flex items-center justify-center p-4" @keydown.escape.window="importOpen = false">
-          <div class="absolute inset-0 bg-gray-900/50" @click="importOpen = false"></div>
-          <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
+        <x-dialog show="importOpen" close="importOpen = false" layer="z-[961]">
+          <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
             <div class="flex items-center justify-between"><h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('passwords.import') }}</h3><button type="button" @click="importOpen = false" class="rounded p-1 text-gray-400 hover:bg-accent/5"><x-icon name="x-mark" class="h-5 w-5" /></button></div>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('passwords.import_intro') }}</p>
             <label class="mt-4 block text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('passwords.import_format') }}
@@ -805,12 +768,11 @@
               <button type="button" @click="importOpen = false" class="rounded-md px-4 py-2 text-sm font-medium text-gray-500 hover:bg-accent/5">{{ __('passwords.close') }}</button>
             </div>
           </div>
-        </div>
+        </x-dialog>
 
         {{-- Export modal --}}
-        <div x-show="exportOpen" x-cloak class="fixed inset-0 z-[961] flex items-center justify-center p-4" @keydown.escape.window="_closeExport()">
-          <div class="absolute inset-0 bg-gray-900/50" @click="_closeExport()"></div>
-          <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
+        <x-dialog show="exportOpen" close="_closeExport()" layer="z-[961]">
+          <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
             <div class="flex items-center justify-between">
               <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('passwords.export') }}</h3>
               <button type="button" @click="_closeExport()" class="rounded p-1 text-gray-400 hover:bg-accent/5"><x-icon name="x-mark" class="h-5 w-5" /></button>
@@ -852,11 +814,10 @@
               <button type="button" @click="_closeExport()" class="rounded-md px-4 py-2 text-sm font-medium text-gray-500 hover:bg-accent/5">{{ __('passwords.close') }}</button>
             </div>
           </div>
-        </div>
+        </x-dialog>
 
         {{-- Reset password manager (destructive, type-to-confirm) --}}
-        <div x-show="resetOpen" x-cloak class="fixed inset-0 z-[962] flex items-center justify-center p-4" @keydown.escape.window="_closeReset()">
-          <div class="absolute inset-0 bg-gray-900/50" @click="_closeReset()"></div>
+        <x-dialog show="resetOpen" close="_closeReset()" layer="z-[962]">
           <div class="relative w-full max-w-md rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
             <div class="flex items-center justify-between">
               <h3 class="text-base font-semibold text-red-600 dark:text-red-400">{{ __('passwords.reset_title') }}</h3>
@@ -876,11 +837,10 @@
               </button>
             </div>
           </div>
-        </div>
+        </x-dialog>
 
         {{-- Large-type view (readable, colour-coded, mono) --}}
-        <div x-show="bigType.open" x-cloak class="fixed inset-0 z-[970] flex items-center justify-center p-6" @keydown.escape.window="closeBig()" @click="closeBig()">
-          <div class="absolute inset-0 bg-white/95 dark:bg-gray-950/95"></div>
+        <x-dialog show="bigType.open" close="closeBig()" shade="bg-white/95 dark:bg-gray-950/95" :aria-label="__('passwords.large_type')">
           <div class="relative w-full max-w-3xl text-center" @click.stop>
             <p class="mb-6 text-xs uppercase tracking-wide text-gray-400">{{ __('passwords.large_type') }}</p>
             <p class="break-all font-mono text-4xl leading-relaxed tracking-widest sm:text-5xl">
@@ -888,12 +848,12 @@
             </p>
             <x-button variant="primary" @click="closeBig()" class="mt-8">{{ __('passwords.close') }}</x-button>
           </div>
-        </div>
+        </x-dialog>
 
         {{-- Manage vault members panel --}}
         <template x-if="managingVaultId !== null">
-          <div class="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="managingVaultId = null">
-            <div class="w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="managingVaultId !== null" close="managingVaultId = null">
+            <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <div class="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 px-5 py-4">
                 <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">{{ __('passwords.manage_members') }}</h2>
                 <button type="button" @click="managingVaultId = null" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"><x-icon name="x-mark" class="h-5 w-5" /></button>
@@ -942,7 +902,7 @@
                 <button type="button" @click="managingVaultId = null" class="rounded-md px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800">{{ __('passwords.close') }}</button>
               </div>
             </div>
-          </div>
+          </x-dialog>
         </template>
       </div>
     </template>

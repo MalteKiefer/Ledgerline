@@ -92,20 +92,7 @@
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
 
 
-    <template x-if="state === 'locked'">
-      <div class="mx-auto mt-16 max-w-md ll-card !p-8 text-center">
-        <x-icon name="lock-closed" class="mx-auto h-8 w-8 text-gray-400" />
-        <p class="mt-3 text-sm text-gray-600 dark:text-gray-400"
-           x-text="$store.vault.configured ? @js(__('vault.unlock_hint')) : @js(__('vault.setup_hint'))"></p>
-        <x-button variant="primary" class="mt-5" icon="lock-open" @click="$dispatch('vault-panel')">
-          <span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span>
-        </x-button>
-      </div>
-    </template>
-
-    <template x-if="state === 'error'">
-      <p class="mx-auto mt-16 max-w-md rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950 p-6 text-center text-sm text-red-700 dark:text-red-300">{{ __('invoices.save_failed') }}</p>
-    </template>
+    <x-vault-state />
 
     <template x-if="state === 'ready'">
       <div>
@@ -246,7 +233,7 @@
             <span class="rounded-xl bg-white/90 px-4 py-2 text-sm font-medium text-accent shadow dark:bg-[#1c1c1e]/90">{{ __('invoices.receipts_drop_hint') }}</span>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <input type="search" x-model.debounce.200ms="receiptQuery" @input="recPage = 1" placeholder="{{ __('invoices.receipts_search') }}" class="w-full max-w-xs rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
+            <x-search-field x-model.debounce.200ms="receiptQuery" @input="recPage = 1" :placeholder="__('invoices.receipts_search')" class="w-full max-w-xs" />
             <div class="flex items-center gap-3">
               <p class="text-xs text-gray-400 dark:text-gray-500" x-text="'{{ __('invoices.receipts_count') }}'.replace(':n', allReceipts.length)"></p>
               <button type="button" @click="showReceiptTrash = ! showReceiptTrash" class="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium transition-colors" :class="showReceiptTrash ? 'bg-accent/10 text-accent' : 'text-gray-500 hover:bg-black/[0.04] dark:hover:bg-white/10'">
@@ -271,9 +258,8 @@
           </div>
 
           {{-- Assignment: receipts that could not be auto-matched by amount --}}
-          <div x-show="receiptAssign.length" x-cloak class="fixed inset-0 z-[1130] flex items-center justify-center p-4" role="dialog" aria-modal="true">
-            <div class="absolute inset-0 bg-gray-900/50"></div>
-            <div class="relative flex h-[80vh] max-h-[80vh] w-full max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="receiptAssign.length" layer="z-[1130]">
+            <div class="relative flex h-[80vh] max-h-[80vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <template x-if="receiptAssign.length">
                 <div class="flex min-h-0 flex-1 flex-col">
                   <div class="border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
@@ -301,7 +287,7 @@
                     {{-- Candidate bookings: sticky search on top, then amount-matches OR search results --}}
                     <div class="flex min-h-0 flex-1 flex-col md:w-1/2">
                       <div class="border-b border-black/[0.06] dark:border-white/10 p-2">
-                        <input type="search" x-model.debounce.200ms="assignQuery" placeholder="{{ __('invoices.assign_search_ph') }}" class="w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
+                        <x-search-field x-model.debounce.200ms="assignQuery" :placeholder="__('invoices.assign_search_ph')" class="w-full" />
                       </div>
                       <div class="min-h-0 flex-1 overflow-auto px-2 py-2">
                         {{-- No query → amount matches (auto-suggested by the receipt total) --}}
@@ -345,7 +331,7 @@
                 </div>
               </template>
             </div>
-          </div>
+          </x-dialog>
 
           {{-- Receipt trash bin --}}
           <template x-if="showReceiptTrash">
@@ -400,39 +386,25 @@
           </template>
 
           {{-- Receipt document detail (metadata, link, notes, tags, category, contact) --}}
-          <div x-show="receiptDoc" x-cloak class="fixed inset-0 z-[1120] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeReceiptDoc()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="closeReceiptDoc()"></div>
-            <div class="relative flex h-[75vh] max-h-[75vh] w-full max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="receiptDoc" close="closeReceiptDoc()" layer="z-[1120]">
+            <div class="relative flex h-[75vh] max-h-[75vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <template x-if="receiptDoc">
                 <div class="flex min-h-0 flex-1 flex-col">
                   <div class="flex items-center gap-2.5 border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
                     <span class="ll-chip h-8 w-8 rounded-xl shrink-0" :style="{ background: receiptDoc.r.kind === 'invoice' ? '#7066f5' : '#3fae9f' }"><x-icon name="document" class="h-4.5 w-4.5 text-white" /></span>
-                    <p class="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900 dark:text-gray-100" x-text="receiptDoc.r.name || '{{ __('invoices.receipt') }}'"></p>
+                    <h3 class="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900 dark:text-gray-100" x-text="receiptDoc.r.name || '{{ __('invoices.receipt') }}'"></h3>
                     {{-- Actions in a 3-dot menu next to the title --}}
-                    <div class="relative shrink-0" x-data="{ menu: false }" @keydown.escape.window="menu = false">
-                      <x-icon-button name="ellipsis" tone="gray" size="sm" @click="menu = ! menu" title="{{ __('invoices.receipt_actions') }}" aria-label="{{ __('invoices.receipt_actions') }}" ::aria-expanded="menu" />
-                      <div x-show="menu" x-cloak @click.outside="menu = false" class="absolute right-0 z-30 mt-1 w-52 overflow-hidden rounded-xl border border-black/[0.08] dark:border-white/10 bg-white dark:bg-[#1c1c1e] py-1 shadow-xl">
-                        <button type="button" @click="menu = false; openReceipt(receiptDoc.r)" class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-accent/5 hover:text-accent">
-                          <x-icon name="arrow-up-right" class="h-4 w-4" />{{ __('invoices.receipt_open_tab') }}
-                        </button>
-                        <button type="button" x-show="receiptDoc.r.blob" @click="menu = false; exportReceipt(receiptDoc.r)" class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-accent/5 hover:text-accent">
-                          <x-icon name="arrow-down-tray" class="h-4 w-4" />{{ __('common.paperless_export.label') }}
-                        </button>
-                        <button type="button" @click="menu = false; renameReceiptDoc()" class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-accent/5 hover:text-accent">
-                          <x-icon name="pencil" class="h-4 w-4" />{{ __('invoices.receipt_rename') }}
-                        </button>
+                    <x-action-menu :aria-label="__('invoices.receipt_actions')">
+                        <x-action-menu-item icon="arrow-up-right" @click="openReceipt(receiptDoc.r)">{{ __('invoices.receipt_open_tab') }}</x-action-menu-item>
+                        <x-action-menu-item icon="arrow-down-tray" x-show="receiptDoc.r.blob" @click="exportReceipt(receiptDoc.r)">{{ __('common.paperless_export.label') }}</x-action-menu-item>
+                        <x-action-menu-item icon="pencil" @click="renameReceiptDoc()">{{ __('invoices.receipt_rename') }}</x-action-menu-item>
                         <template x-if="receiptDoc.r.kind !== 'invoice'">
-                          <button type="button" @click="menu = false; reanalyzeReceipt(receiptDoc)" class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-accent/5 hover:text-accent">
-                            <x-icon name="arrow-path" class="h-4 w-4" />{{ __('invoices.receipt_reanalyze') }}
-                          </button>
+                          <x-action-menu-item icon="arrow-path" @click="reanalyzeReceipt(receiptDoc)">{{ __('invoices.receipt_reanalyze') }}</x-action-menu-item>
                         </template>
                         <template x-if="! receiptDoc.r.locked">
-                          <button type="button" @click="menu = false; deleteReceiptDoc()" class="flex w-full items-center gap-2.5 border-t border-black/[0.06] dark:border-white/10 px-3 py-2 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-500/10">
-                            <x-icon name="trash" class="h-4 w-4" />{{ __('common.delete') }}
-                          </button>
+                          <x-action-menu-item icon="trash" danger @click="deleteReceiptDoc()">{{ __('common.delete') }}</x-action-menu-item>
                         </template>
-                      </div>
-                    </div>
+                    </x-action-menu>
                     <x-icon-button name="x-mark" tone="gray" size="sm" @click="closeReceiptDoc()" :aria-label="__('common.close')" />
                   </div>
                   {{-- Two-pane: document preview | info sidebar --}}
@@ -461,7 +433,7 @@
                       </button>
                       <template x-if="receiptRelink">
                         <div class="mt-2">
-                          <input type="search" x-model.debounce.200ms="relinkQuery" placeholder="{{ __('invoices.receipt_relink_search') }}" class="w-full rounded-lg border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
+                          <x-search-field x-model.debounce.200ms="relinkQuery" :placeholder="__('invoices.receipt_relink_search')" class="w-full" />
                           <div class="mt-1 max-h-40 overflow-auto rounded-lg border border-black/[0.06] dark:border-white/10">
                             <template x-for="cand in relinkCandidates" :key="cand.id">
                               <button type="button" @click="relinkReceiptTo(cand)" class="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-accent/5">
@@ -517,7 +489,7 @@
                       </template>
                       <template x-if="! (receiptDoc.r.contactId || receiptDoc.r.partnerId)">
                         <div class="relative">
-                          <input type="search" x-model="receiptDoc.r.partnerQuery" @focus="open = true" placeholder="{{ __('invoices.receipt_partner_ph') }}" class="w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
+                          <x-search-field x-model="receiptDoc.r.partnerQuery" @focus="open = true" :placeholder="__('invoices.receipt_partner_ph')" class="w-full" />
                           <div x-show="open && partnerOptions().length" @click.outside="open = false" class="absolute z-10 mt-1 max-h-48 w-full overflow-auto rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-lg">
                             <template x-for="o in partnerOptions()" :key="o.kind + o.id">
                               <button type="button" @click="setReceiptPartner(o); open = false" class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-200 hover:bg-accent/5">
@@ -554,7 +526,7 @@
                 </div>
               </template>
             </div>
-          </div>
+          </x-dialog>
         </div>
 
         {{-- ===================== PROJECTS (nestable cost bundles) ===================== --}}
@@ -718,9 +690,8 @@
           </template>
 
           {{-- Project create/edit modal --}}
-          <div x-show="projectEditing" x-cloak class="fixed inset-0 z-[1140] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="cancelProject()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="cancelProject()"></div>
-            <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
+          <x-dialog show="projectEditing" close="cancelProject()" layer="z-[1140]">
+            <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
               <template x-if="projectEditing">
                 <div class="space-y-3">
                   <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="projectEditing?.id ? '{{ __('invoices.project_edit') }}' : '{{ __('invoices.project_add') }}'"></h3>
@@ -764,11 +735,10 @@
                 </div>
               </template>
             </div>
-          </div>
+          </x-dialog>
 
           {{-- Manual expense modal --}}
-          <div x-show="expenseEditing" x-cloak class="fixed inset-0 z-[1140] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="cancelExpense()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="cancelExpense()"></div>
+          <x-dialog show="expenseEditing" close="cancelExpense()" layer="z-[1140]">
             <div class="relative w-full max-w-sm rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
               <template x-if="expenseEditing">
                 <div class="space-y-3">
@@ -810,18 +780,17 @@
                 </div>
               </template>
             </div>
-          </div>
+          </x-dialog>
 
           {{-- Receipt picker: bundle existing receipts into the open project --}}
-          <div x-show="receiptPicker" x-cloak class="fixed inset-0 z-[1140] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeReceiptPicker()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="closeReceiptPicker()"></div>
-            <div class="relative flex h-[75vh] max-h-[75vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="receiptPicker" close="closeReceiptPicker()" layer="z-[1140]">
+            <div class="relative flex h-[75vh] max-h-[75vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <div class="flex items-center gap-2.5 border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
-                <p class="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900 dark:text-gray-100">{{ __('invoices.project_pick_title') }}</p>
+                <h3 class="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900 dark:text-gray-100">{{ __('invoices.project_pick_title') }}</h3>
                 <x-icon-button name="x-mark" tone="gray" size="sm" @click="closeReceiptPicker()" :aria-label="__('common.close')" />
               </div>
               <div class="border-b border-black/[0.06] dark:border-white/10 p-2">
-                <input type="search" x-model.debounce.200ms="receiptPickerQuery" placeholder="{{ __('invoices.project_pick_search') }}" class="w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
+                <x-search-field x-model.debounce.200ms="receiptPickerQuery" :placeholder="__('invoices.project_pick_search')" class="w-full" />
               </div>
               <div class="min-h-0 flex-1 overflow-auto px-2 py-2">
                 <template x-for="d in pickerReceipts()" :key="d.r.id">
@@ -847,7 +816,7 @@
                 <x-button variant="primary" size="sm" @click="closeReceiptPicker()">{{ __('invoices.project_pick_done') }}</x-button>
               </div>
             </div>
-          </div>
+          </x-dialog>
         </div>
 
         {{-- ===================== BUSINESS PARTNERS ===================== --}}
@@ -856,8 +825,7 @@
           <div x-show="partnersView === 'list'">
             <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div class="relative max-w-xs flex-1">
-                <x-icon name="magnifying-glass" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                <input type="search" x-model="partnerSearch" @input="parPage = 1" placeholder="{{ __('invoices.partners_search') }}" class="w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] pl-9 text-sm focus:border-accent focus:ring-accent">
+                <x-search-field x-model="partnerSearch" @input="parPage = 1" :placeholder="__('invoices.partners_search')" class="w-full" />
               </div>
               <x-button variant="primary" icon="plus" @click="newPartner()">{{ __('invoices.partner_add') }}</x-button>
             </div>
@@ -993,9 +961,8 @@
           </template>
 
           {{-- Partner editor modal (create + edit; multiple contact persons) --}}
-          <div x-show="partnerEditing" x-cloak class="fixed inset-0 z-[1120] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="cancelPartner()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="cancelPartner()"></div>
-            <div class="relative flex max-h-[88vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="partnerEditing" close="cancelPartner()" layer="z-[1120]">
+            <div class="relative flex max-h-[88vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <template x-if="partnerEditing">
                 <div class="flex min-h-0 flex-col">
                   <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
@@ -1089,7 +1056,7 @@
                 </div>
               </template>
             </div>
-          </div>
+          </x-dialog>
         </div>
 
         {{-- ===================== STATISTICS ===================== --}}
@@ -1283,9 +1250,8 @@
           </div>
 
           {{-- Category color + icon editor --}}
-          <div x-show="catEditing" x-cloak class="fixed inset-0 z-[1120] flex items-center justify-center p-4" @keydown.escape.window="closeCatEditor()">
-            <div class="absolute inset-0 bg-gray-900/60 backdrop-blur-sm" @click="closeCatEditor()"></div>
-            <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
+          <x-dialog :aria-label="__('invoices.receipt_category')" show="catEditing" close="closeCatEditor()" layer="z-[1120]" shade="bg-gray-900/60 backdrop-blur-sm">
+            <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
               <div class="flex items-center gap-3">
                 <span class="ll-chip h-10 w-10 rounded-xl shrink-0" :style="'--chip:'+(catEditing?.color||'#e2915a')">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-5 w-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="catIconPath(catEditing?.icon)"></path></svg>
@@ -1313,7 +1279,7 @@
               {{-- Icon picker --}}
               <div class="mt-4 flex items-center justify-between">
                 <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('invoices.cats_icon') }}</p>
-                <input type="search" x-model="catIconQuery" placeholder="{{ __('invoices.cats_icon_search') }}" class="w-40 rounded-lg border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-xs py-1">
+                <x-search-field x-model="catIconQuery" :placeholder="__('invoices.cats_icon_search')" class="w-40" />
               </div>
               <div class="mt-2 grid max-h-56 grid-cols-8 gap-1.5 overflow-auto rounded-xl border border-black/[0.06] dark:border-white/10 p-2">
                 <template x-for="ic in filteredCatIcons()" :key="ic">
@@ -1329,7 +1295,7 @@
                 <x-button variant="primary" size="sm" @click="closeCatEditor()">{{ __('invoices.cats_done') }}</x-button>
               </div>
             </div>
-          </div>
+          </x-dialog>
 
         </div>
 
@@ -1495,8 +1461,7 @@
                 <template x-if="_accountBase().length || txFiltersActive">
                   <div class="mt-6 flex flex-wrap items-center gap-2">
                     <div class="relative min-w-[12rem] flex-1">
-                      <x-icon name="magnifying-glass" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                      <input type="search" x-model.debounce.250ms="txSearch" @input="txPage = 1" placeholder="{{ __('invoices.tx_search_ph') }}" class="w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] pl-9 text-sm focus:border-accent focus:ring-accent">
+                      <x-search-field x-model.debounce.250ms="txSearch" @input="txPage = 1" :placeholder="__('invoices.tx_search_ph')" class="w-full" />
                     </div>
                     <select x-model="txDir" @change="txPage = 1" class="rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm focus:border-accent focus:ring-accent">
                       <option value="">{{ __('invoices.tx_dir_all') }}</option>
@@ -1606,9 +1571,8 @@
           </div>
 
           {{-- ---- STATEMENT IMPORT WIZARD ---- --}}
-          <div x-show="stmt" x-cloak class="fixed inset-0 z-[1100] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="cancelStatement()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="cancelStatement()"></div>
-            <div class="relative flex max-h-[90vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="stmt" close="cancelStatement()">
+            <div class="relative flex max-h-[90vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <template x-if="stmt">
                 <div class="flex min-h-0 flex-1 flex-col">
                   <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
@@ -1675,12 +1639,11 @@
                 </div>
               </template>
             </div>
-          </div>
+          </x-dialog>
 
           {{-- ---- RECEIPTS PANEL (Belege for a transaction) ---- --}}
-          <div x-show="receiptTx" x-cloak class="fixed inset-0 z-[1100] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeReceipts()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="closeReceipts()"></div>
-            <div class="relative flex max-h-[90vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="receiptTx" close="closeReceipts()">
+            <div class="relative flex max-h-[90vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <template x-if="receiptTx">
                 <div class="flex min-h-0 flex-1 flex-col">
                   <div class="flex items-start justify-between gap-3 border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
@@ -1730,12 +1693,11 @@
                 </div>
               </template>
             </div>
-          </div>
+          </x-dialog>
 
           {{-- ---- EIGENBELEG (self-receipt: prefilled from the booking → PDF) ---- --}}
-          <div x-show="eigenbeleg" x-cloak class="fixed inset-0 z-[1130] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="! egBusy && cancelEigenbeleg()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="! egBusy && cancelEigenbeleg()"></div>
-            <div class="relative flex max-h-[90vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="eigenbeleg" close="! egBusy && cancelEigenbeleg()" layer="z-[1130]">
+            <div class="relative flex max-h-[90vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <template x-if="eigenbeleg">
                 <div class="flex min-h-0 flex-col">
                   <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
@@ -1834,7 +1796,7 @@
                 </div>
               </template>
             </div>
-          </div>
+          </x-dialog>
 
           {{-- Off-screen print node for the Eigenbeleg PDF (rasterised by html2canvas).
                Teleported to <body> so no ancestor display:none/overflow can blank it. --}}
@@ -1906,14 +1868,13 @@
           </template>
 
           {{-- ---- RECEIPT PREVIEW (quick look, decrypted client-side) ---- --}}
-          <div x-show="receiptPreview" x-cloak class="fixed inset-0 z-[1140] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeReceiptPreview()">
-            <div class="absolute inset-0 bg-gray-900/70" @click="closeReceiptPreview()"></div>
-            <div class="relative flex h-[90vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="receiptPreview" close="closeReceiptPreview()" layer="z-[1140]" shade="bg-gray-900/70">
+            <div class="relative flex h-[90vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <template x-if="receiptPreview">
                 <div class="flex min-h-0 flex-1 flex-col">
                   <div class="flex items-center gap-3 border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
                     <x-icon name="document" class="h-5 w-5 shrink-0 text-gray-400" />
-                    <p class="min-w-0 flex-1 truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="receiptPreview.name" :title="receiptPreview.name"></p>
+                    <h3 class="min-w-0 flex-1 truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="receiptPreview.name" :title="receiptPreview.name"></h3>
                     <x-icon-button name="arrow-up-right" tone="gray" size="sm" @click="openReceiptInTab()" :aria-label="__('invoices.receipt_open_tab')" />
                     <x-icon-button name="x-mark" tone="gray" size="sm" @click="closeReceiptPreview()" :aria-label="__('common.close')" />
                   </div>
@@ -1935,12 +1896,11 @@
                 </div>
               </template>
             </div>
-          </div>
+          </x-dialog>
 
           {{-- ---- INVOICE PICKER (link an issued invoice to an income booking) ---- --}}
-          <div x-show="invoicePicker" x-cloak class="fixed inset-0 z-[1110] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="invoicePicker = null">
-            <div class="absolute inset-0 bg-gray-900/50" @click="invoicePicker = null"></div>
-            <div class="relative flex max-h-[90vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="invoicePicker" close="invoicePicker = null" layer="z-[1110]">
+            <div class="relative flex max-h-[90vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('invoices.match_pick_title') }}</h3>
                 <x-icon-button name="x-mark" tone="gray" size="sm" @click="invoicePicker = null" :aria-label="__('common.close')" />
@@ -1958,12 +1918,11 @@
                 </template>
               </div>
             </div>
-          </div>
+          </x-dialog>
 
           {{-- Editor modal --}}
-          <div x-show="payEditing" x-cloak class="fixed inset-0 z-[1100] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="cancelPayment()">
-            <div class="absolute inset-0 bg-gray-900/50" @click="cancelPayment()"></div>
-            <div class="relative flex max-h-[90vh] w-full w-[50vw] max-w-[50vw] flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
+          <x-dialog show="payEditing" close="cancelPayment()">
+            <div class="relative flex max-h-[90vh] ll-dialog-wide flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
               <template x-if="payEditing">
                 <div class="flex min-h-0 flex-1 flex-col">
                   <div class="flex items-center gap-2.5 border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
@@ -2060,7 +2019,7 @@
                 </div>
               </template>
             </div>
-          </div>
+          </x-dialog>
         </div>
 
         {{-- ===================== INVOICES TAB (list + editor) ===================== --}}
@@ -2124,8 +2083,7 @@
 
           <div class="mt-6 flex flex-wrap items-center gap-2">
             <div class="relative min-w-[12rem] flex-1 max-w-xs">
-              <x-icon name="magnifying-glass" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-              <input type="search" x-model.debounce.250ms="query" @input="invPage = 1" placeholder="{{ __('invoices.search') }}" class="w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] pl-9 text-sm focus:border-accent focus:ring-accent">
+              <x-search-field x-model.debounce.250ms="query" @input="invPage = 1" :placeholder="__('invoices.search')" class="w-full" />
             </div>
             <select x-model="filterStatus" @change="invPage = 1" class="rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm focus:border-accent focus:ring-accent">
               <option value="">{{ __('invoices.filter_all') }}</option>
@@ -2549,11 +2507,10 @@
         </div>{{-- /section invoices --}}
 
         {{-- ===================== CUSTOMER PICKER ===================== --}}
-        <div x-show="customerPicker" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeCustomerPicker()">
-          <div class="absolute inset-0 bg-gray-900/60 backdrop-blur-sm" @click="closeCustomerPicker()"></div>
-          <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
+        <x-dialog show="customerPicker" close="closeCustomerPicker()" layer="z-[960]" shade="bg-gray-900/60 backdrop-blur-sm">
+          <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
             <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('invoices.picker_title') }}</h2>
-            <input type="search" x-model="custQuery" placeholder="{{ __('invoices.picker_search') }}" class="mt-3 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm shadow-sm focus:border-accent focus:ring-accent">
+            <x-search-field x-model="custQuery" :placeholder="__('invoices.picker_search')" class="w-full mt-3" />
             <div class="mt-3 max-h-72 space-y-1 overflow-y-auto">
               <template x-if="! custSuggestions().length">
                 <x-empty-state class="py-6">{{ __('invoices.picker_empty') }}</x-empty-state>
@@ -2569,12 +2526,11 @@
               </template>
             </div>
           </div>
-        </div>
+        </x-dialog>
 
         {{-- Local invoice email draft --}}
-        <div x-show="mailOpen" x-cloak class="fixed inset-0 z-[1130] flex items-center justify-center p-4" @keydown.escape.window="closeMailInvoice()">
-          <div class="absolute inset-0 bg-gray-900/60 backdrop-blur-sm" @click="closeMailInvoice()"></div>
-          <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
+        <x-dialog show="mailOpen" close="closeMailInvoice()" layer="z-[1130]" shade="bg-gray-900/60 backdrop-blur-sm">
+          <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
             <div class="flex items-center justify-between">
               <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('invoices.mail_title') }}</h2>
               <x-icon-button name="x-mark" tone="gray" size="sm" @click="closeMailInvoice()" :aria-label="__('common.close')" />
@@ -2599,7 +2555,7 @@
               </x-button>
             </div>
           </div>
-        </div>
+        </x-dialog>
 
         {{-- ===================== PRINT / PDF SHEET ===================== --}}
         {{-- Teleported to <body> so print CSS can hide the app and leave only this. --}}
@@ -2955,8 +2911,7 @@
 
     {{-- ===================== PDF IMPORT REVIEW ===================== --}}
     <template x-teleport="body">
-      <div x-show="importReview" x-cloak class="fixed inset-0 z-[1100] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="! importReview?.running && ! importReview?.saving && cancelImport()">
-        <div class="absolute inset-0 bg-gray-900/50" @click="! importReview?.running && ! importReview?.saving && cancelImport()"></div>
+      <x-dialog show="importReview" close="! importReview?.running && ! importReview?.saving && cancelImport()">
         <div class="relative flex h-[85vh] w-[80vw] max-w-6xl flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
           <div class="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 px-5 py-3">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('invoices.import_title') }}</h3>
@@ -3091,7 +3046,7 @@
             </div>
           </template>
         </div>
-      </div>
+      </x-dialog>
     </template>
   </div>
 

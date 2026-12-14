@@ -8,20 +8,7 @@
     {{-- Zero-knowledge gate: notes decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
 
-    <template x-if="state === 'locked'">
-        <div class="mx-auto mt-16 max-w-md ll-card !p-8 text-center">
-            <x-icon name="lock-closed" class="mx-auto h-8 w-8 text-gray-400" />
-            <p class="mt-3 text-sm text-gray-600 dark:text-gray-400"
-               x-text="$store.vault.configured ? @js(__('vault.unlock_hint')) : @js(__('vault.setup_hint'))"></p>
-            <x-button variant="primary" icon="lock-open" class="mt-5" @click="$dispatch('vault-panel')">
-                <span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span>
-            </x-button>
-        </div>
-    </template>
-
-    <template x-if="state === 'error'">
-        <p class="mx-auto mt-16 max-w-md rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950 p-6 text-center text-sm text-red-700 dark:text-red-300">{{ __('notes.save_failed') }}</p>
-    </template>
+    <x-vault-state />
 
     <template x-if="state === 'ready'">
       <div class="flex h-[calc(100dvh-11rem)] gap-4 md:h-[calc(100vh-10rem)]">
@@ -29,13 +16,13 @@
         <aside class="w-full flex-col ll-card !p-0 overflow-hidden md:w-80 md:shrink-0"
             :class="current ? 'hidden md:flex' : 'flex'">
             <div class="flex items-center gap-2 border-b border-gray-100 dark:border-gray-800 p-3">
-                <input type="search" x-model="query" placeholder="{{ __('notes.search') }}" class="w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                <x-search-field x-model="query" :placeholder="__('notes.search')" class="w-full" />
                 <x-button variant="primary" icon="plus" class="shrink-0 !gap-0" title="{{ __('notes.new_note') }}" @click="newNote()"></x-button>
             </div>
-            <div class="flex items-center gap-3 border-b border-gray-100 dark:border-gray-800 px-3 py-2 text-xs">
+            <div class="flex flex-wrap items-center gap-3 border-b border-gray-100 dark:border-gray-800 px-3 py-2 text-xs">
                 <button type="button" @click="view = 'active'" :class="view === 'active' ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'">{{ __('notes.active') }}</button>
                 <button type="button" @click="view = 'trash'" :class="view === 'trash' ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'">{{ __('notes.trash') }} (<span x-text="trashCount"></span>)</button>
-                <button type="button" x-show="view === 'trash' && trashCount" @click="emptyTrash()" class="ml-auto text-red-600 hover:text-red-700">{{ __('notes.empty_trash') }}</button>
+                <x-button variant="danger" size="sm" icon="trash" class="ml-auto" x-show="view === 'trash' && trashCount" @click="emptyTrash()">{{ __('notes.empty_trash') }}</x-button>
             </div>
             <div x-show="allTags.length" class="flex flex-wrap gap-1 border-b border-gray-100 dark:border-gray-800 p-2">
                 <template x-for="t in allTags" :key="t">
@@ -52,7 +39,7 @@
                         <span class="mt-0.5 block truncate text-xs text-gray-500 dark:text-gray-400" x-text="excerpt(n)"></span>
                     </button>
                 </template>
-                <p x-show="! filtered.length" class="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">{{ __('notes.empty') }}</p>
+                <x-list-empty filtered="query.trim() || activeTag" :message="__('notes.empty')" class="px-4 py-8" x-show="! filtered.length" />
             </div>
         </aside>
 

@@ -16,6 +16,11 @@
 /* In @layer components so Tailwind utilities (in @layer utilities) can override
    any of these — hover:border-accent, !p-0, etc. win over the base card. */
 @layer components {
+    .ll-dialog-wide {
+        width: 100%;
+        max-width: clamp(36rem, 50vw, 72rem);
+    }
+
     .ll-progress {
         @apply block h-1.5 w-full overflow-hidden rounded-full accent-accent;
     }

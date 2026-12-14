@@ -13,7 +13,7 @@
 @endphp
 <template x-teleport="body">
     <div x-show="$store.nav.{{ $store }}" x-cloak class="fixed inset-0 z-[70]" role="dialog" aria-modal="true"
-        @keydown.escape.window="$store.nav.{{ $store }} = false">
+        x-dialog="$store.nav.{{ $store }}" tabindex="-1" @keydown.escape.stop="$store.nav.{{ $store }} = false">
         <div x-show="$store.nav.{{ $store }}" x-transition.opacity
             class="absolute inset-0 bg-gray-900/40" @click="$store.nav.{{ $store }} = false"></div>
         <div x-show="$store.nav.{{ $store }}"

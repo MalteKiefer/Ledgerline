@@ -86,9 +86,7 @@
     <x-mobile-nav />
 
     {{-- App-wide confirm/prompt modal (replaces window.confirm & window.prompt) --}}
-    <div x-data x-show="$store.confirm.open" x-cloak class="fixed inset-0 z-[1600] flex items-center justify-center overflow-y-auto p-4"
-        role="dialog" aria-modal="true" @keydown.escape.window="$store.confirm.no()">
-        <div class="absolute inset-0 bg-black/40 backdrop-blur-sm" @click="$store.confirm.no()"></div>
+    <x-dialog x-data="{}" show="$store.confirm.open" close="$store.confirm.no()" layer="z-[1600]" shade="bg-black/40 backdrop-blur-sm">
         <div class="relative w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl ring-1 ring-black/[0.06] dark:bg-[#1c1c1e] dark:ring-white/10"
             x-transition:enter="transition ease-out duration-150" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100"
             @keydown.enter.stop="$store.confirm.isPrompt && $store.confirm.input.trim() && $store.confirm.yes()">
@@ -108,24 +106,25 @@
                 </button>
             </div>
         </div>
-    </div>
+    </x-dialog>
 
     @auth
         {{-- The navigation lock must work even outside a module with its own setup prompt. --}}
         @include('vault._panel')
-        <div x-data="toastHub({})" class="fixed bottom-4 right-4 z-[2000] space-y-2" x-cloak>
+        <div x-data="toastHub({})" data-toasts role="status" aria-live="polite"
+             class="fixed right-4 z-[2000] max-w-[calc(100vw-2rem)] space-y-2 overflow-y-auto break-words"
+             style="bottom: calc(1rem + var(--tray-offset, 0px)); max-height: calc(100dvh - 2rem - var(--tray-offset, 0px))" x-cloak>
             <template x-for="t in items" :key="t.id">
                 <div class="flex items-center gap-3 rounded-2xl bg-gray-900 px-4 py-3 text-sm text-white shadow-lg">
                     <span x-text="t.message"></span>
                     <template x-if="t.url"><a :href="t.url" class="font-medium underline" x-text="t.linkLabel"></a></template>
-                    <button type="button" @click="dismiss(t.id)" class="text-gray-400 hover:text-white" aria-label="close"><x-icon name="x-mark" class="h-4 w-4" /></button>
+                    <button type="button" @click="dismiss(t.id)" class="shrink-0 text-gray-400 hover:text-white" aria-label="{{ __('common.close') }}"><x-icon name="x-mark" class="h-4 w-4" /></button>
                 </div>
             </template>
         </div>
 
         {{-- Shared square-crop modal (window.llCrop) — used by contacts + gallery --}}
-        <div x-data="cropModal()" x-show="open" x-cloak class="fixed inset-0 z-[1120] flex items-center justify-center p-4" @keydown.escape.window="cancel()">
-            <div class="absolute inset-0 bg-gray-900/60" @click="cancel()"></div>
+        <x-dialog x-data="cropModal()" show="open" close="cancel()" layer="z-[1120]" shade="bg-gray-900/60">
             <div class="relative w-full max-w-sm rounded-2xl bg-white dark:bg-gray-900 p-4 shadow-xl">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('contacts.crop_title') }}</h3>
                 <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('contacts.crop_hint') }}</p>
@@ -141,7 +140,7 @@
                     <x-button type="button" @click="confirm()">{{ __('common.save') }}</x-button>
                 </div>
             </div>
-        </div>
+        </x-dialog>
     @endauth
 </body>
 </html>

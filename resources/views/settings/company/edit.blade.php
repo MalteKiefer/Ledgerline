@@ -3,10 +3,7 @@
 
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
     <div x-data="companySettings">
-        <x-button x-show="state === 'locked'" x-cloak @click="$dispatch('vault-panel')">
-            <span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span>
-        </x-button>
-        <p x-cloak x-show="state === 'error'" role="alert">{{ __('invoices.save_failed') }}</p>
+        <x-vault-state retry="load()" />
         <template x-if="state === 'ready'">
         <form @submit.prevent="save()" autocomplete="off" class="mt-6 space-y-6">
         <fieldset :disabled="busy" class="space-y-6">

@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    'load_failed' => 'Не удалось загрузить данные.',
+    'retry' => 'Повторить',
     'paperless_export' => [
         'label' => 'Экспорт для Paperless',
         'confirm' => 'Сохранить незашифрованную копию? Выберите папку consume для Paperless. Paperless сможет прочитать и импортировать документ.',

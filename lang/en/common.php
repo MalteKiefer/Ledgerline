@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    'load_failed' => 'The data could not be loaded.',
+    'retry' => 'Retry',
     'paperless_export' => [
         'label' => 'Export for Paperless',
         'confirm' => 'Save an unencrypted copy? Select your Paperless consume folder. Paperless can read and import this document.',

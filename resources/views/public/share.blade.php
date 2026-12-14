@@ -73,14 +73,14 @@
     </main>
 
     {{-- Viewer --}}
-    <div x-show="viewer.open" x-cloak @keydown.escape.window="closeViewer()" class="fixed inset-0 z-[950] flex bg-black/90" @click.self="closeViewer()">
-      <button type="button" @click="closeViewer()" class="absolute right-4 top-4 z-10 text-white/70 hover:text-white"><x-icon name="x-mark" class="h-7 w-7" /></button>
+    <x-media-viewer>
+      <button type="button" aria-label="{{ __('common.close') }}" @click="closeViewer()" class="absolute right-4 top-4 z-10 text-white/70 hover:text-white"><x-icon name="x-mark" class="h-7 w-7" /></button>
       <button type="button" x-show="canDownload(viewer.photo)" x-cloak @click="download(viewer.photo)" title="{{ __('gallery.share_download') }}" class="absolute right-16 top-4 z-10 text-white/70 hover:text-white"><x-icon name="arrow-down-tray" class="h-6 w-6" /></button>
       <div class="flex flex-1 items-center justify-center p-4" @click.self="closeViewer()">
         <template x-if="viewer.kind === 'image'"><img :src="viewer.src" class="max-h-full max-w-full object-contain"></template>
         <template x-if="viewer.kind === 'video'"><video :src="viewer.src" controls autoplay playsinline class="max-h-full max-w-full"></video></template>
       </div>
-    </div>
+    </x-media-viewer>
   </div>
 </body>
 </html>

@@ -40,17 +40,7 @@
     {{-- Zero-knowledge gate: calendar data decrypts with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
 
-    <template x-if="state === 'locked'">
-      <div class="mx-auto mt-16 max-w-md ll-card !p-8 text-center">
-        <x-icon name="lock-closed" class="mx-auto h-8 w-8 text-gray-400" />
-        <p class="mt-3 text-sm text-gray-600 dark:text-gray-400"
-           x-text="$store.vault.configured ? @js(__('vault.unlock_hint')) : @js(__('vault.setup_hint'))"></p>
-        <x-button variant="primary" class="mt-5" icon="lock-open" @click="$dispatch('vault-panel')">
-          <span x-show="$store.vault.configured">{{ __('vault.unlock') }}</span>
-          <span x-show="!$store.vault.configured" x-cloak>{{ __('vault.setup') }}</span>
-        </x-button>
-      </div>
-    </template>
+    <x-vault-state />
 
     <div x-show="state === 'ready'" x-cloak>
       {{-- Pending shared-calendar invitations --}}
@@ -175,8 +165,7 @@
 
     {{-- Day agenda modal --}}
     <template x-teleport="body">
-      <div x-show="selectedDay" x-cloak class="fixed inset-0 z-[1100] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeDay()">
-        <div class="absolute inset-0 bg-gray-900/40" @click="closeDay()"></div>
+      <x-dialog show="selectedDay" close="closeDay()">
         <div class="relative flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
           <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="selectedDay ? fmtDay(selectedDay) : ''"></h3>
@@ -209,13 +198,12 @@
             <x-button variant="secondary" size="sm" @click="closeDay()">{{ __('common.close') }}</x-button>
           </div>
         </div>
-      </div>
+      </x-dialog>
     </template>
 
     {{-- Birthday detail popup (read-only) --}}
     <template x-teleport="body">
-      <div x-show="bdayDetail" x-cloak class="fixed inset-0 z-[1130] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeBdayDetail()">
-        <div class="absolute inset-0 bg-gray-900/40" @click="closeBdayDetail()"></div>
+      <x-dialog show="bdayDetail" close="closeBdayDetail()" layer="z-[1130]">
         <div class="relative w-full max-w-sm rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-6 text-center shadow-xl">
           <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-full text-white" :style="{ background: birthdaysColor }">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="h-7 w-7"><path stroke-linecap="round" stroke-linejoin="round" :d="calIconPath('cake')"></path></svg>
@@ -229,13 +217,12 @@
             <x-button x-show="bdayDetail?.contactId" x-cloak variant="primary" icon="users" @click="openContact(bdayDetail?.contactId)">{{ __('calendar.open_contact') }}</x-button>
           </div>
         </div>
-      </div>
+      </x-dialog>
     </template>
 
     {{-- Event editor modal --}}
     <template x-teleport="body">
-      <div x-show="editorOpen" x-cloak class="fixed inset-0 z-[1120] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeEditor()">
-        <div class="absolute inset-0 bg-gray-900/40" @click="closeEditor()"></div>
+      <x-dialog show="editorOpen" close="closeEditor()" layer="z-[1120]">
         <div class="relative flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
           <div class="border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="editing ? '{{ __('calendar.edit_event') }}' : '{{ __('calendar.add_event') }}'"></h3>
@@ -362,13 +349,12 @@
             </div>
           </div>
         </div>
-      </div>
+      </x-dialog>
     </template>
 
     {{-- Calendars manager modal --}}
     <template x-teleport="body">
-      <div x-show="calMgrOpen" x-cloak class="fixed inset-0 z-[1120] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeCalMgr()">
-        <div class="absolute inset-0 bg-gray-900/40" @click="closeCalMgr()"></div>
+      <x-dialog show="calMgrOpen" close="closeCalMgr()" layer="z-[1120]">
         <div class="relative flex max-h-[85vh] w-full max-w-md flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
           <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('calendar.manage_calendars') }}</h3>
@@ -437,50 +423,31 @@
             <x-button variant="secondary" size="sm" @click="closeCalMgr()">{{ __('common.close') }}</x-button>
           </div>
         </div>
-      </div>
+      </x-dialog>
     </template>
 
     {{-- Share dialog (invite a user to co-manage) --}}
     <template x-teleport="body">
-      <div x-show="shareDialog.open" x-cloak class="fixed inset-0 z-[1130] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeShareDialog()">
-        <div class="absolute inset-0 bg-gray-900/40" @click="closeShareDialog()"></div>
+      <x-dialog show="shareDialog.open" close="closeShareDialog()" layer="z-[1130]">
         <div class="relative w-full max-w-md rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
           <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('calendar.share') }}</h3>
           <div class="mt-3 space-y-3">
-            <div class="flex gap-2">
-              <input type="email" x-model="shareDialog.identifier" @keydown.enter="lookUpRecipient()" placeholder="{{ __('calendar.share_recipient') }}" class="block w-full rounded-md border-gray-300 dark:border-gray-700 text-sm focus:border-accent focus:ring-accent">
-              <x-button variant="secondary" size="sm" ::disabled="shareDialog.lookingUp" @click="lookUpRecipient()">{{ __('calendar.look_up') }}</x-button>
-            </div>
-            <template x-if="shareDialog.resolved">
-              <div class="space-y-2 rounded-xl border border-black/[0.06] dark:border-white/10 p-3">
-                <p class="text-xs text-gray-500" x-show="shareDialog.fingerprintStatus === 'new'">{{ __('calendar.share_fp_new') }}</p>
-                <p class="text-xs text-green-600" x-show="shareDialog.fingerprintStatus === 'verified'" x-cloak>{{ __('calendar.share_fp_verified') }}</p>
-                <div class="flex items-center gap-2">
-                  <label class="text-sm text-gray-600 dark:text-gray-300">{{ __('calendar.invite_role') }}</label>
-                  <select x-model="shareDialog.role" class="rounded-md border-gray-300 dark:border-gray-700 text-sm focus:border-accent focus:ring-accent">
-                    <option value="read">{{ __('calendar.role_read') }}</option>
-                    <option value="edit">{{ __('calendar.role_edit') }}</option>
-                    <option value="manage">{{ __('calendar.role_manage') }}</option>
-                  </select>
-                </div>
-                <div class="text-right">
-                  <x-button variant="primary" size="sm" ::disabled="shareDialog.sharing" @click="confirmShare()">{{ __('calendar.share_send') }}</x-button>
-                </div>
+            <x-share-recipient>
+              <div class="flex justify-end">
+                <x-button variant="primary" @click="confirmShare()" ::disabled="shareDialog.sharing">{{ __('calendar.share_send') }}</x-button>
               </div>
-            </template>
-            <p x-show="shareDialog.notice" x-cloak class="text-xs text-amber-600 dark:text-amber-400" x-text="shareDialog.notice"></p>
+            </x-share-recipient>
           </div>
           <div class="mt-4 text-right">
             <x-button variant="secondary" size="sm" @click="closeShareDialog()">{{ __('common.close') }}</x-button>
           </div>
         </div>
-      </div>
+      </x-dialog>
     </template>
 
     {{-- Members management --}}
     <template x-teleport="body">
-      <div x-show="managingVaultId" x-cloak class="fixed inset-0 z-[1130] flex items-center justify-center p-4" role="dialog" aria-modal="true" @keydown.escape.window="closeManageMembers()">
-        <div class="absolute inset-0 bg-gray-900/40" @click="closeManageMembers()"></div>
+      <x-dialog show="managingVaultId" close="closeManageMembers()" layer="z-[1130]">
         <div class="relative w-full max-w-md rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
           <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('calendar.manage_members') }}</h3>
           <div class="mt-3 space-y-1.5">
@@ -500,7 +467,7 @@
             <x-button variant="secondary" size="sm" @click="closeManageMembers()">{{ __('common.close') }}</x-button>
           </div>
         </div>
-      </div>
+      </x-dialog>
     </template>
 
   </div>

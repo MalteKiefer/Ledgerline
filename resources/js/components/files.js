@@ -1,3 +1,4 @@
+import { recipientDialog, resolveRecipient } from '../shared/share-recipient';
 import { needsMultipart, uploadEncryptedParts } from '../shared/multipart-upload';
 import { shareKeys, sealLabel } from '../shared/share-password';
 // Files module (nestable ZK file browser). Extracted from app.js.
@@ -89,7 +90,7 @@ export default (config = {}, labels = {}) => ({
     activeShared: null,      // vaultId currently browsed, or null for personal
 
     // ---- Shared-folder management state (mirrors passwords.js) ----
-    shareFolderDialog: { open: false, vaultId: null, identifier: '', role: 'read', lookingUp: false, resolved: null, fingerprintStatus: null, sharing: false, notice: '' },
+    shareFolderDialog: recipientDialog(),
     managingFolderVaultId: null,       // vault id open in the folder-members panel
     managingFolderVaultMembers: [],    // [{id, user_id, role, status, recipient_fingerprint, public_key}]
     managingFolderVaultLoading: false,
@@ -2416,7 +2417,7 @@ export default (config = {}, labels = {}) => ({
     },
 
     openShareFolderDialog(vaultId) {
-        this.shareFolderDialog = { open: true, vaultId, identifier: '', role: 'read', lookingUp: false, resolved: null, fingerprintStatus: null, sharing: false, notice: '' };
+        this.shareFolderDialog = recipientDialog(vaultId, true);
     },
     closeShareFolderDialog() { this.shareFolderDialog = { ...this.shareFolderDialog, open: false }; },
 
@@ -2434,7 +2435,7 @@ export default (config = {}, labels = {}) => ({
         this.share.open = false; // unified dialog owns the UI; old standalone dialog must not open
         if (vaultId) this.openManageFolderMembers(vaultId); // load members for the People tab
         // Reset the invite sub-state for a clean dialog.
-        this.shareFolderDialog = { open: false, vaultId, identifier: '', role: 'read', lookingUp: false, resolved: null, fingerprintStatus: null, sharing: false, notice: '' };
+        this.shareFolderDialog = recipientDialog(vaultId);
     },
     closeUnifiedShare() {
         this.unifiedShare = { ...this.unifiedShare, open: false };
@@ -2461,44 +2462,11 @@ export default (config = {}, labels = {}) => ({
     },
 
     async lookUpFolderRecipient() {
-        const d = this.shareFolderDialog; if (! d.vaultId || ! d.identifier.trim()) return;
-        d.lookingUp = true; d.resolved = null; d.fingerprintStatus = null; d.notice = '';
-        try {
-            const res = await fetch('/vaults/' + d.vaultId + '/resolve-recipient', {
-                method: 'POST',
-                headers: jsonHeaders(),
-                body: JSON.stringify({ identifier: d.identifier.trim() }),
-            });
-            if (res.status === 422) { d.notice = labels.recipientNotFound || ''; return; }
-            if (! res.ok) { d.notice = labels.saveFailed || ''; return; }
-            const data = await res.json();
-            // Verify server fingerprint matches client-computed one.
-            const computed = await VaultShareCrypto.fingerprint(data.public_key, data.mlkem_public_key);
-            if (computed !== data.fingerprint) {
-                d.notice = (labels.fingerprintChangedWarn || '') + ' (server/client mismatch)';
-                return;
-            }
-            d.resolved = data; // {user_id, public_key, fingerprint}
-            // TOFU check: look up stored fingerprint in the sharing store.
-            if (! window.LLModuleStore.sharing.loaded) await window.LLModuleStore.sharing.load();
-            const store = window.LLModuleStore.sharing.data;
-            store.knownFingerprints = store.knownFingerprints || {};
-            const stored = store.knownFingerprints[data.user_id];
-            if (! stored) {
-                d.fingerprintStatus = 'new'; // show fingerprint for out-of-band verification
-            } else if (stored === data.fingerprint) {
-                d.fingerprintStatus = 'verified';
-            } else {
-                d.fingerprintStatus = 'changed';
-                d.notice = labels.fingerprintChangedWarn || '';
-                d.resolved = null; // block share
-            }
-        } finally { d.lookingUp = false; }
+        return resolveRecipient(this.shareFolderDialog, labels);
     },
-
     async confirmShareFolder() {
         const d = this.shareFolderDialog;
-        if (! d.resolved || d.fingerprintStatus === 'changed') return;
+        if (!d.resolved || d.sharing || !['new', 'verified'].includes(d.fingerprintStatus)) return;
         if (d.fingerprintStatus === 'new') {
             // Store fingerprint in the sharing store on confirmation.
             if (! window.LLModuleStore.sharing.loaded) await window.LLModuleStore.sharing.load();

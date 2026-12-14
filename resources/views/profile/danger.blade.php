@@ -14,9 +14,7 @@
         </div>
 
         {{-- Delete confirmation modal (kept — irreversible, type-to-confirm) --}}
-        <div x-show="del" x-cloak class="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto p-4"
-            role="dialog" aria-modal="true" @keydown.escape.window="del = false">
-            <div class="absolute inset-0 bg-gray-900/50" @click="del = false"></div>
+        <x-dialog show="del" close="del = false" layer="z-[950]" position="items-start">
             <div class="relative my-16 w-full max-w-md rounded-2xl bg-white dark:bg-gray-900 p-5 shadow-xl">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('account.delete_modal_title') }}</h3>
                 <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ __('account.delete_modal_warning') }}</p>
@@ -33,6 +31,6 @@
                     </div>
                 </form>
             </div>
-        </div>
+        </x-dialog>
     </div>
 </x-layouts.app>

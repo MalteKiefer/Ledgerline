@@ -1,3 +1,4 @@
+import { recipientDialog, resolveRecipient } from '../shared/share-recipient';
 import { addCoordinateGrid, localCoordinates } from '../shared/offline-map';
 // Calendar module (ZK). Calendars + events live in the opaque per-module store
 // window.LLModuleStore.calendar — the server only ever sees ciphertext. Slice 1:
@@ -112,7 +113,7 @@ export default (labels = {}) => ({
     sharedEvents: {},      // vaultId -> [event records] (tagged calendarId 'sv:<vaultId>')
     _sharedKeys: {}, _sharedVersion: {}, _sharedBase: {},
     pendingInvites: [],    // [{ vault_id, member_id, role, wrapped_vault_key }]
-    shareDialog: { open: false },
+    shareDialog: recipientDialog(),
     managingVaultId: null, managingVaultMembers: [], managingVaultLoading: false, rotatingKeys: false,
 
     // Local notification scheduler.
@@ -942,33 +943,19 @@ export default (labels = {}) => ({
 
     // ---- invite / accept / members (mirror passwords.js) ----
     openShareDialog(vaultId) {
-        this.shareDialog = { open: true, vaultId, identifier: '', role: 'read', lookingUp: false, resolved: null, fingerprintStatus: null, sharing: false, notice: '' };
+        this.shareDialog = recipientDialog(vaultId, true);
     },
     closeShareDialog() { this.shareDialog = { ...this.shareDialog, open: false }; },
     async lookUpRecipient() {
-        const d = this.shareDialog;
-        if (!d.vaultId || !d.identifier.trim()) return;
-        d.lookingUp = true; d.resolved = null; d.fingerprintStatus = null; d.notice = '';
-        try {
-            const res = await fetch(`/vaults/${d.vaultId}/resolve-recipient`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ identifier: d.identifier.trim() }) });
-            if (res.status === 422) { d.notice = this.labels.share_no_recipient || ''; return; }
-            if (!res.ok) { d.notice = this.labels.share_failed || ''; return; }
-            const data = await res.json();
-            const computed = await VaultShareCrypto.fingerprint(data.public_key, data.mlkem_public_key);
-            if (computed !== data.fingerprint) { d.notice = this.labels.share_fp_changed || ''; return; }
-            d.resolved = data;
-            if (!window.LLModuleStore.sharing.loaded) await window.LLModuleStore.sharing.load();
-            const store = window.LLModuleStore.sharing.data;
-            store.knownFingerprints = store.knownFingerprints || {};
-            const stored = store.knownFingerprints[data.user_id];
-            if (!stored) d.fingerprintStatus = 'new';
-            else if (stored === data.fingerprint) d.fingerprintStatus = 'verified';
-            else { d.fingerprintStatus = 'changed'; d.notice = this.labels.share_fp_changed || ''; d.resolved = null; }
-        } finally { d.lookingUp = false; }
+        return resolveRecipient(this.shareDialog, {
+            recipientNotFound: this.labels.share_no_recipient,
+            fingerprintChangedWarn: this.labels.share_fp_changed,
+            saveFailed: this.labels.share_failed,
+        });
     },
     async confirmShare() {
         const d = this.shareDialog;
-        if (!d.resolved || d.fingerprintStatus === 'changed') return;
+        if (!d.resolved || d.sharing || !['new', 'verified'].includes(d.fingerprintStatus)) return;
         if (d.fingerprintStatus === 'new') {
             if (!window.LLModuleStore.sharing.loaded) await window.LLModuleStore.sharing.load();
             const store = window.LLModuleStore.sharing.data;

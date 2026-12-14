@@ -9,10 +9,7 @@
      Included from files/index.blade.php. --}}
 
 <template x-teleport="body">
-    <div x-show="unifiedShare.open" x-cloak
-        class="fixed inset-0 z-[961] flex items-center justify-center p-4"
-        @keydown.escape.window="closeUnifiedShare()">
-        <div class="absolute inset-0 bg-gray-900/50" @click="closeUnifiedShare()"></div>
+    <x-dialog show="unifiedShare.open" close="closeUnifiedShare()" layer="z-[961]">
         <div class="relative w-full max-w-lg rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
 
             {{-- Header --}}
@@ -69,53 +66,11 @@
                     <template x-if="unifiedShare.vaultId">
                         <div class="space-y-4">
 
-                            {{-- Invite form --}}
-                            <div>
-                                <label class="block text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('files.folder_recipient') }}</label>
-                                <div class="mt-1 flex items-center gap-2">
-                                    <input type="text" x-model="shareFolderDialog.identifier"
-                                        @keydown.enter="lookUpFolderRecipient()"
-                                        placeholder="{{ __('files.folder_recipient') }}"
-                                        class="block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm focus:border-accent focus:ring-accent">
-                                    <x-button variant="primary" @click="lookUpFolderRecipient()"
-                                        ::disabled="shareFolderDialog.lookingUp || ! shareFolderDialog.identifier.trim()"
-                                        class="shrink-0"
-                                        x-text="shareFolderDialog.lookingUp ? '…' : '{{ __('files.folder_look_up') }}'"></x-button>
+                            <x-share-recipient dialog="shareFolderDialog" lookup="lookUpFolderRecipient()">
+                                <div class="flex justify-end">
+                                    <x-button variant="primary" @click="unifiedInvite()" ::disabled="shareFolderDialog.sharing">{{ __('files.folder_invite') }}</x-button>
                                 </div>
-                            </div>
-
-                            {{-- Fingerprint + role (shown once recipient is resolved and fingerprint is not changed) --}}
-                            <template x-if="shareFolderDialog.resolved && shareFolderDialog.fingerprintStatus !== 'changed'">
-                                <div class="space-y-3">
-                                    <div class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 text-xs">
-                                        <p class="font-medium text-gray-500 dark:text-gray-400">{{ __('files.folder_fingerprint_label') }}</p>
-                                        <p class="mt-1 break-all font-mono text-gray-900 dark:text-gray-100" x-text="shareFolderDialog.resolved && shareFolderDialog.resolved.fingerprint"></p>
-                                        <p x-show="shareFolderDialog.fingerprintStatus === 'new'" class="mt-1 text-amber-600 dark:text-amber-400">{{ __('files.folder_fingerprint_new') }}</p>
-                                        <p x-show="shareFolderDialog.fingerprintStatus === 'verified'" class="mt-1 flex items-center gap-1 text-green-600 dark:text-green-400"><x-icon name="check-circle" class="h-3.5 w-3.5" /><span>{{ __('files.folder_fingerprint_verified') }}</span></p>
-                                    </div>
-                                    <div>
-                                        <label class="block text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('files.folder_role_label') }}</label>
-                                        <select x-model="shareFolderDialog.role"
-                                            class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm focus:border-accent focus:ring-accent">
-                                            <option value="read">{{ __('files.folder_role_read') }}</option>
-                                            <option value="edit">{{ __('files.folder_role_edit') }}</option>
-                                            <option value="manage">{{ __('files.folder_role_manage') }}</option>
-                                        </select>
-                                    </div>
-                                    <div class="flex justify-end">
-                                        <x-button variant="primary" @click="unifiedInvite()" ::disabled="shareFolderDialog.sharing">
-                                            <span x-text="shareFolderDialog.sharing ? '…' : '{{ __('files.folder_invite') }}'"></span>
-                                        </x-button>
-                                    </div>
-                                </div>
-                            </template>
-
-                            {{-- Fingerprint changed warning --}}
-                            <p x-show="shareFolderDialog.fingerprintStatus === 'changed'" x-cloak
-                                class="rounded-lg bg-red-50 dark:bg-red-900/20 px-3 py-2 text-sm text-red-700 dark:text-red-300">{{ __('files.folder_fingerprint_changed') }}</p>
-
-                            {{-- Notice (error / info) --}}
-                            <x-alert variant="warning" x-show="shareFolderDialog.notice" x-cloak x-text="shareFolderDialog.notice" />
+                            </x-share-recipient>
 
                             {{-- Members list --}}
                             <div class="border-t border-gray-100 dark:border-gray-800 pt-4">
@@ -268,5 +223,5 @@
             </template>
 
         </div>
-    </div>
+    </x-dialog>
 </template>

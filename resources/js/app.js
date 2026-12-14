@@ -1,5 +1,6 @@
 import './shared/secret-link';
 import Alpine from 'alpinejs';
+import dialog from './shared/dialog';
 import intersect from '@alpinejs/intersect';
 import { Vault, ShareCrypto } from './vault';
 import privateAvatar from './components/private-avatar';
@@ -300,6 +301,20 @@ window.llToast = toast;
 
 // Component registrations (definitions live in ./components/*).
 Alpine.data('toastHub', toastHub);
+// Keep notifications above the activity tray, including when it is minimized.
+// They retain their own stacking order so dialogs can still cover the tray.
+Alpine.directive('toast-offset', (el, _, { cleanup }) => {
+    const hub = document.querySelector('[data-toasts]');
+    if (!hub) return;
+    const observer = new ResizeObserver(() => {
+        hub.style.setProperty('--tray-offset', (el.offsetHeight + 8) + 'px');
+    });
+    observer.observe(el);
+    cleanup(() => {
+        observer.disconnect();
+        hub.style.removeProperty('--tray-offset');
+    });
+});
 Alpine.data('cropModal', cropModal);
 Alpine.data('devicePairing', devicePairing);
 Alpine.data('pwStrength', pwStrength);
@@ -462,6 +477,7 @@ Alpine.data('dashboard', dashboard);
  */
 Alpine.data('explore', explore);
 
+Alpine.plugin(dialog);
 Alpine.start();
 
 // PWA: register the service worker (network-first navigations with an offline

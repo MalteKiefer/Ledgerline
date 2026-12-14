@@ -28,20 +28,7 @@
     {{-- Zero-knowledge gate: contacts decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
 
-    <template x-if="state === 'locked'">
-        <div class="mx-auto mt-16 max-w-md ll-card !p-8 text-center">
-            <x-icon name="lock-closed" class="mx-auto h-8 w-8 text-gray-400" />
-            <p class="mt-3 text-sm text-gray-600 dark:text-gray-400"
-               x-text="$store.vault.configured ? @js(__('vault.unlock_hint')) : @js(__('vault.setup_hint'))"></p>
-            <x-button variant="primary" icon="lock-open" class="mt-5" @click="$dispatch('vault-panel')">
-                <span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span>
-            </x-button>
-        </div>
-    </template>
-
-    <template x-if="state === 'error'">
-        <p class="mx-auto mt-16 max-w-md rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950 p-6 text-center text-sm text-red-700 dark:text-red-300">{{ __('contacts.save_failed') }}</p>
-    </template>
+    <x-vault-state />
 
     <template x-if="state === 'ready'">
      <div>
@@ -50,14 +37,14 @@
         <aside class="w-full flex-col ll-card !p-0 overflow-hidden md:w-80 md:shrink-0"
             :class="current ? 'hidden md:flex' : 'flex'">
             <div class="flex items-center gap-2 border-b border-gray-100 dark:border-gray-800 p-3">
-                <input type="search" x-model="query" placeholder="{{ __('contacts.search') }}" class="w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                <x-search-field x-model="query" :placeholder="__('contacts.search')" class="w-full" />
                 <x-button variant="primary" icon="plus" class="shrink-0 !gap-0" title="{{ __('contacts.new') }}" @click="newContact()"></x-button>
             </div>
-            <div class="flex items-center gap-3 border-b border-gray-100 dark:border-gray-800 px-3 py-2 text-xs">
+            <div class="flex flex-wrap items-center gap-3 border-b border-gray-100 dark:border-gray-800 px-3 py-2 text-xs">
                 <button type="button" @click="view = 'active'" :class="view === 'active' ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'">{{ __('contacts.all') }}</button>
                 <button type="button" @click="onlyFav = ! onlyFav" x-show="view === 'active'" :class="onlyFav ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'">{{ __('contacts.favorites') }}</button>
                 <button type="button" @click="view = 'trash'" :class="view === 'trash' ? 'font-semibold text-gray-900 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'">{{ __('contacts.trash') }} (<span x-text="trashCount"></span>)</button>
-                <button type="button" x-show="view === 'trash' && trashCount" @click="emptyTrash()" class="ml-auto text-red-600 hover:text-red-700">{{ __('contacts.empty_trash') }}</button>
+                <x-button variant="danger" size="sm" icon="trash" class="ml-auto" x-show="view === 'trash' && trashCount" @click="emptyTrash()">{{ __('contacts.empty_trash') }}</x-button>
             </div>
             <div class="flex items-center gap-3 border-b border-gray-100 dark:border-gray-800 px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
                 <label class="inline-flex cursor-pointer items-center gap-1 hover:text-gray-800 dark:hover:text-gray-200" title="{{ __('contacts.import') }}">
@@ -96,7 +83,7 @@
                         </span>
                     </button>
                 </template>
-                <p x-show="! filtered.length" class="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">{{ __('contacts.empty') }}</p>
+                <x-list-empty filtered="query.trim() || activeTag || (view !== 'trash' && onlyFav)" :message="__('contacts.empty')" class="px-4 py-8" x-show="! filtered.length" />
             </div>
         </aside>
 
@@ -299,12 +286,11 @@
       </div>
 
       {{-- Person picker: loads the gallery manifest lazily --}}
-      <div x-show="personPicker" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closePersonPicker()">
-        <div class="absolute inset-0 bg-black/60" @click="closePersonPicker()"></div>
-        <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl bg-white dark:bg-[#1c1c1e] p-4 shadow-xl">
+      <x-dialog show="personPicker" close="closePersonPicker()" layer="z-[960]" shade="bg-black/60">
+        <div class="relative ll-dialog-wide rounded-2xl bg-white dark:bg-[#1c1c1e] p-4 shadow-xl">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('contacts.link_person_heading') }}</h3>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('contacts.link_person_hint') }}</p>
-            <input type="search" x-model="personQuery" placeholder="{{ __('contacts.search') }}" class="mt-3 w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm shadow-sm focus:border-accent focus:ring-accent">
+            <x-search-field x-model="personQuery" :placeholder="__('contacts.search')" class="w-full mt-3" />
             <p x-show="! personSuggestions().length" x-cloak class="mt-3 text-sm text-gray-500 dark:text-gray-400">{{ __('contacts.link_person_none') }}</p>
             <div class="mt-3 grid max-h-80 grid-cols-3 gap-3 overflow-y-auto sm:grid-cols-4">
                 <template x-for="pp in personSuggestions()" :key="pp.id">
@@ -321,12 +307,11 @@
                 <x-button variant="secondary" type="button" @click="closePersonPicker()">{{ __('common.cancel') }}</x-button>
             </div>
         </div>
-      </div>
+      </x-dialog>
 
       {{-- Avatar source: pick an image from Files --}}
-      <div x-show="filePicker" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeFilePicker()">
-        <div class="absolute inset-0 bg-black/60" @click="closeFilePicker()"></div>
-        <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl bg-white dark:bg-[#1c1c1e] p-4 shadow-xl">
+      <x-dialog show="filePicker" close="closeFilePicker()" layer="z-[960]" shade="bg-black/60">
+        <div class="relative ll-dialog-wide rounded-2xl bg-white dark:bg-[#1c1c1e] p-4 shadow-xl">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('contacts.pick_image') }}</h3>
             <p x-show="! fileImages().length" x-cloak class="mt-3 text-sm text-gray-500 dark:text-gray-400">{{ __('contacts.no_images') }}</p>
             <div class="mt-3 grid max-h-80 grid-cols-3 gap-3 overflow-y-auto sm:grid-cols-4">
@@ -340,12 +325,11 @@
                 <x-button variant="secondary" type="button" @click="closeFilePicker()">{{ __('common.cancel') }}</x-button>
             </div>
         </div>
-      </div>
+      </x-dialog>
 
       {{-- Avatar source: pick an image from the Gallery (People / Albums / All tabs) --}}
-      <div x-show="galleryPicker" x-cloak class="fixed inset-0 z-[960] flex items-center justify-center p-4" @keydown.escape.window="closeGalleryPicker()">
-        <div class="absolute inset-0 bg-black/60" @click="closeGalleryPicker()"></div>
-        <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl bg-white dark:bg-[#1c1c1e] p-4 shadow-xl">
+      <x-dialog show="galleryPicker" close="closeGalleryPicker()" layer="z-[960]" shade="bg-black/60">
+        <div class="relative ll-dialog-wide rounded-2xl bg-white dark:bg-[#1c1c1e] p-4 shadow-xl">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('contacts.pick_image') }}</h3>
             {{-- Tabs --}}
             <div class="mt-3 flex gap-1 border-b border-gray-200 dark:border-gray-800 text-sm">
@@ -403,7 +387,7 @@
                 <x-button variant="secondary" type="button" @click="closeGalleryPicker()">{{ __('common.cancel') }}</x-button>
             </div>
         </div>
-      </div>
+      </x-dialog>
      </div>
     </template>
   </div>

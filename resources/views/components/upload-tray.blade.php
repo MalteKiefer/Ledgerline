@@ -13,7 +13,7 @@
 @endphp
 
 <template x-if="state === 'ready' && (uploads.length || {{ $busy }} {{ $gallery ? '|| failedCount' : '' }})">
-    <aside data-upload-tray x-data="{ minimized: false }" aria-label="{{ __('gallery.jobs') }}"
+    <aside data-upload-tray x-toast-offset x-data="{ minimized: false }" aria-label="{{ __('gallery.jobs') }}"
         class="fixed bottom-4 right-4 z-[860] w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-black/[0.06] bg-white text-xs text-gray-700 shadow-xl dark:border-white/10 dark:bg-[#1c1c1e] dark:text-gray-200">
         <div class="flex items-center px-4">
             <button type="button" class="flex flex-1 items-center gap-2 py-3 text-sm font-semibold" @click="minimized = !minimized" :aria-expanded="!minimized">
