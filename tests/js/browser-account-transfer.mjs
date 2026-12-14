@@ -264,10 +264,9 @@ export async function checkAccountTransfer({ browser, baseURL, password, secrets
     await restoreForm.locator('[data-transfer-passphrase]').fill(archivePhrase);
     await restoreForm.locator('[data-transfer-password]').fill(password);
     await restoreForm.locator('button[type=submit]').click();
-    await target.waitForFunction(selector => {
-        const panel = document.querySelector(selector);
-        return panel.querySelector('[role=status]').textContent === panel.dataset.imported;
-    }, archivePanel);
+    await target.waitForFunction(selector => document.querySelector(selector).querySelector('[role=status]').textContent.trim(), archivePanel);
+    assert.equal(await targetArchive.locator('[role=status]').textContent(),
+        await targetArchive.getAttribute('data-imported'), 'The destination rejected the archive: ' + errors.join(', '));
 
     await target.goto('/notes', { waitUntil: 'load' });
     await target.waitForFunction(content => window.LLNotesStore?.loaded
