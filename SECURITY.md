@@ -12,8 +12,10 @@ report location, unresolved issues and accountable approver. Cover browser
 delivery integrity, recovery, key wrapping, sharing and revocation. A missing
 review leaves approval pending. The application security owner must recheck
 the Alpine `unsafe-eval` exception for authenticated views using the classic
-build at each release. Credential pages, public share pages, the encryption
-profile, redirects and JSON responses prohibit JavaScript string evaluation.
+build at each release. Credential pages, public share pages, the account,
+devices, encryption, export, two-factor and session profile pages, redirects
+and JSON responses prohibit JavaScript string evaluation. Password
+confirmation retains six attempts per minute in an account-specific bucket.
 Global HTTP middleware applies the strict default to API and routing errors.
 The shared vault panel reads error text and setup state from HTML-escaped
 data attributes. Public share viewers permit WebAssembly compilation for

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { assertStrictProfile } from './browser-security-settings.mjs';
 
 const archivePanel = '[data-ll-feature="accountTransfer"]';
 
@@ -34,14 +35,10 @@ async function signIn(browser, baseURL, email, password, phrase, secrets, guardC
     return page;
 }
 
-async function openArchive(page, phrase, strictCsp) {
+async function openArchive(page, phrase) {
     const response = await page.goto('/profile/export', { waitUntil: 'load' });
     assert(response?.ok(), 'Archive profile could not load');
-    if (strictCsp) {
-        const csp = response.headers()['content-security-policy'] || '';
-        const scripts = csp.split(';').map(directive => directive.trim()).filter(directive => /^script-src(?:-elem|-attr)? /u.test(directive));
-        assert(scripts.length && scripts.every(directive => !/'unsafe-(?:eval|inline)'/u.test(directive)), 'Archive profile permits unsafe scripts');
-    }
+    await assertStrictProfile(response);
     await page.waitForFunction(() => window.Alpine?.store('vault')?.ready);
     if (!await page.evaluate(() => window.Vault.unlocked())) {
         await page.locator(archivePanel).locator('button').first().click();
@@ -53,7 +50,7 @@ async function openArchive(page, phrase, strictCsp) {
     return page.locator(archivePanel);
 }
 
-export async function checkAccountTransfer({ browser, baseURL, password, secrets, guardContext, strictCsp = false }) {
+export async function checkAccountTransfer({ browser, baseURL, password, secrets, guardContext }) {
     const errors = [];
     const sourcePhrase = randomBytes(24).toString('hex');
     const destinationPhrase = randomBytes(24).toString('hex');
@@ -104,7 +101,7 @@ export async function checkAccountTransfer({ browser, baseURL, password, secrets
         return { photoRef: photo.ref, cropRef: crop.ref, imageBytes: [...imageBytes], cropBytes: [...cropBytes] };
     });
 
-    const sourceArchive = await openArchive(source, sourcePhrase, strictCsp);
+    const sourceArchive = await openArchive(source, sourcePhrase);
     const exportForm = sourceArchive.locator('form').first();
     await exportForm.locator('[data-transfer-passphrase]').fill(archivePhrase);
     await exportForm.locator('[data-transfer-confirm]').fill(archivePhrase);
@@ -140,7 +137,7 @@ export async function checkAccountTransfer({ browser, baseURL, password, secrets
     }
 
     const target = await signIn(browser, baseURL, 'transfer-destination@example.test', password, destinationPhrase, secrets, guardContext, errors);
-    const targetArchive = await openArchive(target, destinationPhrase, strictCsp);
+    const targetArchive = await openArchive(target, destinationPhrase);
     const restoreForm = targetArchive.locator('form').last();
     await restoreForm.locator('[data-transfer-archive]').setInputFiles(archivePath);
     await restoreForm.locator('[data-transfer-passphrase]').fill(archivePhrase);

@@ -19,6 +19,10 @@
   encrypted archive. Include retained snapshots, sealed media and archived
   mail. Publish only after verifying the destination copies and keep their
   encrypted attachments until the corresponding imported snapshots expire.
+* Apply the strict script policy to account details, device pairing,
+  account export, two-factor settings and session management.
+* Give password confirmation its own rate limit so regular device polling
+  does not exhaust credential confirmation attempts.
 
 * Bound raw blob batches by bytes and time, and emit only complete frames.
 * Aggregate backup history in the database and briefly cache storage gauges.

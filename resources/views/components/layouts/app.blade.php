@@ -1,7 +1,9 @@
 @props(['title' => 'Ledgerline'])
 {{-- The response middleware reads the policy for the selected Alpine build. --}}
 @php
-    $strictCsp = request()->routeIs('profile.encryption');
+    $strictCsp = request()->routeIs(
+        'profile.account', 'profile.devices', 'profile.encryption', 'profile.export', 'profile.security', 'profile.sessions',
+    );
     request()->attributes->set('ledgerline.app-shell', $strictCsp ? 'strict' : 'classic');
 @endphp
 <!DOCTYPE html>

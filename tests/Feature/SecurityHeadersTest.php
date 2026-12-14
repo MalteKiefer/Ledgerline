@@ -91,14 +91,16 @@ final class SecurityHeadersTest extends TestCase
         $this->assertStringNotContainsString('photon.komoot.io', (string) $this->get('/files')->headers->get('Content-Security-Policy'));
     }
 
-    public function test_encryption_profile_uses_the_strict_alpine_build(): void
+    public function test_sensitive_profile_routes_use_the_strict_alpine_build(): void
     {
-        $this->actingAs(User::factory()->create());
-        $response = $this->get(route('profile.encryption'))->assertOk()
-            ->assertSee('<meta name="alpine-csp" content="strict">', false);
-        $policy = (string) $response->headers->get('Content-Security-Policy');
-        $this->assertStringContainsString("script-src 'self' 'wasm-unsafe-eval' ", $policy);
-        $this->assertStringNotContainsString("'unsafe-eval'", $policy);
+        $this->actingAs(User::factory()->create())->withSession(['auth.password_confirmed_at' => time()]);
+        foreach (['account', 'devices', 'encryption', 'export', 'security', 'sessions'] as $profile) {
+            $response = $this->get(route('profile.'.$profile))->assertOk()
+                ->assertSee('<meta name="alpine-csp" content="strict">', false);
+            $policy = (string) $response->headers->get('Content-Security-Policy');
+            $this->assertStringContainsString("script-src 'self' 'wasm-unsafe-eval' ", $policy);
+            $this->assertStringNotContainsString("'unsafe-eval'", $policy);
+        }
     }
 
     public function test_guest_credential_pages_forbid_dynamic_script_evaluation(): void

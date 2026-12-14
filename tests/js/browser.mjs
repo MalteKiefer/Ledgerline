@@ -2,6 +2,7 @@
 import { checkProcessing } from './browser-processing.mjs';
 import { checkPublicShares } from './browser-public-shares.mjs';
 import { checkAccountTransfer } from './browser-account-transfer.mjs';
+import { assertStrictProfile, checkSecuritySettings } from './browser-security-settings.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -474,7 +475,13 @@ try {
     const before = await lostContext.request.get('/vault', { headers: { Accept: 'application/json' } });
     assert.equal(before.status(), 200);
     await page.bringToFront();
-    await visit('/profile/sessions');
+    await page.addInitScript(() => {
+        window.profileCspViolations = [];
+        document.addEventListener('securitypolicyviolation', event => {
+            window.profileCspViolations.push([event.effectiveDirective, event.blockedURI]);
+        });
+    });
+    await assertStrictProfile(await visit('/profile/sessions'));
     await page.locator('#lost-device input[type=password]').fill(password);
     await page.locator('#lost-device button[type=submit]').click();
     await page.waitForURL('**/profile/encryption');
@@ -506,16 +513,7 @@ try {
     assert(!await page.evaluate(() => !!window.LLNotesStore.data));
     check();
     await second.close();
-    await page.addInitScript(() => {
-        window.encryptionCspViolations = [];
-        document.addEventListener('securitypolicyviolation', event => {
-            window.encryptionCspViolations.push([event.effectiveDirective, event.blockedURI]);
-        });
-    });
-    const strictEncryption = await visit('/profile/encryption');
-    const encryptionPolicy = await strictEncryption.headerValue('content-security-policy');
-    assert.match(encryptionPolicy, /(?:^|; )script-src 'self' 'wasm-unsafe-eval' 'sha256-/);
-    assert(!encryptionPolicy.includes("'unsafe-eval'"));
+    await assertStrictProfile(await visit('/profile/encryption'));
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('vault-recover')));
     await modal.locator('textarea[x-model=code]').fill(recovery);
     await modal.locator('button').last().click();
@@ -533,17 +531,25 @@ try {
     assert.notEqual(rotated, recovery);
     secrets.push(rotated);
     await modal.locator('button').last().click();
-    assert.deepEqual(await page.evaluate(() => window.encryptionCspViolations), []);
+    assert.deepEqual(await page.evaluate(() => window.profileCspViolations), []);
     await visit('/notes');
     await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);
     check();
     if (engine === 'chrome') {
-        await checkAccountTransfer({
-            browser, baseURL, password, secrets, guardContext,
-            strictCsp: process.env.LEDGERLINE_PROFILE_STRICT_CSP === '1',
-        });
+        await checkAccountTransfer({ browser, baseURL, password, secrets, guardContext });
         check();
     }
+    await checkSecuritySettings({
+        page, visit, png, password,
+        currentOtp: () => php(['-r', String.raw`
+            require 'vendor/autoload.php';
+            $app = require 'bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            $user = App\Models\User::where('email', 'browser@example.test')->firstOrFail();
+            echo app(PragmaRX\Google2FA\Google2FA::class)->getCurrentOtp(decrypt((string) $user->two_factor_secret));
+        `]),
+    });
+    check();
     for (const file of readdirSync(temp,{recursive:true,withFileTypes:true})) {
         if (!file.isFile()) continue;
         const contents = readFileSync(join(file.parentPath, file.name));
