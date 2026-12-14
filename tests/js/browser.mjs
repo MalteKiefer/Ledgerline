@@ -191,6 +191,41 @@ try {
         assert(await page.evaluate(() => window.Vault.unlocked()), 'Unexpected lock on ' + path);
         await page.waitForLoadState('networkidle');
         check();
+        if (path === '/files' || path === '/gallery') {
+            const root = page.locator(path === '/files' ? '[x-data^="vaultFiles"]' : '[x-data^="vaultGallery"]');
+            await root.evaluate((el) => {
+                const data = window.Alpine.$data(el);
+                data.uploads = [
+                    { name: 'first.jpg', state: 'done', progress: 100 },
+                    { name: 'second.jpg', state: 'uploading', progress: 42 },
+                    { name: 'third.jpg', state: 'pending', progress: 0 },
+                    { name: 'fourth.jpg', state: 'error', error: 'Test failure', progress: 0 },
+                ];
+                if ('extractProgress' in data) data.extractProgress = { done: 1, total: 3 };
+                else data.progress = { active: true, done: 1, total: 3 };
+            });
+            const tray = page.locator('[data-upload-tray]');
+            await tray.getByText('Test failure').waitFor();
+            assert.deepEqual(await tray.locator('progress:visible').evaluateAll((bars) => bars.map(b => [b.value, b.max])),
+                [[2, 4], [1, 3], [42, 100]]);
+            const toggle = tray.locator('button[aria-expanded]');
+            await toggle.click();
+            await tray.locator('progress').first().waitFor({ state: 'hidden' });
+            assert.equal(await tray.locator('progress:visible').count(), 0);
+            await toggle.click();
+            await root.evaluate((el) => {
+                const data = window.Alpine.$data(el);
+                data.uploads[1].state = 'done';
+                if ('extractProgress' in data) data.extractProgress = null;
+                else data.progress.active = false;
+            });
+            const close = tray.locator('button[aria-label]');
+            assert.equal(await close.isVisible(), false);
+            await root.evaluate(el => { window.Alpine.$data(el).uploads[2].state = 'done'; });
+            await close.click();
+            await tray.waitFor({ state: 'hidden' });
+            check();
+        }
         if (path === '/explore') {
             await page.locator('[x-ref="map"] img.leaflet-tile-loaded').first().waitFor();
         }

@@ -679,48 +679,7 @@
       </div>
     </div>
 
-    {{-- Floating upload / processing card --}}
-    <div x-show="state === 'ready' && (uploading || progress.active || uploads.length || failedCount || peopleScanning)" x-cloak x-transition
-        class="fixed bottom-4 right-4 z-[860] w-72 rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-3 shadow-xl">
-      <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200" x-text="(progress.active ? @js(__('gallery.processing')) : @js(__('gallery.upload')))"></span>
-        <button type="button" @click="dismissUploads()" x-show="! uploading && ! progress.active" class="text-gray-400 hover:text-gray-600"><x-icon name="x-mark" class="h-4 w-4" /></button>
-      </div>
-      {{-- Always-visible overall upload counter, so progress is readable without scrolling the list --}}
-      <template x-if="uploads.length">
-        <div class="mt-2">
-          <div class="flex justify-between text-[11px] font-medium text-gray-600 dark:text-gray-300"><span>{{ __('gallery.uploaded_label') }}</span><span class="tabular-nums" x-text="uploadDone() + ' / ' + uploads.length"></span></div>
-          <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${uploads.length ? (uploadDone() / uploads.length * 100) : 0}%`"></div></div>
-        </div>
-      </template>
-      <template x-if="progress.active">
-        <div class="mt-2">
-          <div class="flex justify-between text-[11px] text-gray-500 dark:text-gray-400"><span>{{ __('gallery.processing') }}</span><span x-text="progress.done + ' / ' + progress.total"></span></div>
-          <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${progress.total ? (progress.done / progress.total * 100) : 0}%`"></div></div>
-        </div>
-      </template>
-      <template x-if="peopleScanning">
-        <div class="mt-2">
-          <div class="flex justify-between text-[11px] text-gray-500 dark:text-gray-400"><span>{{ __('gallery.people') }}</span><span class="tabular-nums" x-text="peopleProgress.done + ' / ' + peopleProgress.total"></span></div>
-          <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${peopleProgress.total ? (peopleProgress.done / peopleProgress.total * 100) : 8}%`"></div></div>
-        </div>
-      </template>
-      <template x-if="failedCount && !progress.active">
-        <div class="mt-2 flex items-center justify-between gap-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 px-2.5 py-1.5">
-          <span class="text-[11px] text-amber-700 dark:text-amber-300" x-text="failedCount + ' ' + @js(__('gallery.failed_label'))"></span>
-          <button type="button" @click="retryFailed()" class="shrink-0 rounded-md bg-gray-900 dark:bg-gray-100 px-2 py-1 text-[11px] font-medium text-white dark:text-gray-900">{{ __('gallery.retry_failed') }}</button>
-        </div>
-      </template>
-      <div class="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
-        <template x-for="(u, i) in uploads" :key="i">
-          <div>
-            <div class="flex items-center gap-2 text-[11px] text-gray-600 dark:text-gray-400"><span class="truncate" x-text="u.name"></span><span class="ml-auto tabular-nums" :class="u.state === 'error' ? 'text-red-500' : (u.state === 'duplicate' ? 'text-gray-400' : '')" :title="u.state === 'error' ? u.error : ''" x-text="u.state === 'error' ? '⚠' : (u.state === 'done' ? '✓' : (u.state === 'duplicate' ? @js(__('gallery.duplicate_skipped')) : (u.state === 'pending' ? '…' : u.progress + '%')))"></span></div>
-            <div x-show="u.state === 'uploading'" class="mt-0.5 h-0.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-500 transition-all" :style="`width: ${u.progress}%`"></div></div>
-            <p x-show="u.state === 'error' && u.error" class="mt-0.5 text-[10px] leading-tight text-red-500" x-text="u.error"></p>
-          </div>
-        </template>
-      </div>
-    </div>
+    <x-upload-tray :gallery="true" />
 
     {{-- Viewer with info panel --}}
     <div x-show="viewer.open" x-cloak @keydown.escape.window="if (!loc.open) closeViewer()"

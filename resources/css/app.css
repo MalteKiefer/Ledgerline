@@ -16,6 +16,16 @@
 /* In @layer components so Tailwind utilities (in @layer utilities) can override
    any of these — hover:border-accent, !p-0, etc. win over the base card. */
 @layer components {
+    .ll-progress {
+        @apply block h-1.5 w-full overflow-hidden rounded-full accent-accent;
+    }
+    .ll-progress[value] {
+        @apply appearance-none border-0 bg-gray-100 dark:bg-gray-800;
+    }
+    .ll-progress[value]::-webkit-progress-bar { background: transparent; }
+    .ll-progress[value]::-webkit-progress-value { @apply rounded-full bg-accent; }
+    .ll-progress[value]::-moz-progress-bar { @apply rounded-full bg-accent; }
+
     /* Diagonal accent gradient for primary buttons / hero chips. */
     .ll-accent {
         background-image: linear-gradient(135deg, var(--color-accent), var(--color-accent-soft));

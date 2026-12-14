@@ -1681,10 +1681,9 @@ export default (config = {}, labels = {}) => ({
             this.persist();
             this.refreshUsage();
         }
-        // Auto-dismiss the tray a few seconds after a clean finish (keep it open
-        // when something errored so the user sees which file failed).
-        if (this.uploadBatches === 0 && ! this.uploads.some((u) => u.state === 'error')) {
-            setTimeout(() => { if (! this.uploading) this.uploads = []; }, 4000);
+        const batch = this.uploads;
+        if (this.uploadBatches === 0) {
+            setTimeout(() => { if (this.uploads === batch && !this.uploading && batch.every((u) => u.state === 'done')) this.dismissUploads(); }, 4000);
         }
     },
 
@@ -1849,7 +1848,7 @@ export default (config = {}, labels = {}) => ({
     },
 
     get uploading() {
-        return this.uploads.some((u) => u.state === 'pending' || u.state === 'uploading');
+        return this.uploadBatches > 0 || this.uploads.some((u) => u.state === 'pending' || u.state === 'uploading');
     },
     get uploadsDone() {
         return this.uploads.filter((u) => u.state === 'done' || u.state === 'error').length;

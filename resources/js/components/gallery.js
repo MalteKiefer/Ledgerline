@@ -49,7 +49,7 @@ return {
     busy: 0,
     uploads: [], // { name, state, progress }
     // Settled (finished) uploads — for the always-visible overall counter.
-    uploadDone() { return this.uploads.filter((u) => u.state === 'done' || u.state === 'duplicate' || u.state === 'error').length; },
+    get uploadsDone() { return this.uploads.filter((u) => u.state === 'done' || u.state === 'duplicate' || u.state === 'error').length; },
     uploadBatches: 0,
     progress: { active: false, done: 0, total: 0 }, // backlog processing
     thumbs: {}, // photoId -> objectURL (decrypted, in-memory cache)
@@ -367,9 +367,9 @@ return {
             this.refreshUsage();
             // Full pipeline after an upload: process → retry → faces → duplicates.
             this.runPipeline();
-            // Auto-clear once every entry finished cleanly (keep errors/dupes visible).
-            if (this.uploads.every((u) => u.state === 'done')) {
-                setTimeout(() => { if (! this.uploading) this.uploads = []; }, 4000);
+            const batch = this.uploads;
+            if (this.uploadBatches === 0) {
+                setTimeout(() => { if (this.uploads === batch && !this.uploading && batch.every((u) => u.state === 'done')) this.dismissUploads(); }, 4000);
             }
         })());
     },
@@ -2431,6 +2431,6 @@ return {
         return place.display || place.name || [place.city, place.state, place.country].filter(Boolean).join(', ') || '';
     },
     dismissUploads() { this.uploads = []; },
-    get uploading() { return this.uploads.some((u) => u.state === 'uploading'); },
+    get uploading() { return this.uploadBatches > 0 || this.uploads.some((u) => u.state === 'pending' || u.state === 'uploading'); },
 };
 };
