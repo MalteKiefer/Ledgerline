@@ -7,8 +7,12 @@ namespace Tests\Feature\Backup;
 use App\Services\Backup\BackupArtifact;
 use App\Services\Backup\BackupFailure;
 use App\Services\Backup\Sources\DatabaseSource;
+use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Schema\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Mockery;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -37,6 +41,52 @@ class DatabaseStreamTest extends TestCase
         $this->expectException(BackupFailure::class);
         $this->expectExceptionMessage('Database dump failed');
         $this->dump("echo 'CREATE TABLE partial();'\nexit 1");
+    }
+
+    public function test_mysql_dump_recreates_empty_prefixed_transfer_tables(): void
+    {
+        $runs = 'll_account_transfer_runs';
+        $objects = 'll_account_transfer_objects';
+        $config = [
+            'driver' => 'mysql', 'host' => 'direct.example.test', 'username' => 'worker',
+            'password' => 'test-only-password', 'database' => 'ledger', 'prefix' => 'll_',
+        ];
+        $source = Mockery::mock(Connection::class);
+        $source->shouldReceive('selectOne')->once()->with('SHOW CREATE TABLE `'.$runs.'`')
+            ->andReturn((object) ['Create Table' => 'CREATE TABLE `'.$runs.'` (id VARCHAR(64) PRIMARY KEY)']);
+        $source->shouldReceive('selectOne')->once()->with('SHOW CREATE TABLE `'.$objects.'`')
+            ->andReturn((object) ['Create Table' => 'CREATE TABLE `'.$objects.'` (run_id VARCHAR(64) REFERENCES `'.$runs.'`(id))']);
+        DB::shouldReceive('connectUsing')->once()->with('backup-schema', $config)->andReturn($source);
+        DB::shouldReceive('purge')->once()->with('backup-schema');
+        $schema = Mockery::mock(Builder::class);
+        $schema->shouldReceive('hasTable')->once()->with('account_transfer_runs')->andReturnTrue();
+        $schema->shouldReceive('hasTable')->once()->with('account_transfer_objects')->andReturnTrue();
+        DB::shouldReceive('connection')->once()->with('backup-schema')->andReturn($source);
+        $source->shouldReceive('getSchemaBuilder')->once()->andReturn($schema);
+
+        $contents = $this->dump(<<<'SH'
+            test "$MYSQL_PWD" = 'test-only-password' || exit 1
+            for arg in "$@"; do
+                case "$arg" in
+                    --ignore-table=ledger.ll_account_transfer_runs) runs=yes ;;
+                    --ignore-table=ledger.ll_account_transfer_objects) objects=yes ;;
+                    *test-only-password*) exit 2 ;;
+                esac
+            done
+            test "$runs$objects" = yesyes || exit 3
+            echo "CREATE TABLE history (ciphertext TEXT); INSERT INTO history VALUES ('published');"
+            SH, 'mysqldump', ['database.default' => 'mysql', 'database.connections.mysql' => $config]);
+
+        $target = new PDO('sqlite::memory:');
+        $target->exec('PRAGMA foreign_keys = ON');
+        $target->exec("CREATE TABLE `$runs` (id VARCHAR(64) PRIMARY KEY)");
+        $target->exec("CREATE TABLE `$objects` (run_id VARCHAR(64) REFERENCES `$runs`(id))");
+        $target->exec("INSERT INTO `$runs` VALUES ('stale')");
+        $target->exec("INSERT INTO `$objects` VALUES ('stale')");
+        $target->exec($contents);
+        $this->assertSame('published', $target->query('SELECT ciphertext FROM history')->fetchColumn());
+        $this->assertSame(0, (int) $target->query("SELECT COUNT(*) FROM `$runs`")->fetchColumn());
+        $this->assertSame(0, (int) $target->query("SELECT COUNT(*) FROM `$objects`")->fetchColumn());
     }
 
     public static function sqliteBackupModes(): array
@@ -80,12 +130,12 @@ class DatabaseStreamTest extends TestCase
         $this->assertSame(0, (int) $restored->query('SELECT COUNT(*) FROM account_transfer_objects')->fetchColumn());
     }
 
-    private function dump(string $script): string
+    private function dump(string $script, string $binary = 'pg_dump', array $connection = []): string
     {
         $disk = Storage::fake('dump-tools');
-        $disk->put('pg_dump', "#!/bin/sh\n".$script."\n");
-        chmod($disk->path('pg_dump'), 0700);
-        config([
+        $disk->put($binary, "#!/bin/sh\n".$script."\n");
+        chmod($disk->path($binary), 0700);
+        config($connection + [
             'database.default' => 'pgsql',
             'database.connections.pgsql' => ['driver' => 'pgsql', 'host' => 'pool.example.test'],
             'database.connections.pgsql-unpooled' => ['url' => 'postgresql://worker:test%40pass@direct.example.test:5433/ledger?sslmode=verify-full'],

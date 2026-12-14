@@ -147,7 +147,7 @@ opaque snapshot and its encrypted object IDs. Automatic and individual blob
 deletion keep those objects until the last corresponding snapshot is pruned.
 Full account removal still removes owned objects.
 
-PostgreSQL and SQLite backup artifacts keep the transfer table schemas and omit
+Database backup artifacts keep the transfer table schemas and omit
 staged transfer objects, active runs and cached receipts. Published roots,
 owned blobs and retained versions remain part of the backup. Start a new import
 from the encrypted archive after recovering an interrupted transfer.

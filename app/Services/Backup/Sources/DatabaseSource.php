@@ -166,9 +166,22 @@ final class DatabaseSource implements BackupSource
 
         $pg = $driver === 'pgsql';
         $command = $pg ? ['pg_dump', '--no-owner', '--no-acl', '--no-password'] : ['mysqldump', '--single-transaction', '--quick'];
+        $definitions = [];
         if ($pg) {
             foreach (self::TRANSIENT_TRANSFER_TABLES as $table) {
                 $command[] = '--exclude-table-data=*.'.$table;
+            }
+        } else {
+            // MySQL's dump client cannot omit the data without omitting the
+            // table. Append only the transient tables' definitions afterwards.
+            $prefix = is_string($config['prefix'] ?? null) ? $config['prefix'] : '';
+            foreach (self::TRANSIENT_TRANSFER_TABLES as $table) {
+                $command[] = '--ignore-table='.$database.'.'.$prefix.$table;
+            }
+            $definitions = $this->mysqlTransferSchemas($config, $prefix);
+            if (is_string($config['unix_socket'] ?? null) && $config['unix_socket'] !== '') {
+                $command[] = '--protocol=SOCKET';
+                $command[] = '--socket='.$config['unix_socket'];
             }
         }
         foreach (['host' => 'host', 'port' => 'port', 'username' => $pg ? 'username' : 'user'] as $field => $flag) {
@@ -192,7 +205,55 @@ final class DatabaseSource implements BackupSource
             }
         }
 
-        return new BackupArtifact($this->dump($command, $env), 'sql.gz');
+        $contents = $this->dump($command, $env);
+
+        return new BackupArtifact($definitions === [] ? $contents : $this->withEmptyTransferSchema($contents, $definitions), 'sql.gz');
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return array<string, string>
+     */
+    private function mysqlTransferSchemas(#[\SensitiveParameter] array $config, string $prefix): array
+    {
+        $config = array_diff_key($config, array_flip(['url', 'read', 'write']));
+        $source = DB::connectUsing('backup-schema', $config);
+        try {
+            $schema = Schema::connection('backup-schema');
+            $definitions = [];
+            foreach (array_reverse(self::TRANSIENT_TRANSFER_TABLES) as $table) {
+                if (! $schema->hasTable($table)) {
+                    continue;
+                }
+                $name = '`'.str_replace('`', '``', $prefix.$table).'`';
+                $result = $source->selectOne('SHOW CREATE TABLE '.$name);
+                $definition = is_object($result) ? ($result->{'Create Table'} ?? null) : null;
+                if (! is_string($definition) || $definition === '') {
+                    throw new BackupFailure('Could not read the transfer table definition.');
+                }
+                $definitions[$name] = $definition;
+            }
+
+            return $definitions;
+        } finally {
+            DB::purge('backup-schema');
+        }
+    }
+
+    /**
+     * @param  Generator<int, string>  $contents
+     * @param  array<string, string>  $definitions
+     * @return Generator<int, string>
+     */
+    private function withEmptyTransferSchema(Generator $contents, array $definitions): Generator
+    {
+        yield from $contents;
+        foreach (array_reverse(array_keys($definitions)) as $table) {
+            yield "\nDROP TABLE IF EXISTS ".$table.";\n";
+        }
+        foreach ($definitions as $definition) {
+            yield $definition.";\n";
+        }
     }
 
     /** @return array<string, mixed> */

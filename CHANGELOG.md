@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-* Exclude temporary account transfer leases from PostgreSQL and SQLite backups.
+* Exclude temporary account transfer leases from database backup artifacts.
 
 * Prepare the 3.0.0 application and extension version. Device clients must
   follow OpenAPI for sensitive account operations and versioned shares.
