@@ -2627,6 +2627,8 @@ paths:
         requested blobs; only owned+present ids are emitted, others silently skipped.
         Wire format per blob in request order: `[u32le idLen][id utf8][u32le dataLen][ciphertext]`.
         Max 512 ids. Throttle: 600 req/min. Never returns plaintext.
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -3579,6 +3581,8 @@ paths:
         silently skipped — 404-hiding). Wire format, per returned blob in request
         order: `[u32le idLen][id utf8][u32le dataLen][ciphertext]`. Max 512 ids.
         Throttle: 600 req/min. Never returns plaintext.
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -5471,6 +5475,8 @@ paths:
       tags: [Store]
       operationId: contactsRawBatch
       summary: Batch-download contacts shard blobs (framed)
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -5669,6 +5675,8 @@ paths:
       tags: [Store]
       operationId: notesRawBatch
       summary: Batch-download notes shard blobs (framed)
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -5853,6 +5861,8 @@ paths:
       tags: [Store]
       operationId: invoicesRawBatch
       summary: Batch-download invoices shard blobs (framed)
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -6253,6 +6263,8 @@ paths:
       tags: [Store]
       operationId: passwordsRawBatch
       summary: Batch-download passwords shard blobs (framed)
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:

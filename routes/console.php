@@ -39,6 +39,8 @@ Schedule::command('contacts:sweep-orphans')->daily()->onOneServer()->withoutOver
 Schedule::command('explore:sweep-orphans')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('shared-folders:sweep-orphans')->daily()->onOneServer()->withoutOverlapping();
 
+Schedule::command('blobs:sweep-multipart')->dailyAt('02:20')->onOneServer()->withoutOverlapping();
+
 // Refresh EUR exchange rates once a day for the finance amount suggestions (no user data).
 Schedule::command('finance:fetch-fx')->dailyAt('03:15')->onOneServer()->withoutOverlapping();
 

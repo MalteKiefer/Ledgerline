@@ -1034,7 +1034,13 @@ Keep separate keys, databases, cache instances and buckets for each environment.
 5. Configure a separate private S3 backup destination with independent credentials,
    a strong external `BACKUP_PASSPHRASE` and an encrypted `all` archive job.
    A passphrase alone does not enable encryption. Store recovery material offline.
-   Enable cleanup of abandoned multipart uploads on both buckets where supported.
+   Enable storage lifecycle cleanup of abandoned multipart uploads on both
+   buckets where supported. The daily `blobs:sweep-multipart` command also
+   aborts upload sessions older than 24 hours within the application's blob
+   prefixes. Its files disk credentials need `s3:ListBucketMultipartUploads`
+   on the bucket and `s3:AbortMultipartUpload` limited to those object prefixes.
+   The command never deletes completed objects. Review scheduler failures if
+   the provider restricts those permissions.
    S3 and B2 stream archives in parts of `BACKUP_PART_MIB` (default 32, range
    5 to 256, maximum 10,000 parts per object). Object lists still consume memory.
    SFTP and WebDAV adapters may buffer internally.

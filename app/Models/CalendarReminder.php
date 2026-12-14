@@ -33,6 +33,7 @@ class CalendarReminder extends Model
         return [
             'remind_at' => 'datetime',
             'delivered_at' => 'datetime',
+            'push_pending' => 'boolean',
         ];
     }
 

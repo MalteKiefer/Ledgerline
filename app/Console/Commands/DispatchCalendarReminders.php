@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Jobs\SendCalendarReminderPush;
 use App\Models\AppNotification;
 use App\Models\AppSettings;
 use App\Models\CalendarReminder;
-use App\Services\Notifications\ChannelNotifier;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -25,7 +27,7 @@ class DispatchCalendarReminders extends Command
 
     protected $description = 'Push generic notifications for due calendar reminders';
 
-    public function handle(ChannelNotifier $notifier): int
+    public function handle(): int
     {
         $now = Carbon::now();
 
@@ -37,44 +39,56 @@ class DispatchCalendarReminders extends Command
             ->get();
 
         $failed = 0;
-        $partial = 0;
+        $pushEnabled = $due->isNotEmpty() && AppSettings::current()->ntfy_enabled;
         foreach ($due as $reminder) {
             try {
                 // Commit the required in-app delivery and its acknowledgement
                 // together. Overlapping workers must not create another bell.
-                $sent = DB::transaction(function () use ($reminder, $now): bool {
+                DB::transaction(function () use ($reminder, $now, $pushEnabled): void {
                     $pending = CalendarReminder::query()->whereKey($reminder->getKey())
                         ->whereNull('delivered_at')->lockForUpdate()->first();
                     if ($pending === null) {
-                        return false;
+                        return;
                     }
                     $note = AppNotification::create([
                         'user_id' => $pending->user_id, 'category' => 'calendar', 'level' => 'info',
                         'title' => 'Calendar reminder', 'body' => 'You have an upcoming event.',
                     ]);
-                    if (! $note->exists || ! $pending->forceFill(['delivered_at' => $now])->save()) {
+                    if (! $note->exists || ! $pending->forceFill(['delivered_at' => $now, 'push_pending' => $pushEnabled])->save()) {
                         throw new \RuntimeException('Calendar delivery failed');
                     }
-
-                    return true;
                 });
             } catch (\Throwable $e) {
                 $failed++;
                 logger()->warning('Calendar delivery pending', ['error' => $e::class]);
+            }
+        }
 
+        $enqueueFailed = 0;
+        $pushQueue = config('queue.default') === 'sync' ? 'database' : null;
+        $pending = CalendarReminder::query()->where('push_pending', true)
+            ->where('delivered_at', '>=', $now->copy()->subDays(7))
+            ->orderBy('delivered_at')->limit(500)->pluck('id');
+        $lock = app(UniqueLock::class);
+        foreach ($pending as $id) {
+            if (! is_numeric($id)) {
                 continue;
             }
-            if (! $sent) {
-                continue;
-            }
+            $job = (new SendCalendarReminderPush((int) $id))->onConnection($pushQueue);
             try {
-                $settings = AppSettings::current();
-                if ($settings->ntfy_enabled) {
-                    $notifier->ntfy($settings, 'Calendar reminder', 'You have an upcoming event.', ['click' => route('calendar.index')]);
+                // Leave the durable pending marker until the worker sends or
+                // exhausts retries. The unique lock avoids duplicate enqueues.
+                if ($lock->acquire($job)) {
+                    try {
+                        Bus::dispatch($job);
+                    } catch (\Throwable $e) {
+                        $lock->release($job);
+                        throw $e;
+                    }
                 }
             } catch (\Throwable $e) {
-                $partial++;
-                logger()->warning('Calendar desktop delivered, push failed', ['error' => $e::class]);
+                $enqueueFailed++;
+                logger()->warning('Calendar push waiting for queue', ['error' => $e::class]);
             }
         }
 
@@ -84,8 +98,8 @@ class DispatchCalendarReminders extends Command
             ->where('delivered_at', '<', $now->copy()->subDays(7))
             ->delete();
 
-        $this->info("Calendar reminders pending: {$failed}, partial: {$partial}.");
+        $this->info("Calendar reminders pending: {$failed}, push enqueue failures: {$enqueueFailed}.");
 
-        return $failed > 0 || $partial > 0 ? self::FAILURE : self::SUCCESS;
+        return $failed > 0 || $enqueueFailed > 0 ? self::FAILURE : self::SUCCESS;
     }
 }

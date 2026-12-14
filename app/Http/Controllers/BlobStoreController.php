@@ -22,6 +22,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Psr\Http\Message\StreamInterface;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -694,48 +695,92 @@ abstract class BlobStoreController extends Controller
             'blobs.*' => ['required', 'string', 'uuid'],
         ]);
 
-        // Only ids that are BOTH owned (in the ledger) AND present on disk, keeping
-        // the caller's request order for deterministic client-side splitting.
         $requested = array_values(array_unique(
             $request->collect('blobs')->map(static fn ($b): string => is_scalar($b) ? (string) $b : '')->all()
         ));
-        $owned = (clone $this->scopeLedger($request))
-            ->whereIn('blob', $requested)
-            ->pluck('blob')
-            ->all();
-        $ownedSet = array_flip(array_values(array_filter($owned, 'is_string')));
-
+        $sizes = (clone $this->scopeLedger($request))->whereIn('blob', $requested)->pluck('size', 'blob');
         $disk = $this->disk();
         $prefix = $this->module();
-        $ids = array_values(array_filter($requested, static fn (string $b): bool => isset($ownedSet[$b])));
 
-        return response()->stream(function () use ($ids, $disk, $prefix): void {
+        return response()->stream(function () use ($requested, $sizes, $disk, $prefix): void {
             $out = fopen('php://output', 'wb');
             if ($out === false) {
                 return;
             }
-            foreach ($ids as $blob) {
-                $path = $prefix.'/'.$blob;
-                if (! $disk->exists($path)) {
-                    continue;
+            $remaining = 32 * 1024 * 1024;
+            $deadline = hrtime(true) + 20_000_000_000;
+            try {
+                foreach ($requested as $blob) {
+                    if (connection_aborted() || hrtime(true) >= $deadline) {
+                        break;
+                    }
+                    $size = $sizes->get($blob);
+                    if (! is_numeric($size) || (int) $size < 1 || (int) $size > self::CHUNK_PART_SIZE) {
+                        continue; // Missing, foreign, legacy without a known size or too large for batch.
+                    }
+                    $size = (int) $size;
+                    $header = pack('V', strlen($blob)).$blob.pack('V', $size);
+                    if ($size + strlen($header) > $remaining) {
+                        continue;
+                    }
+                    // Stage one bounded ciphertext frame. A missing or truncated
+                    // object cannot result in a broken length prefix on the wire.
+                    $contents = $this->readBatchObject($disk, $prefix.'/'.$blob, $size, $deadline);
+                    if ($contents === null) {
+                        continue;
+                    }
+                    fwrite($out, $header);
+                    fwrite($out, $contents);
+                    $remaining -= $size + strlen($header);
+                    flush();
                 }
-                $stream = $disk->readStream($path);
-                if ($stream === false || $stream === null) {
-                    continue;
-                }
-                $size = (int) $disk->size($path);
-                fwrite($out, pack('V', strlen($blob)).$blob.pack('V', $size));
-                stream_copy_to_stream($stream, $out);
-                fclose($stream);
-                flush();
+            } finally {
+                fclose($out);
             }
-            fclose($out);
         }, 200, [
             'Content-Type' => 'application/octet-stream',
             'X-Content-Type-Options' => 'nosniff',
             'Content-Security-Policy' => "default-src 'none'; sandbox",
             'Cache-Control' => 'private, no-store',
         ]);
+    }
+
+    private function readBatchObject(Filesystem $disk, string $path, int $size, int|float $deadline): ?string
+    {
+        $stream = null;
+        try {
+            if ($disk instanceof AwsS3V3Adapter) {
+                $timeout = ($deadline - hrtime(true)) / 1_000_000_000;
+                if ($timeout <= 0) {
+                    return null;
+                }
+                // One bounded GET instead of HEAD/GET/HEAD. The extra byte
+                // detects an object larger than the ownership ledger specifies.
+                $body = $disk->getClient()->getObject([
+                    'Bucket' => $this->bucket(),
+                    'Key' => $disk->path($path),
+                    'Range' => 'bytes=0-'.$size,
+                    '@http' => ['timeout' => $timeout, 'connect_timeout' => min(3, $timeout)],
+                    '@retries' => 0,
+                ])['Body'];
+                $stream = $body instanceof StreamInterface ? $body->detach() : null;
+            } else {
+                $stream = $disk->readStream($path);
+            }
+            if (! is_resource($stream)) {
+                return null;
+            }
+            $contents = stream_get_contents($stream, $size + 1);
+
+            return is_string($contents) && strlen($contents) === $size ? $contents : null;
+        } catch (\Throwable) {
+            // Omitted IDs use the existing individually retriable GET path.
+            return null;
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
     }
 
     /**
