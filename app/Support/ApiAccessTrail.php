@@ -22,10 +22,10 @@ use Laravel\Sanctum\PersonalAccessToken;
  */
 final class ApiAccessTrail
 {
-    /** Coarse route group for a request path, e.g. api/v1/files/... → "files". */
+    /** Coarse group from the registered route template, e.g. api/v1/files/... → "files". */
     public static function routeGroup(Request $request): string
     {
-        $segments = explode('/', trim($request->path(), '/'));
+        $segments = explode('/', trim($request->route()?->uri() ?? '', '/'));
         // api / v1 / <group> / …
         $group = $segments[2] ?? ($segments[0] ?? '');
 
@@ -48,7 +48,6 @@ final class ApiAccessTrail
                 'token_id' => $id,
                 'user_id' => is_numeric($token->tokenable_id) ? (int) $token->tokenable_id : null,
                 'ip' => $request->ip(),
-                'user_agent' => mb_substr((string) $request->userAgent(), 0, 255) ?: null,
                 'route_group' => self::routeGroup($request),
                 'status' => $status,
                 'created_at' => now(),

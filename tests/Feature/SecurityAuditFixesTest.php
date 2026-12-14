@@ -7,7 +7,6 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Support\OutboundUrl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -23,7 +22,7 @@ class SecurityAuditFixesTest extends TestCase
 
         // Alice uploads a blob (recorded in file_blobs as hers).
         $blob = $this->actingAs($alice)->post(route('files.upload'), [
-            'file' => UploadedFile::fake()->create('a.bin', 4),
+            'file' => self::sealedUpload(4),
         ])->assertCreated()->json('id');
 
         // Bob cannot download Alice's blob; his delete is a uniform idempotent

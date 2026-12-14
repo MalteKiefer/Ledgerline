@@ -19,13 +19,12 @@ class MailImmutableTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function message(User $user, ?MailAccount $account, bool $seen = false): MailMessage
+    private function message(User $user, ?MailAccount $account): MailMessage
     {
         $m = new MailMessage([
             'id' => (string) Str::uuid(),
             'account_id' => $account?->id,
             'folder' => 'INBOX',
-            'seen' => $seen,
             'content_hash' => hash('sha256', Str::uuid()->toString()),
             'size' => 3,
             'sealed_key' => '{}',
@@ -89,7 +88,7 @@ class MailImmutableTest extends TestCase
         $message = $this->message($user, $account);
 
         $payload = base64_encode(random_bytes(24).pack('V', 32).random_bytes(32));
-        $key = json_encode(['suite' => 1, 'epk' => base64_encode(random_bytes(32)), 'kem_ct' => base64_encode(random_bytes(1088)), 'c' => base64_encode(random_bytes(48)), 'n' => base64_encode(random_bytes(24))], JSON_THROW_ON_ERROR);
+        $key = json_encode(['suite' => 1, 'epk' => base64_encode(random_bytes(32)), 'kem_ct' => base64_encode(random_bytes(1088)), 'c' => base64_encode(random_bytes(48)), 'n' => base64_encode(random_bytes(24))], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         $this->actingAs($user)->postJson("/api/v1/mail/messages/{$message->id}/envelope", [
             'envelope' => $payload, 'envelope_key' => $key,
         ])->assertOk()->assertJson(['stored' => true]);

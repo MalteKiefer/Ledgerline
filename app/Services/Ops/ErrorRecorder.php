@@ -5,14 +5,12 @@ declare(strict_types=1);
 namespace App\Services\Ops;
 
 use App\Models\ErrorEvent;
-use App\Support\Redactor;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
@@ -21,7 +19,7 @@ use Throwable;
  * Records unhandled exceptions into the in-app error log (no external service).
  * Expected/benign exceptions (validation, auth, 4xx, CSRF, 404) are ignored so
  * the log only surfaces genuine server faults. Everything is deduplicated by a
- * fingerprint and redacted of obvious secrets before storage.
+ * fingerprint. Never store exception text, arguments, URLs or request data.
  */
 class ErrorRecorder
 {
@@ -37,8 +35,7 @@ class ErrorRecorder
         TokenMismatchException::class,
     ];
 
-    /** @param  array<string, mixed>  $context */
-    public function record(Throwable $e, array $context = []): void
+    public function record(Throwable $e): void
     {
         if (self::$recording || ! $this->shouldRecord($e)) {
             return;
@@ -46,7 +43,7 @@ class ErrorRecorder
 
         self::$recording = true;
         try {
-            $this->store($e, $context);
+            $this->store($e);
         } catch (Throwable) {
             // Never let error recording break the request or recurse.
         } finally {
@@ -70,20 +67,12 @@ class ErrorRecorder
         return true;
     }
 
-    /** @param  array<string, mixed>  $context */
-    private function store(Throwable $e, array $context): void
+    private function store(Throwable $e): void
     {
-        $message = $this->redact($e->getMessage());
-        $fingerprint = sha1(implode('|', [
-            $e::class,
-            $e->getFile(),
-            $e->getLine(),
-            // Normalise digits so the same fault with varying ids/counts folds together.
-            preg_replace('/\d+/', '#', $message),
-        ]));
-
+        $message = class_basename($e).' at '.basename($e->getFile()).':'.$e->getLine();
+        $fingerprint = sha1(implode('|', [$e::class, $e->getFile(), $e->getLine()]));
         $now = Carbon::now();
-        $context = array_merge($this->requestContext(), $context);
+        $context = $this->requestContext();
 
         $existing = ErrorEvent::where('fingerprint', $fingerprint)->first();
         if ($existing !== null) {
@@ -102,11 +91,11 @@ class ErrorRecorder
             'fingerprint' => $fingerprint,
             'level' => 'error',
             'exception' => $e::class,
-            'message' => Str::limit($message, 2000),
+            'message' => $message,
             'file' => $this->relative($e->getFile()),
             'line' => $e->getLine(),
             'context' => $context,
-            'trace' => Str::limit($this->redact($e->getTraceAsString()), 8000),
+            'trace' => null,
             'count' => 1,
             'first_seen_at' => $now,
             'last_seen_at' => $now,
@@ -129,7 +118,7 @@ class ErrorRecorder
 
             return array_filter([
                 'method' => $request->method(),
-                'path' => '/'.ltrim($request->path(), '/'),
+                'path' => $request->route()?->uri(),
                 'user_id' => Auth::id(),
             ], fn ($v) => $v !== null);
         } catch (Throwable) {
@@ -139,12 +128,8 @@ class ErrorRecorder
 
     private function relative(string $path): string
     {
-        return str_replace(base_path().DIRECTORY_SEPARATOR, '', $path);
-    }
+        $root = base_path().DIRECTORY_SEPARATOR;
 
-    /** Strip obvious secrets a message/trace may echo (passwords, URIs, tokens). */
-    private function redact(string $text): string
-    {
-        return Redactor::redact($text);
+        return str_starts_with($path, $root) ? substr($path, strlen($root)) : basename($path);
     }
 }

@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Models\SharedVault;
 use App\Models\SharedVaultStore;
+use App\Rules\SealedPayload;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -58,7 +59,7 @@ class SharedVaultStoreController extends Controller
 
         $manifestMax = config('vault.manifest_max_bytes');
         $request->validate([
-            'sealed_manifest' => ['required', 'string', 'max:'.(is_numeric($manifestMax) ? (int) $manifestMax : 0)],
+            'sealed_manifest' => ['bail', 'required', 'string', 'max:'.(is_numeric($manifestMax) ? (int) $manifestMax : 0), SealedPayload::Root],
             'expected_version' => ['required', 'integer', 'min:0'],
         ]);
 

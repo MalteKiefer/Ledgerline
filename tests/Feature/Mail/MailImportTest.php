@@ -25,7 +25,7 @@ class MailImportTest extends TestCase
                 'kem_ct' => base64_encode(random_bytes(1088)),
                 'c' => base64_encode(random_bytes(48)),
                 'n' => base64_encode(random_bytes(24)),
-            ], JSON_THROW_ON_ERROR),
+            ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
             'dedup' => str_repeat('b', 64),
         ];
     }

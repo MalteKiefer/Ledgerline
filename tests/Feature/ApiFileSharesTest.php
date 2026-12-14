@@ -43,7 +43,7 @@ class ApiFileSharesTest extends TestCase
 
         $token = $this->postJson(route('api.files.shares.store'), [
             'kind' => 'file',
-            'sealed_manifest' => 'SEALED',
+            'sealed_manifest' => self::sealed('SEALED', true),
             'blob_refs' => [$ref],
             'allow_download' => true,
         ], $h)->assertOk()->json('token');
@@ -61,7 +61,7 @@ class ApiFileSharesTest extends TestCase
 
         $token = $this->postJson(route('api.files.shares.store'), [
             'kind' => 'folder',
-            'sealed_manifest' => 'SEALED',
+            'sealed_manifest' => self::sealed('SEALED', true),
             'blob_refs' => [$ref],
             'allow_download' => true,
         ], $h)->assertOk()->json('token');
@@ -77,7 +77,7 @@ class ApiFileSharesTest extends TestCase
 
         $this->postJson(route('api.files.shares.store'), [
             'kind' => 'gallery_album',
-            'sealed_manifest' => 'X',
+            'sealed_manifest' => self::sealed('X', true),
             'blob_refs' => [$ref],
             'allow_download' => true,
         ], $h)->assertStatus(422);
@@ -91,7 +91,7 @@ class ApiFileSharesTest extends TestCase
 
         $token = $this->postJson(route('api.files.shares.store'), [
             'kind' => 'file',
-            'sealed_manifest' => 'SEALED',
+            'sealed_manifest' => self::sealed('SEALED', true),
             'blob_refs' => [$ref],
             'allow_download' => true,
         ], $h)->assertOk()->json('token');
@@ -109,7 +109,7 @@ class ApiFileSharesTest extends TestCase
     {
         $this->postJson(route('api.files.shares.store'), [
             'kind' => 'file',
-            'sealed_manifest' => 'SEALED',
+            'sealed_manifest' => self::sealed('SEALED', true),
             'blob_refs' => [],
             'allow_download' => true,
         ])->assertUnauthorized();

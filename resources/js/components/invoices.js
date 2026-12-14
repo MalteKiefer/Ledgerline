@@ -1,4 +1,5 @@
 // invoices component. Extracted from app.js.
+import { receiptPreview } from '../shared/receipt-preview.js';
 import { zkModule, bootStore } from '../shared/zk-module';
 import { nextSeqForYear, duplicateNumbers as dupNumbers, missingNumbers as gapNumbers, invoicesInYear, invoiceYear } from '../shared/invoice-numbering';
 import { parseInvoiceFilename, parseInvoiceText, buildImportDraft } from '../shared/invoice-pdf-import';
@@ -30,7 +31,7 @@ export default (config = {}, labels = {}) => ({
     ...zkModule({ store: 'invoices', instance: () => window.LLInvoicesStore, afterLoad: async (self, ms) => {
         if (! await bootStore(self.$store, 'company') || ! self.$store.vault.unlocked) throw new Error('Vault locked');
         self.company = companyProfile(window.LLModuleStore.company.data.profile);
-        self._migratePartnerContacts(); self._migrateCategoryIds(); self._seedCategoryStyles(); self._migrateReceiptCategories(); ms._afterRebase = () => self._reresolveOpenRefs(); }, map: { invoices: 'invoices', paymentMethods: 'paymentMethods', transactions: 'transactions', partners: 'partners', financeCategories: 'financeCategories', projects: 'projects' }, onLock: (self) => { window.LLModuleStore.company.reset(); self.company = companyProfile(); self.closeMailInvoice(); self._printing = null; self._revokeInvoicePdf?.(); self.view = 'list'; self.current = null; self.payEditing = null; self.payView = 'list'; self.payAccount = null; self.stmt = null; self.openProjectId = null; self.projectEditing = null; self.expenseEditing = null; self.receiptPicker = false; self.partnersView = 'list'; self.openPartnerId = null; self.partnerEditMode = false; self.eigenbeleg = null; self._egTx = null; self.showInvTrash = false; self.showReceiptTrash = false; self.catEditing = null; self.customerPicker = false; } }),
+        self._migratePartnerContacts(); self._migrateCategoryIds(); self._seedCategoryStyles(); self._migrateReceiptCategories(); ms._afterRebase = () => self._reresolveOpenRefs(); }, map: { invoices: 'invoices', paymentMethods: 'paymentMethods', transactions: 'transactions', partners: 'partners', financeCategories: 'financeCategories', projects: 'projects' }, onLock: (self) => { window.LLModuleStore.company.reset(); self.company = companyProfile(); self.closeMailInvoice(); self.closeReceiptPreview(); self.closeAssignPreview(); self.closeReceiptDoc(); self._printing = null; self._revokeInvoicePdf?.(); self.view = 'list'; self.current = null; self.payEditing = null; self.payView = 'list'; self.payAccount = null; self.stmt = null; self.openProjectId = null; self.projectEditing = null; self.expenseEditing = null; self.receiptPicker = false; self.partnersView = 'list'; self.openPartnerId = null; self.partnerEditMode = false; self.eigenbeleg = null; self._egTx = null; self.showInvTrash = false; self.showReceiptTrash = false; self.catEditing = null; self.customerPicker = false; } }),
 
     company: companyProfile(),
     _labelsByLang: config.labelsByLang || {},
@@ -494,16 +495,15 @@ export default (config = {}, labels = {}) => ({
         try {
             const buf = await fetchBlobBuffer(`${config.rawBase}/${up.blob}`);
             const plain = window.Vault.decryptFile(buf, up.key);
-            const url = URL.createObjectURL(new Blob([plain], { type: up.mime || 'application/octet-stream' }));
-            this.assignPreview = { url, mime: up.mime || '', name: up.name || '' };
+            this.assignPreview = receiptPreview(plain, up);
         } catch (e) { /* preview is best-effort */ }
     },
     closeAssignPreview() {
         if (this.assignPreview?.url) { try { URL.revokeObjectURL(this.assignPreview.url); } catch (e) { /* */ } }
         this.assignPreview = null;
     },
-    get assignPreviewIsImage() { return /^image\//.test(this.assignPreview?.mime || '') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(this.assignPreview?.name || ''); },
-    get assignPreviewIsPdf() { return this.assignPreview?.mime === 'application/pdf' || /\.pdf$/i.test(this.assignPreview?.name || ''); },
+    get assignPreviewIsImage() { return /^image\//.test(this.assignPreview?.mime || ''); },
+    get assignPreviewIsPdf() { return this.assignPreview?.mime === 'application/pdf'; },
     assignQuery: '',
     assignCandidates() {
         const raw = this.assignQuery.trim();
@@ -576,16 +576,15 @@ export default (config = {}, labels = {}) => ({
         try {
             const buf = await fetchBlobBuffer(`${config.rawBase}/${r.blob}`);
             const plain = window.Vault.decryptFile(buf, r.key);
-            const url = URL.createObjectURL(new Blob([plain], { type: r.mime || 'application/octet-stream' }));
-            this.docPreview = { url, mime: r.mime || '', name: r.name || '' };
+            this.docPreview = receiptPreview(plain, r);
         } catch (e) { /* preview is best-effort */ }
     },
     closeDocPreview() {
         if (this.docPreview?.url) { try { URL.revokeObjectURL(this.docPreview.url); } catch (e) { /* */ } }
         this.docPreview = null;
     },
-    get docPreviewIsImage() { return /^image\//.test(this.docPreview?.mime || '') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(this.docPreview?.name || ''); },
-    get docPreviewIsPdf() { return this.docPreview?.mime === 'application/pdf' || /\.pdf$/i.test(this.docPreview?.name || ''); },
+    get docPreviewIsImage() { return /^image\//.test(this.docPreview?.mime || ''); },
+    get docPreviewIsPdf() { return this.docPreview?.mime === 'application/pdf'; },
     receiptContacts() {
         const q = (this.receiptDoc?.r.contactQuery || '').trim().toLowerCase();
         let list = this._receiptContacts;
@@ -1088,18 +1087,17 @@ export default (config = {}, labels = {}) => ({
         try {
             const buf = await fetchBlobBuffer(`${config.rawBase}/${r.blob}`);
             const plain = window.Vault.decryptFile(buf, r.key);
-            const url = URL.createObjectURL(new Blob([plain], { type: r.mime || 'application/octet-stream' }));
             this.closeReceiptPreview();
-            this.receiptPreview = { url, mime: r.mime || '', name: r.name || '' };
+            this.receiptPreview = receiptPreview(plain, r);
         } catch (e) { window.llToast?.(labels.downloadFailed || 'Could not open file.'); }
     },
     closeReceiptPreview() {
         if (this.receiptPreview?.url) { try { URL.revokeObjectURL(this.receiptPreview.url); } catch (e) { /* */ } }
         this.receiptPreview = null;
     },
-    get previewIsImage() { return /^image\//.test(this.receiptPreview?.mime || '') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(this.receiptPreview?.name || ''); },
-    get previewIsPdf() { return this.receiptPreview?.mime === 'application/pdf' || /\.pdf$/i.test(this.receiptPreview?.name || ''); },
-    openReceiptInTab() { if (this.receiptPreview?.url) window.open(this.receiptPreview.url, '_blank'); },
+    get previewIsImage() { return /^image\//.test(this.receiptPreview?.mime || ''); },
+    get previewIsPdf() { return this.receiptPreview?.mime === 'application/pdf'; },
+    openReceiptInTab() { if (this.receiptPreview?.url) window.open(this.receiptPreview.url, '_blank', 'noopener,noreferrer'); },
 
     // ---- Bulk receipt export (ZIP) for the tax advisor ----
     exportBusy: false,
@@ -2194,9 +2192,8 @@ export default (config = {}, labels = {}) => ({
         try {
             const buf = await fetchBlobBuffer(`${config.rawBase}/${ref.blob}`);
             const plain = window.Vault.decryptFile(buf, ref.key);
-            const url = URL.createObjectURL(new Blob([plain], { type: ref.mime || 'application/octet-stream' }));
             this.closeReceiptPreview(); // revoke any previous url first
-            this.receiptPreview = { url, mime: ref.mime || 'application/pdf', name: ref.name || 'PDF' };
+            this.receiptPreview = receiptPreview(plain, ref);
         } catch (e) { window.llToast?.(labels.downloadFailed || 'Could not open file.'); }
     },
     openOriginalPdf(inv) { return this._openBlob(inv?.pdf ? { ...inv.pdf, mime: 'application/pdf' } : null); },

@@ -52,3 +52,16 @@ describe('shard content crypto (web vault.js <-> extension)', () => {
         await expect(decryptContent(blob, encFileKey, vk())).rejects.toThrow();
     });
 });
+
+it('rejects a missing authenticated final frame, truncation and oversized trailers', async () => {
+    const key = vk();
+    const enc = Vault.newContentEncryptorWith(key);
+    const first = enc.encryptChunk(new Uint8Array(256), false);
+    const last = enc.encryptChunk(new Uint8Array(123), true);
+    const wrapped = enc.sealKey();
+    for (const pieces of [[first], [first, last.slice(0, -1)], [first, last, new Uint8Array(512)]]) {
+        const bytes = await new Blob([enc.header, ...pieces]).arrayBuffer();
+        expect(() => Vault.decryptFileWith(bytes, wrapped, key)).toThrow();
+        await expect(decryptContent(bytes, wrapped, key)).rejects.toThrow();
+    }
+});

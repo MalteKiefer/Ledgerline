@@ -38,7 +38,11 @@ final class BackupVerifier
      */
     public function verify(BackupRun $run, ?string $passphrase): array
     {
-        $result = $this->run($run, $passphrase);
+        try {
+            $result = $this->run($run, $passphrase);
+        } catch (Throwable $e) {
+            $result = ['ok' => false, 'message' => 'Verification failed ('.class_basename($e).').'];
+        }
 
         $run->update([
             'verified_at' => Carbon::now(),
@@ -72,40 +76,35 @@ final class BackupVerifier
 
         $encHandle = DiskTempFile::create('llvenc');
         $decHandle = null;
-        try {
-            $this->download($fs, $run->filename, $encHandle->path());
-            if ($run->archive_sha256 !== null && hash_file('sha256', $encHandle->path()) !== $run->archive_sha256) {
-                return ['ok' => false, 'message' => 'Archive checksum mismatch.'];
-            }
-            $storedBytes = (int) (filesize($encHandle->path()) ?: 0);
-
-            $encrypted = str_ends_with($run->filename, '.enc');
-            if ($encrypted) {
-                if (($passphrase ?? '') === '') {
-                    return ['ok' => false, 'message' => 'A passphrase is required to verify an encrypted archive.'];
-                }
-                $decHandle = DiskTempFile::create('llvdec');
-                try {
-                    $this->cipher->decryptFile($encHandle->path(), $decHandle->path(), (string) $passphrase);
-                } catch (Throwable $e) {
-                    return ['ok' => false, 'message' => 'Decryption failed — wrong passphrase or the archive is corrupt. ('.$e->getMessage().')'];
-                }
-            }
-
-            $inspectPath = $decHandle !== null ? $decHandle->path() : $encHandle->path();
-            $inner = $this->inspect($inspectPath, (string) $run->filename);
-
-            $parts = ['Downloaded '.Bytes::format($storedBytes).'.'];
-            if ($encrypted) {
-                $parts[] = 'Decrypted successfully (integrity verified).';
-            }
-            $parts[] = $inner['message'];
-
-            return ['ok' => $inner['ok'], 'message' => implode(' ', $parts)];
-        } catch (Throwable $e) {
-            return ['ok' => false, 'message' => 'Verification error: '.$e->getMessage()];
+        $this->download($fs, $run->filename, $encHandle->path());
+        if ($run->archive_sha256 !== null && hash_file('sha256', $encHandle->path()) !== $run->archive_sha256) {
+            return ['ok' => false, 'message' => 'Archive checksum mismatch.'];
         }
-        // DiskTempFile destructors ($encHandle, $decHandle) clean up on scope exit.
+        $storedBytes = (int) (filesize($encHandle->path()) ?: 0);
+
+        $encrypted = str_ends_with($run->filename, '.enc');
+        if ($encrypted) {
+            if (($passphrase ?? '') === '') {
+                return ['ok' => false, 'message' => 'A passphrase is required to verify an encrypted archive.'];
+            }
+            $decHandle = DiskTempFile::create('llvdec');
+            try {
+                $this->cipher->decryptFile($encHandle->path(), $decHandle->path(), (string) $passphrase);
+            } catch (Throwable) {
+                return ['ok' => false, 'message' => 'Decryption failed — wrong passphrase or the archive is corrupt.'];
+            }
+        }
+
+        $inspectPath = $decHandle !== null ? $decHandle->path() : $encHandle->path();
+        $inner = $this->inspect($inspectPath, (string) $run->filename);
+
+        $parts = ['Downloaded '.Bytes::format($storedBytes).'.'];
+        if ($encrypted) {
+            $parts[] = 'Decrypted successfully (integrity verified).';
+        }
+        $parts[] = $inner['message'];
+
+        return ['ok' => $inner['ok'], 'message' => implode(' ', $parts)];
     }
 
     /**

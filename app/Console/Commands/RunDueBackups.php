@@ -33,7 +33,7 @@ class RunDueBackups extends Command
                     $dispatched++;
                 }
             } catch (\Throwable $e) {
-                $this->warn("Skipping job #{$job->id}: {$e->getMessage()}");
+                $this->warn("Skipping job #{$job->id}: ".class_basename($e));
             }
         }
 

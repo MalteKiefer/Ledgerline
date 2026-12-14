@@ -1,3 +1,13 @@
+<div class="rounded-2xl border border-black/10 p-4 dark:border-white/10">
+  <label class="flex items-center gap-3 text-sm">
+    <input type="checkbox" :checked="!!settings?.pushReminders" :disabled="pushBusy" @change="togglePushReminders()">
+    {{ __('calendar.server_push') }}
+  </label>
+  <p x-cloak x-show="pushError" role="alert" class="text-sm text-red-600">{{ __('calendar.server_push_failed') }}
+    <button type="button" class="underline" @click="retryPush()">{{ __('files.retry') }}</button>
+  </p>
+</div>
+
 {{-- System calendars (birthdays / public holidays) + subscribed public iCal feeds.
      Bound to the calendar() Alpine component (sealed calendar store); used on the
      Profile → Calendar settings page. --}}
@@ -41,7 +51,7 @@
   </div>
 </div>
 
-{{-- School holidays (Ferien) — one-click subscribe via OpenHolidays --}}
+{{-- School holidays (Ferien) — local ICS snapshot --}}
 <div class="mt-3 rounded-2xl border border-black/[0.06] dark:border-white/10 p-4">
   <div class="flex items-center gap-3">
     <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white" style="background:#e2915a">
@@ -60,7 +70,8 @@
       <option value="">{{ __('calendar.region_select') }}</option>
       <template x-for="r in schoolRegions()" :key="r.code"><option :value="r.code" x-text="r.name"></option></template>
     </select>
-    <x-button variant="secondary" size="sm" ::disabled="!schoolForm.region || _subBusy" @click="addSchoolHolidays()">{{ __('calendar.school_add') }}</x-button>
+    <input hidden type="file" accept=".ics,text/calendar" x-ref="schoolFile" @change="addSchoolHolidays($event.target.files[0]); $event.target.value = ''">
+    <x-button variant="secondary" size="sm" ::disabled="!schoolForm.region || _subBusy" @click="$refs.schoolFile.click()">{{ __('calendar.school_add') }}</x-button>
   </div>
 </div>
 

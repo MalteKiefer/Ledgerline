@@ -60,7 +60,6 @@ class MailMessageController extends Controller
             'size' => $message->size,
             'created_at' => $message->created_at?->toIso8601String(),
             'sealed_key' => $message->sealed_key,
-            'seen' => $message->seen,
             'trashed' => $message->trashed_at !== null,
             // Per-message sealed envelope (headers) for the fast list/search index;
             // null until the client has built it (see MailEnvelopeController).

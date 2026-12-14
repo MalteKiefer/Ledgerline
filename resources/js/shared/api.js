@@ -11,7 +11,10 @@ export function jsonHeaders() {
 }
 
 export async function apiRequest(method, url, body) {
-    const res = await fetch(url, { method, headers: jsonHeaders(), body: body ? JSON.stringify(body) : undefined });
+    const headers = jsonHeaders();
+    const multipart = body instanceof FormData;
+    if (multipart) delete headers['Content-Type']; // The browser supplies the boundary.
+    const res = await fetch(url, { method, headers, body: multipart ? body : body ? JSON.stringify(body) : undefined });
     if (! res.ok) throw new Error('request failed');
     return res.json().catch(() => ({}));
 }

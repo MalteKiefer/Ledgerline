@@ -26,8 +26,8 @@ class PreferencesController extends Controller
             'temp' => ['sometimes', 'string', 'in:c,f'],
             'glucose' => ['sometimes', 'string', 'in:mgdl,mmoll'],
             'time_format' => ['sometimes', 'string', 'in:24h,12h'],
-            'mail_remote' => ['sometimes', 'boolean'],
-            'mail_scripts' => ['sometimes', 'boolean'],
+            'mail_remote' => ['prohibited'],
+            'mail_scripts' => ['prohibited'],
             'cal_week_numbers' => ['sometimes', 'boolean'],
             'cal_week_start' => ['sometimes', 'string', 'in:mon,sun'],
             'cal_default_view' => ['sometimes', 'string', 'in:month,week,day'],
@@ -51,10 +51,8 @@ class PreferencesController extends Controller
                 $update[$column] = $request->string($key)->value();
             }
         }
-        foreach (['mail_remote' => 'mail_load_remote', 'mail_scripts' => 'mail_allow_scripts', 'cal_week_numbers' => 'cal_week_numbers'] as $key => $column) {
-            if ($request->has($key)) {
-                $update[$column] = $request->boolean($key);
-            }
+        if ($request->has('cal_week_numbers')) {
+            $update['cal_week_numbers'] = $request->boolean('cal_week_numbers');
         }
         foreach (['cal_day_start' => 'cal_day_start', 'cal_day_end' => 'cal_day_end'] as $key => $column) {
             if ($request->has($key)) {

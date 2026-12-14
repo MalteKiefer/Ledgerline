@@ -16,7 +16,6 @@ use App\Services\Backup\Sources\ModuleBlobSource;
 use App\Support\BlobRegistry;
 use App\Support\BlobStore;
 use App\Support\Bytes;
-use App\Support\Redactor;
 use Carbon\Carbon;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\File;
@@ -112,7 +111,7 @@ final class BackupManager
         $fs = null;
 
         try {
-            $step(sprintf('Backup "%s" started (source: %s).', $job->name, $source));
+            $step(sprintf('Backup #%d started (source: %s).', $job->id, $source));
             // Unencrypted backups are allowed (operator opt-out, Security-Register) —
             // for a database source that means the non-ZK rows + wrapped vault keys
             // leave the box in cleartext; the UI warns before saving such a job. What
@@ -120,12 +119,12 @@ final class BackupManager
             // which would silently ship a cleartext archive under the illusion of
             // encryption — that is a hard error here (seeder/console/legacy safety net).
             if ($job->encrypt && ! $job->effectivePassphrase()) {
-                throw new RuntimeException('Encryption is enabled but no passphrase is set.');
+                throw new BackupFailure('Encryption is enabled but no passphrase is set.');
             }
             if ($job->destination === null) {
-                throw new RuntimeException('No destination configured for this backup job.');
+                throw new BackupFailure('No destination configured for this backup job.');
             }
-            $step('Destination: '.$job->destination->name.' ('.$job->destination->driver.').');
+            $step('Destination #'.$job->destination->id.'.');
 
             $prefix = (Str::slug($job->name) ?: 'backup').'-'.$job->id;
             if ($batch !== null) {
@@ -171,12 +170,12 @@ final class BackupManager
                 $cursor = $ledger::query()->max('created_at');
 
                 if ($needFull) {
-                    $step('Full reconcile of '.$source.' → '.$prefix.'…');
+                    $step('Full reconcile of '.$source.'…');
                     $r = $this->mirror->mirror($fs, $diskPrefix, $prefix, $step, $checkCancel, $this->checkedFiles($sourceObj));
                     $full = Carbon::now()->toIso8601String();
-                    $summary = sprintf('%s → %s (%s, %d uploaded, %d removed, full reconcile)', $source, $prefix, Bytes::format($bytes), $r['uploaded'], $r['removed']);
+                    $summary = sprintf('%s (%s, %d uploaded, %d removed, full reconcile)', $source, Bytes::format($bytes), $r['uploaded'], $r['removed']);
                 } else {
-                    $step('Incremental mirror of '.$source.' → '.$prefix.'…');
+                    $step('Incremental mirror of '.$source.'…');
                     // Use >= not >: gallery/file blobs stamp created_at to the START OF
                     // THE HOUR, so many blobs share one timestamp. A strict > cursor
                     // (= max(created_at)) would skip every blob added later in the same
@@ -192,10 +191,10 @@ final class BackupManager
                         ->all();
                     $r = $this->mirror->delta($fs, $diskPrefix, $prefix, $newBlobs, $step, $checkCancel);
                     if ($r['missing'] > 0) {
-                        throw new RuntimeException('Mirror incomplete: could not read '.$r['missing'].' ledger object(s).');
+                        throw new BackupFailure('Mirror incomplete: could not read '.$r['missing'].' ledger object(s).');
                     }
                     $full = $state['full'];
-                    $summary = sprintf('%s → %s (%s, %d new)', $source, $prefix, Bytes::format($bytes), $r['uploaded']);
+                    $summary = sprintf('%s (%s, %d new)', $source, Bytes::format($bytes), $r['uploaded']);
                 }
                 $checkpoints[$source] = ['target' => $target, 'full' => $full, 'cursor' => is_string($cursor) ? $cursor : null];
                 $job->forceFill(['mirror_checkpoints' => $checkpoints])->save();
@@ -211,7 +210,7 @@ final class BackupManager
                 if ($job->encrypt) {
                     $passphrase = $job->effectivePassphrase();
                     if ($passphrase === null) {
-                        throw new RuntimeException('Encryption is enabled but no passphrase is set.');
+                        throw new BackupFailure('Encryption is enabled but no passphrase is set.');
                     }
                     $step('Encrypting archive…');
                     $encPath = $artifact->path.'.enc';
@@ -223,14 +222,14 @@ final class BackupManager
                 }
 
                 $filename = $prefix.'/'.Carbon::now()->format('Y-m-d_His').'-'.sprintf('%020d', $run->id).'.'.$extension;
-                $step('Uploading to '.$filename.'…');
+                $step('Uploading archive…');
                 $archiveHash = hash_file('sha256', $uploadPath);
                 if ($archiveHash === false) {
-                    throw new RuntimeException('Could not hash the staged archive.');
+                    throw new BackupFailure('Could not hash the staged archive.');
                 }
                 $stream = fopen($uploadPath, 'rb');
                 if ($stream === false) {
-                    throw new RuntimeException('Could not open the staged archive for upload.');
+                    throw new BackupFailure('Could not open the staged archive for upload.');
                 }
                 try {
                     $fs->writeStream($filename, $stream);
@@ -249,7 +248,7 @@ final class BackupManager
                     ? sprintf('Retention: kept %d, removed %d old version(s).', $job->retention, $deleted)
                     : sprintf('Retention: keeping up to %d version(s).', $job->retention));
 
-                $summary = sprintf('%s → %s (%s)', $source, $filename, Bytes::format($bytes));
+                $summary = sprintf('%s (%s)', $source, Bytes::format($bytes));
             }
 
             // Log the completion directly (not via $step) so a cancel requested
@@ -277,7 +276,8 @@ final class BackupManager
             $log[] = Carbon::now()->format('H:i:s').'  Cancelled by request.';
             $run->update(['status' => 'cancelled', 'finished_at' => Carbon::now(), 'message' => 'Cancelled.', 'log' => implode("\n", $log)]);
         } catch (\Throwable $e) {
-            $detail = $this->describe($e);
+            // Driver exceptions may include credentials, full URLs or file contents.
+            $detail = $e instanceof BackupFailure ? $e->getMessage() : 'Backup failed ('.class_basename($e).').';
             $log[] = Carbon::now()->format('H:i:s').'  FAILED: '.$detail;
             $run->update(['status' => 'failed', 'finished_at' => Carbon::now(), 'message' => Str::limit($detail, 1000), 'log' => implode("\n", $log)]);
             $this->notifier->notify($job, false, Str::limit($detail, 300));
@@ -286,27 +286,6 @@ final class BackupManager
         }
 
         return $run->refresh();
-    }
-
-    /** Full exception chain as a readable one-liner (root cause included). */
-    private function describe(\Throwable $e): string
-    {
-        $parts = [];
-        for ($cur = $e; $cur !== null; $cur = $cur->getPrevious()) {
-            $parts[] = class_basename($cur).': '.$this->redact($cur->getMessage());
-        }
-
-        return implode(' ← ', array_unique($parts));
-    }
-
-    /**
-     * Strip credentials a dumper/driver may have echoed into its error (e.g. a
-     * mysqldump command line or a connection URI), since this detail is stored
-     * on the run and shown in the UI.
-     */
-    private function redact(string $message): string
-    {
-        return Redactor::redact($message);
     }
 
     /**
@@ -336,11 +315,11 @@ final class BackupManager
         foreach ($ledger::query()->select('blob', 'size')->cursor() as $row) {
             $blob = $row->getAttribute('blob');
             if (! is_string($blob) || ! isset($files[$prefix.'/'.$blob])) {
-                throw new RuntimeException('Incomplete '.$prefix.' source: a registered blob is missing.');
+                throw new BackupFailure('Incomplete '.$prefix.' source: a registered blob is missing.');
             }
             $size = $row->getAttribute('size');
             if (is_numeric($size) && $files[$prefix.'/'.$blob] !== (int) $size) {
-                throw new RuntimeException('Incomplete '.$prefix.' source: a registered blob has the wrong size.');
+                throw new BackupFailure('Incomplete '.$prefix.' source: a registered blob has the wrong size.');
             }
         }
 

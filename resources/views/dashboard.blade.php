@@ -213,7 +213,7 @@
                         <ul class="divide-y divide-black/[0.06] dark:divide-white/10 -mx-4 px-0">
                             <template x-for="n in recentNotes" :key="n.id">
                                 <li>
-                                    <a :href="'{{ route('notes.index') }}?note=' + encodeURIComponent(n.id)"
+                                    <a :href="'{{ route('notes.index') }}#note=' + encodeURIComponent(n.id)"
                                         class="flex flex-col gap-0.5 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                         <span class="text-sm font-medium text-gray-800 dark:text-gray-200 truncate"
                                             x-text="n.title || @js(__('notes.untitled'))"></span>
@@ -388,7 +388,7 @@
                                             x-text="@js(__('dashboard.on_this_day_years_ago')).replace(':count', group.yearsAgo)"></p>
                                         <div class="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
                                             <template x-for="photo in group.photos.slice(0, 12)" :key="photo.id">
-                                                <a :href="'{{ route('gallery.index') }}?photo=' + encodeURIComponent(photo.id)"
+                                                <a :href="'{{ route('gallery.index') }}#photo=' + encodeURIComponent(photo.id)"
                                                     class="shrink-0 block rounded-xl overflow-hidden bg-gray-100 dark:bg-white/5"
                                                     style="width:72px;height:72px">
                                                     <img

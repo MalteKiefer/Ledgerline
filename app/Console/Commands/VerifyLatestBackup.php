@@ -37,21 +37,21 @@ class VerifyLatestBackup extends Command
             $runs = [$latest];
             if ($job->source === 'all') {
                 if ($latest->batch_id === null) {
-                    $failures[] = $job->name.': run a new complete backup before verification.';
+                    $failures[] = 'Backup #'.$job->id.': run a new complete backup before verification.';
 
                     continue;
                 }
                 $batch = $job->runs()->where('batch_id', $latest->batch_id)->get();
                 if ($batch->count() !== count(BackupJob::SOURCES)
                     || array_diff(BackupJob::SOURCES, $batch->pluck('source')->filter(static fn (mixed $source): bool => is_string($source))->all()) !== []) {
-                    $failures[] = $job->name.': incomplete backup batch.';
+                    $failures[] = 'Backup #'.$job->id.': incomplete backup batch.';
                 }
                 $runs = $batch->all();
             }
             foreach ($runs as $run) {
                 $result = $verifier->verify($run, $job->effectivePassphrase());
                 if (! $result['ok']) {
-                    $failures[] = $job->name.' ('.($run->source ?? $job->source).'): '.$result['message'];
+                    $failures[] = 'Backup #'.$job->id.' ('.($run->source ?? $job->source).'): '.$result['message'];
                 }
             }
         }

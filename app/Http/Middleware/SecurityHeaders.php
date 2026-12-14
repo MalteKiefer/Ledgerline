@@ -7,6 +7,7 @@ namespace App\Http\Middleware;
 use App\Support\ThemeBootstrap;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Vite;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -22,7 +23,7 @@ use Symfony\Component\HttpFoundation\Response;
  * surface — email bodies — renders in separate sandboxed iframes with their
  * own strict, script-less CSP.
  *
- * The CSP is skipped in local development so the Vite dev server / HMR (which
+ * The CSP is skipped only for the local Vite dev server / HMR (which
  * injects an inline client and connects to its own origin) keeps working.
  */
 final class SecurityHeaders
@@ -36,7 +37,8 @@ final class SecurityHeaders
 
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-Frame-Options', 'DENY');
-        $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
+        $response->headers->set('Referrer-Policy', 'no-referrer');
+        $response->headers->set('X-DNS-Prefetch-Control', 'off');
         // Isolate this browsing context group from cross-origin openers/popups
         // (mitigates cross-window attacks; harmless for a same-origin SPA).
         $response->headers->set('Cross-Origin-Opener-Policy', 'same-origin');
@@ -54,7 +56,9 @@ final class SecurityHeaders
             $response->headers->set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
         }
 
-        if (! app()->environment('local')) {
+        // Encrypted blob responses already carry a stricter sandbox policy.
+        $hot = app()->environment('local') && Vite::isRunningHot();
+        if (! $hot && ! $response->headers->has('Content-Security-Policy')) {
             $response->headers->set(
                 'Content-Security-Policy',
                 implode('; ', $this->appPolicy())
@@ -74,10 +78,10 @@ final class SecurityHeaders
         return [
             "default-src 'self'",
             "base-uri 'none'",
-            // 'self' + blob: so the in-app PDF viewer can render a file (an
+            // blob: so the in-app PDF viewer can render a file (an
             // <object> pointing at a client-generated blob: URL); no remote
             // plugin content is allowed.
-            "object-src 'self' blob:",
+            'object-src blob:',
             "frame-ancestors 'none'",
             "form-action 'self'",
             // The only inline script is the theme bootstrap (allowed via its

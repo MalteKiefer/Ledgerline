@@ -26,17 +26,17 @@ class FilesStoreTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $this->actingAs($user)->putJson(route('files.store.save'), ['ciphertext' => 'sealed-root', 'version' => 0])
+        $this->actingAs($user)->putJson(route('files.store.save'), ['ciphertext' => self::sealed('sealed-root'), 'version' => 0])
             ->assertOk()
             ->assertJson(['version' => 1]);
 
-        $this->assertSame('sealed-root', FilesStore::query()->where('user_id', $user->id)->value('ciphertext'));
+        $this->assertSame(self::sealed('sealed-root'), FilesStore::query()->where('user_id', $user->id)->value('ciphertext'));
         $this->assertSame(1, (int) FilesStore::query()->where('user_id', $user->id)->value('version'));
 
         // A subsequent read reflects the persisted ciphertext + bumped version.
         $this->actingAs($user)->getJson(route('files.store.show'))
             ->assertOk()
-            ->assertJson(['ciphertext' => 'sealed-root', 'version' => 1]);
+            ->assertJson(['ciphertext' => self::sealed('sealed-root'), 'version' => 1]);
     }
 
     public function test_a_stale_version_is_rejected_with_conflict(): void
@@ -44,16 +44,16 @@ class FilesStoreTest extends TestCase
         $user = User::factory()->create();
 
         // First write moves the server to version 1.
-        $this->actingAs($user)->putJson(route('files.store.save'), ['ciphertext' => 'x', 'version' => 0])
+        $this->actingAs($user)->putJson(route('files.store.save'), ['ciphertext' => self::sealed('x'), 'version' => 0])
             ->assertOk();
 
         // A second write still based on version 0 is a lost-update conflict.
-        $this->actingAs($user)->putJson(route('files.store.save'), ['ciphertext' => 'y', 'version' => 0])
+        $this->actingAs($user)->putJson(route('files.store.save'), ['ciphertext' => self::sealed('y'), 'version' => 0])
             ->assertStatus(409)
             ->assertJson(['error' => 'version_conflict']);
 
         // The stale write did not overwrite the stored manifest.
-        $this->assertSame('x', FilesStore::query()->where('user_id', $user->id)->value('ciphertext'));
+        $this->assertSame(self::sealed('x'), FilesStore::query()->where('user_id', $user->id)->value('ciphertext'));
     }
 
     public function test_the_files_store_is_private_to_its_owner(): void
@@ -61,7 +61,7 @@ class FilesStoreTest extends TestCase
         $alice = User::factory()->create();
         $bob = User::factory()->create();
 
-        $this->actingAs($alice)->putJson(route('files.store.save'), ['ciphertext' => 'alice-root', 'version' => 0])
+        $this->actingAs($alice)->putJson(route('files.store.save'), ['ciphertext' => self::sealed('alice-root'), 'version' => 0])
             ->assertOk();
 
         // Bob sees his own empty store, never Alice's sealed root.
@@ -69,7 +69,7 @@ class FilesStoreTest extends TestCase
             ->assertOk()
             ->assertExactJson(['ciphertext' => null, 'version' => 0]);
 
-        $this->assertSame($alice->id, FilesStore::query()->where('ciphertext', 'alice-root')->value('user_id'));
+        $this->assertSame($alice->id, FilesStore::query()->where('ciphertext', self::sealed('alice-root'))->value('user_id'));
     }
 
     public function test_a_matching_etag_returns_304_and_a_write_invalidates_it(): void
@@ -87,7 +87,7 @@ class FilesStoreTest extends TestCase
         $this->assertSame('', $revalidated->getContent());
 
         // A write bumps the version, so the ETag must change.
-        $this->actingAs($user)->putJson(route('files.store.save'), ['ciphertext' => 'sealed', 'version' => 0])
+        $this->actingAs($user)->putJson(route('files.store.save'), ['ciphertext' => self::sealed('sealed'), 'version' => 0])
             ->assertOk();
 
         $afterWrite = $this->actingAs($user)->getJson(route('files.store.show'))->assertOk();
@@ -97,6 +97,6 @@ class FilesStoreTest extends TestCase
         // The stale ETag no longer matches → fresh 200 with the current ciphertext.
         $this->actingAs($user)->getJson(route('files.store.show'), ['If-None-Match' => $etag])
             ->assertOk()
-            ->assertJson(['ciphertext' => 'sealed', 'version' => 1]);
+            ->assertJson(['ciphertext' => self::sealed('sealed'), 'version' => 1]);
     }
 }

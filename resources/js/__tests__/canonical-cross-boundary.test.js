@@ -132,14 +132,14 @@ describe('openManifest fail-closed on unknown suite', () => {
         // Seal legitimately, then rewrite the suite tag to an unknown value.
         const sealed = JSON.parse(await extSeal({ x: 1 }, vkBytes));
         const tampered = JSON.stringify({ ...sealed, suite: 2 });
-        await expect(extOpen(tampered, vkBytes)).rejects.toThrow(/unknown sealed-manifest suite/);
+        await expect(extOpen(tampered, vkBytes)).rejects.toThrow(/unknown sealed-manifest suite/i);
     });
 
-    it('extension openManifest still accepts a MISSING suite (forward-safety)', async () => {
+    it('extension openManifest rejects a missing suite', async () => {
         const vkBytes = vkB64ToBytes(await VaultShareCrypto.newVaultKey());
         const sealed = JSON.parse(await extSeal({ x: 1, y: 'z' }, vkBytes));
         delete sealed.suite;
         const legacy = JSON.stringify(sealed);
-        await expect(extOpen(legacy, vkBytes)).resolves.toEqual({ x: 1, y: 'z' });
+        await expect(extOpen(legacy, vkBytes)).rejects.toThrow(/unknown sealed-manifest suite/i);
     });
 });

@@ -10,6 +10,7 @@ use App\Models\SharedVault;
 use App\Models\SharedVaultMember;
 use App\Models\SharedVaultStore;
 use App\Models\User;
+use App\Rules\SealedPayload;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -51,7 +52,7 @@ class SharedVaultController extends Controller
     public function store(Request $request): JsonResponse
     {
         $request->validate([
-            'wrapped_vault_key' => ['required', 'string'],
+            'wrapped_vault_key' => ['bail', 'required', 'string', 'max:2048', SealedPayload::MemberKey],
         ]);
 
         $wrappedVaultKey = $request->string('wrapped_vault_key')->value();
@@ -177,11 +178,11 @@ class SharedVaultController extends Controller
 
         $manifestMax = config('vault.manifest_max_bytes');
         $request->validate([
-            'sealed_manifest' => ['required', 'string', 'max:'.(is_numeric($manifestMax) ? (int) $manifestMax : 0)],
+            'sealed_manifest' => ['bail', 'required', 'string', 'max:'.(is_numeric($manifestMax) ? (int) $manifestMax : 0), SealedPayload::Root],
             'expected_version' => ['required', 'integer', 'min:0'],
             'members' => ['required', 'array'],
             'members.*.user_id' => ['required', 'integer'],
-            'members.*.wrapped_vault_key' => ['required', 'string'],
+            'members.*.wrapped_vault_key' => ['bail', 'required', 'string', 'max:2048', SealedPayload::MemberKey],
             'remove_member_id' => ['required', 'integer'],
         ]);
 

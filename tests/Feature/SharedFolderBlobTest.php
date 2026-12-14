@@ -11,7 +11,6 @@ use App\Models\SharedVaultMember;
 use App\Models\SharedVaultStore;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -49,9 +48,9 @@ class SharedFolderBlobTest extends TestCase
         $vault->kind = 'folder';
         $vault->save();
         SharedVaultStore::create(['vault_id' => $vault->id, 'version' => 0]);
-        SharedVaultMember::create(['vault_id' => $vault->id, 'user_id' => $owner->id, 'role' => 'manager', 'status' => 'active', 'wrapped_vault_key' => 'wk']);
+        SharedVaultMember::create(['vault_id' => $vault->id, 'user_id' => $owner->id, 'role' => 'manager', 'status' => 'active', 'wrapped_vault_key' => self::memberKey('wk')]);
         if ($member) {
-            SharedVaultMember::create(['vault_id' => $vault->id, 'user_id' => $member->id, 'role' => $role, 'status' => 'active', 'wrapped_vault_key' => 'wk']);
+            SharedVaultMember::create(['vault_id' => $vault->id, 'user_id' => $member->id, 'role' => $role, 'status' => 'active', 'wrapped_vault_key' => self::memberKey('wk')]);
         }
 
         return $vault;
@@ -64,7 +63,7 @@ class SharedFolderBlobTest extends TestCase
         $vault = $this->folderVaultWith($owner, $editor, 'editor');
 
         $blob = $this->actingAs($editor)->post(route('vaults.blobs.upload', $vault), [
-            'file' => UploadedFile::fake()->create('blob.enc', 8),
+            'file' => self::sealedUpload(8),
         ])->assertCreated()->json('id');
 
         // Owner is the quota owner regardless of who uploaded.
@@ -83,7 +82,7 @@ class SharedFolderBlobTest extends TestCase
         $vault = $this->folderVaultWith($owner, $viewer, 'viewer');
 
         $this->actingAs($viewer)->post(route('vaults.blobs.upload', $vault), [
-            'file' => UploadedFile::fake()->create('blob.enc', 8),
+            'file' => self::sealedUpload(8),
         ])->assertNotFound(); // policy denyAsNotFound
     }
 
@@ -97,7 +96,7 @@ class SharedFolderBlobTest extends TestCase
         SharedFolderBlob::create(['blob' => $blob, 'vault_id' => $vault->id, 'owner_id' => $owner->id, 'size' => 1, 'created_at' => now()]);
 
         $this->actingAs($stranger)->get(route('vaults.blobs.raw', ['vault' => $vault->id, 'blob' => $blob]))->assertNotFound();
-        $this->actingAs($stranger)->post(route('vaults.blobs.upload', $vault), ['file' => UploadedFile::fake()->create('b.enc', 1)])->assertNotFound();
+        $this->actingAs($stranger)->post(route('vaults.blobs.upload', $vault), ['file' => self::sealedUpload(1)])->assertNotFound();
     }
 
     public function test_upload_is_rejected_over_owner_quota(): void
@@ -110,7 +109,7 @@ class SharedFolderBlobTest extends TestCase
         FileBlob::create(['blob' => (string) Str::uuid(), 'user_id' => $owner->id, 'size' => 1024 * 1024, 'created_at' => now()]);
 
         $this->actingAs($editor)->post(route('vaults.blobs.upload', $vault), [
-            'file' => UploadedFile::fake()->create('b.enc', 4),
+            'file' => self::sealedUpload(4),
         ])->assertStatus(413);
     }
 

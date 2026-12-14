@@ -34,7 +34,7 @@ class CompanySettingsTest extends TestCase
     public function test_company_store_is_versioned_and_owner_scoped(): void
     {
         $this->signIn();
-        $payload = ['ciphertext' => 'opaque-company-and-logo', 'version' => 0];
+        $payload = ['ciphertext' => self::sealed('opaque-company-and-logo'), 'version' => 0];
         $this->putJson('/store/company', $payload)->assertOk()->assertJsonPath('version', 1);
         $this->putJson('/store/company', $payload)->assertConflict();
         $this->getJson('/store/company')->assertOk()->assertJsonPath('ciphertext', $payload['ciphertext']);

@@ -33,7 +33,7 @@ class VaultRotateTest extends TestCase
 
         SharedVaultStore::create([
             'vault_id' => $vault->id,
-            'sealed_manifest' => 'SEALED',
+            'sealed_manifest' => self::sealed('SEALED'),
             'version' => 1,
         ]);
 
@@ -50,7 +50,7 @@ class VaultRotateTest extends TestCase
             'vault_id' => $vault->id,
             'user_id' => $user->id,
             'role' => $role,
-            'wrapped_vault_key' => 'WRAPPED',
+            'wrapped_vault_key' => self::memberKey('WRAPPED'),
             'recipient_fingerprint' => 'FP-'.$user->id,
             'status' => $status,
         ]);
@@ -59,11 +59,11 @@ class VaultRotateTest extends TestCase
     private function rotatePayload(int $removeId, array $memberIds, int $version = 1): array
     {
         return [
-            'sealed_manifest' => 'NEW-SEALED',
+            'sealed_manifest' => self::sealed('NEW-SEALED'),
             'expected_version' => $version,
             'members' => array_map(fn (int $id) => [
                 'user_id' => $id,
-                'wrapped_vault_key' => 'REWRAPPED-'.$id,
+                'wrapped_vault_key' => self::memberKey('REWRAPPED-'.$id),
             ], $memberIds),
             'remove_member_id' => $removeId,
         ];
@@ -211,11 +211,11 @@ class VaultRotateTest extends TestCase
         // Remove memberB, re-wrap for manager and memberA
         $response = $this->actingAs($manager)
             ->postJson(route('vaults.rotate', $vault), [
-                'sealed_manifest' => 'NEW-SEALED-MANIFEST',
+                'sealed_manifest' => self::sealed('NEW-SEALED-MANIFEST'),
                 'expected_version' => 1,
                 'members' => [
-                    ['user_id' => $manager->id, 'wrapped_vault_key' => 'NEW-MGR-WRAP'],
-                    ['user_id' => $memberA->id, 'wrapped_vault_key' => 'NEW-A-WRAP'],
+                    ['user_id' => $manager->id, 'wrapped_vault_key' => self::memberKey('NEW-MGR-WRAP')],
+                    ['user_id' => $memberA->id, 'wrapped_vault_key' => self::memberKey('NEW-A-WRAP')],
                 ],
                 'remove_member_id' => $mB->id,
             ]);
@@ -227,12 +227,12 @@ class VaultRotateTest extends TestCase
         $this->assertNull(SharedVaultMember::find($mB->id));
 
         // Remaining members have updated wrapped keys
-        $this->assertSame('NEW-MGR-WRAP', SharedVaultMember::find($mgr->id)?->wrapped_vault_key);
-        $this->assertSame('NEW-A-WRAP', SharedVaultMember::find($mA->id)?->wrapped_vault_key);
+        $this->assertSame(self::memberKey('NEW-MGR-WRAP'), SharedVaultMember::find($mgr->id)?->wrapped_vault_key);
+        $this->assertSame(self::memberKey('NEW-A-WRAP'), SharedVaultMember::find($mA->id)?->wrapped_vault_key);
 
         // Manifest and version updated
         $store = SharedVaultStore::where('vault_id', $vault->id)->first();
-        $this->assertSame('NEW-SEALED-MANIFEST', $store->sealed_manifest);
+        $this->assertSame(self::sealed('NEW-SEALED-MANIFEST'), $store->sealed_manifest);
         $this->assertSame(2, (int) $store->version);
     }
 
@@ -252,11 +252,11 @@ class VaultRotateTest extends TestCase
 
         $response = $this->actingAs($manager)
             ->postJson(route('vaults.rotate', $vault), [
-                'sealed_manifest' => 'SEALED',
+                'sealed_manifest' => self::sealed('SEALED'),
                 'expected_version' => 1,
                 'members' => [
-                    ['user_id' => $manager->id, 'wrapped_vault_key' => 'WRAP'],
-                    ['user_id' => $stranger->id, 'wrapped_vault_key' => 'WRAP'], // not a member
+                    ['user_id' => $manager->id, 'wrapped_vault_key' => self::memberKey('WRAP')],
+                    ['user_id' => $stranger->id, 'wrapped_vault_key' => self::memberKey('WRAP')], // not a member
                 ],
                 'remove_member_id' => $victimM->id,
             ]);
@@ -276,11 +276,11 @@ class VaultRotateTest extends TestCase
 
         $response = $this->actingAs($manager)
             ->postJson(route('vaults.rotate', $vault), [
-                'sealed_manifest' => 'SEALED',
+                'sealed_manifest' => self::sealed('SEALED'),
                 'expected_version' => 1,
                 'members' => [
-                    ['user_id' => $manager->id, 'wrapped_vault_key' => 'WRAP'],
-                    ['user_id' => $pending->id, 'wrapped_vault_key' => 'WRAP'], // pending, not active
+                    ['user_id' => $manager->id, 'wrapped_vault_key' => self::memberKey('WRAP')],
+                    ['user_id' => $pending->id, 'wrapped_vault_key' => self::memberKey('WRAP')], // pending, not active
                 ],
                 'remove_member_id' => $victimM->id,
             ]);
@@ -306,10 +306,10 @@ class VaultRotateTest extends TestCase
 
         $response = $this->actingAs($manager)
             ->postJson(route('vaults.rotate', $vault), [
-                'sealed_manifest' => 'SEALED',
+                'sealed_manifest' => self::sealed('SEALED'),
                 'expected_version' => 1,
                 'members' => [
-                    ['user_id' => $manager->id, 'wrapped_vault_key' => 'WRAP'],
+                    ['user_id' => $manager->id, 'wrapped_vault_key' => self::memberKey('WRAP')],
                 ],
                 'remove_member_id' => $foreignRow->id, // belongs to another vault
             ]);
@@ -380,10 +380,10 @@ class VaultRotateTest extends TestCase
         // Manager passes their own membership row as remove_member_id
         $response = $this->actingAs($manager)
             ->postJson(route('vaults.rotate', $vault), [
-                'sealed_manifest' => 'SEALED',
+                'sealed_manifest' => self::sealed('SEALED'),
                 'expected_version' => 1,
                 'members' => [
-                    ['user_id' => $other->id, 'wrapped_vault_key' => 'WRAP'],
+                    ['user_id' => $other->id, 'wrapped_vault_key' => self::memberKey('WRAP')],
                 ],
                 'remove_member_id' => $mgr->id,
             ]);

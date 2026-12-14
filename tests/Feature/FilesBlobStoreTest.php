@@ -28,6 +28,16 @@ class FilesBlobStoreTest extends TestCase
         Storage::fake(config('files.disk'));
     }
 
+    public function test_rejects_unframed_content_and_original_names_before_storage(): void
+    {
+        $this->signIn();
+        $bytes = self::sealedUpload(1)->get();
+        foreach ([['blob.enc', str_repeat('private content', 20)], ['private name.pdf', $bytes], ['blob.enc', substr($bytes, 0, -1)]] as [$name,$body]) {
+            $this->postJson(route('files.upload'), ['file' => UploadedFile::fake()->createWithContent($name, $body)])->assertUnprocessable();
+        }
+        $this->assertSame(0, FileBlob::query()->count());
+    }
+
     public function test_guests_are_redirected(): void
     {
         $this->get(route('files.index'))->assertRedirect(route('login'));
@@ -45,7 +55,7 @@ class FilesBlobStoreTest extends TestCase
         $user = $this->signIn();
 
         $blob = $this->post(route('files.upload'), [
-            'file' => UploadedFile::fake()->create('blob.enc', 12),
+            'file' => self::sealedUpload(12),
         ])->assertCreated()->json('id');
 
         Storage::disk(config('files.disk'))->assertExists('files/'.$blob);
@@ -62,7 +72,7 @@ class FilesBlobStoreTest extends TestCase
         // Already occupies the whole 1 MiB quota.
         FileBlob::create(['blob' => (string) Str::uuid(), 'user_id' => $user->id, 'size' => 1024 * 1024, 'created_at' => now()]);
 
-        $this->post(route('files.upload'), ['file' => UploadedFile::fake()->create('more.enc', 4)])
+        $this->post(route('files.upload'), ['file' => self::sealedUpload(4)])
             ->assertStatus(413);
     }
 
@@ -78,7 +88,7 @@ class FilesBlobStoreTest extends TestCase
         // The per-user cap (1 MiB), not the workspace 1000 MiB, governs.
         $this->getJson(route('files.usage'))->assertOk()
             ->assertJson(['quota' => 1 * 1024 * 1024]);
-        $this->post(route('files.upload'), ['file' => UploadedFile::fake()->create('more.enc', 4)])
+        $this->post(route('files.upload'), ['file' => self::sealedUpload(4)])
             ->assertStatus(413);
     }
 

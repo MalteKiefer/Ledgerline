@@ -256,3 +256,17 @@ describe('padded lengths match padmeSize() formula exactly', () => {
         });
     }
 });
+
+it('pads multilingual content by UTF-8 bytes and requires suite 1 on both clients', async () => {
+    const key = s.randombytes_buf(32);
+    const obj = { text: '漢字🚲ä'.repeat(500) };
+    const expected = padmeSize(new TextEncoder().encode(JSON.stringify(obj)).length + 1);
+    for (const encoded of [await extSeal(obj, key), await VaultShareCrypto.sealVaultManifest(obj, key)]) {
+        expect(paddedPlaintextLen(encoded)).toBe(expected);
+        const { c, n } = JSON.parse(encoded);
+        for (const invalid of [{ c, n }, { c, n, suite: 2 }, { c, n: n.slice(4), suite: 1 }, { c: c.slice(0, 40), n, suite: 1 }]) {
+            await expect(extOpen(JSON.stringify(invalid), key)).rejects.toThrow();
+            await expect(VaultShareCrypto.openVaultManifest(JSON.stringify(invalid), key)).rejects.toThrow();
+        }
+    }
+});

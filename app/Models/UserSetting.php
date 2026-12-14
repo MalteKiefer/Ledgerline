@@ -67,8 +67,6 @@ use Illuminate\Database\Eloquent\Model;
     'unit_temp',
     'unit_glucose',
     'time_format',
-    'mail_load_remote',
-    'mail_allow_scripts',
     'cal_week_numbers',
     'cal_week_start',
     'cal_default_view',
@@ -116,7 +114,7 @@ class UserSetting extends Model
      * The non-secret display preferences as a flat map for injection into the page
      * and the API (window.LLPrefs / GET /me). Presentation only — never data.
      *
-     * @return array{distance:string, elevation:string, weight:string, temp:string, glucose:string, time_format:string, mail_remote:bool, mail_scripts:bool, cal_week_numbers:bool, cal_week_start:string, cal_default_view:string, cal_day_start:int, cal_day_end:int}
+     * @return array{distance:string, elevation:string, weight:string, temp:string, glucose:string, time_format:string, cal_week_numbers:bool, cal_week_start:string, cal_default_view:string, cal_day_start:int, cal_day_end:int}
      */
     public function displayPrefs(): array
     {
@@ -127,8 +125,6 @@ class UserSetting extends Model
             'temp' => (string) ($this->unit_temp ?? 'c'),
             'glucose' => (string) ($this->unit_glucose ?? 'mgdl'),
             'time_format' => (string) ($this->time_format ?? '24h'),
-            'mail_remote' => (bool) ($this->mail_load_remote ?? false),
-            'mail_scripts' => (bool) ($this->mail_allow_scripts ?? false),
             'cal_week_numbers' => (bool) ($this->cal_week_numbers ?? false),
             'cal_week_start' => (string) ($this->cal_week_start ?? 'mon'),
             'cal_default_view' => (string) ($this->cal_default_view ?? 'month'),
@@ -153,8 +149,6 @@ class UserSetting extends Model
             'invoice_payment_terms_days' => 'integer',
             'invoice_default_vat_rate' => 'decimal:2',
             'company_contacts' => 'array',
-            'mail_load_remote' => 'boolean',
-            'mail_allow_scripts' => 'boolean',
             'cal_week_numbers' => 'boolean',
             'cal_day_start' => 'integer',
             'cal_day_end' => 'integer',

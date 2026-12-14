@@ -1,4 +1,5 @@
 // Contacts module (vCard 4.0, ZK). Extracted from app.js.
+import { receiptPreview } from '../shared/receipt-preview.js';
 import { postForm } from '../shared/api';
 import { fetchDecrypt, queueBlobDelete } from '../shared/blob-io';
 import { padBlob } from '../shared/padme';
@@ -204,7 +205,7 @@ const VCard = {
 let _contactsReconAt = 0;
 
 export default (config = {}, labels = {}) => ({
-    ...zkModule({ store: 'contacts', instance: () => window.LLContactsStore, map: { contacts: 'contacts' }, onLock: (self) => { self.currentId = null; self._revokeAvatars(); } }),
+    ...zkModule({ store: 'contacts', instance: () => window.LLContactsStore, map: { contacts: 'contacts' }, onLock: (self) => { self.currentId = null; self.financeReceipts = []; self._revokeAvatars(); } }),
     contacts: [],
     currentId: null,
     editing: false, // detail pane opens read-only; edit via a button
@@ -220,8 +221,8 @@ export default (config = {}, labels = {}) => ({
         await this._initZk();
         this.reconcileBlobs();
         this._checkAnniversaries();
-        // Deep link from a linked gallery person (?c=<id>) → open that contact.
-        const cid = new URLSearchParams(location.search).get('c');
+        // Deep link from a linked gallery person (#c=<id>) → open that contact.
+        const cid = new URLSearchParams(location.hash.slice(1)).get('c');
         if (cid && this.contacts.some((c) => c.id === cid)) this.open(this.contacts.find((c) => c.id === cid));
     },
 
@@ -384,8 +385,8 @@ export default (config = {}, labels = {}) => ({
     async openFinanceReceipt(r) {
         try {
             const bytes = await fetchDecrypt('/invoices/raw', r.blob, r.key);
-            const url = URL.createObjectURL(new Blob([bytes], { type: r.mime || 'application/octet-stream' }));
-            window.open(url, '_blank');
+            const { url } = receiptPreview(bytes, r);
+            window.open(url, '_blank', 'noopener,noreferrer');
             setTimeout(() => URL.revokeObjectURL(url), 60000);
         } catch (e) { /* ignore */ }
     },
@@ -696,7 +697,7 @@ export default (config = {}, labels = {}) => ({
     _people: [],
     _personCovers: {},
     get linkedPersonName() { return this.current?.personName || ''; },
-    galleryHref(c) { return c?.personId ? ('/gallery?person=' + encodeURIComponent(c.personId)) : '#'; },
+    galleryHref(c) { return c?.personId ? ('/gallery#person=' + encodeURIComponent(c.personId)) : '#'; },
     async openPersonPicker() {
         if (! this.current) return;
         this.personLoading = true;

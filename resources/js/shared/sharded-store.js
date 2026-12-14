@@ -1,3 +1,4 @@
+import { readRoot } from './store-scope.js';
 // Content-addressed sharded sealed-store engine (Store v3 §4.1/§4.2/§5.1).
 //
 // LLGalleryStore and LLFilesStore are the same engine: a small sealed ROOT
@@ -117,7 +118,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         async _fetchServerState() {
             const d = await getJson(prefix + '/store');
             if (!Number.isSafeInteger(d?.version) || d.version < 0 || (!d.ciphertext && d.version !== 0)) throw new Error('Invalid sealed root response');
-            const root = d.ciphertext ? window.Vault.openManifest(d.ciphertext) : this._blank();
+            const root = d.ciphertext ? readRoot('shard' + prefix, window.Vault.openManifest(d.ciphertext)) : this._blank();
             const state = { version: d.version ?? 0, data: this._blank(), shards: [], shardBits: 0, collDesc: {} };
             if (!d.ciphertext) return state;
             if (root.v !== 3 || !Array.isArray(root.shards)) throw new Error('Invalid sealed root');
@@ -203,10 +204,11 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         // avoid a duplicate number). Best-effort + non-destructive: offline keeps the
         // in-memory copy; a degraded (missing-shard) server view is never merged.
         async refresh() {
+            const generation = this._generation;
             if (! this.loaded || this.degraded) return;
             let s;
             try { s = await this._fetchServerState(); } catch (e) { return; }
-            if (this.degraded) return; // a shard went missing — freeze, don't merge a partial view
+            if (generation !== this._generation || this.degraded) return; // a shard went missing — freeze, don't merge a partial view
             const base = this._base ?? this._snapshotBase();
             const recs = mergeArrayById(base[recordKey] ?? [], this.data[recordKey] || [], s.data[recordKey] || []);
             this.data[recordKey].splice(0, this.data[recordKey].length, ...recs);
@@ -243,10 +245,11 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             // missing blob is restored and a clean reload clears `degraded`.
             if (this.degraded) return Promise.resolve(false);
             if (this._queued) return this._chain; // a save is already scheduled after the running one
+            const generation = this._generation;
             this._queued = true;
             this._chain = (this._chain || Promise.resolve())
                 .catch(() => {})
-                .then(() => { this._queued = false; return this.loaded && !this.degraded && this._doFlush(); })
+                .then(() => { this._queued = false; return generation === this._generation && this.loaded && !this.degraded && this._doFlush(0, generation); })
                 .catch(() => false);
             return this._chain;
         },
@@ -256,6 +259,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         // stable for the common cases (append new / edit in place); only a mid-array
         // purge or a bits change cascades, which is rare.
         async _buildRoot() {
+            const generation = this._generation;
             const records = this.data[recordKey] || [];
             // Grow buckets to keep the mean shard small; a bits change re-buckets the
             // whole set (one-time, free under clean slate).
@@ -267,6 +271,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             const descriptors = [];
             for (const [bucket, recs] of buckets) {
                 const hash = await shardHash(recs);
+                if (generation !== this._generation) throw new Error('Store reset');
                 const prev = rebucket ? null : prevByBucket.get(bucket);
                 if (prev && prev.hash === hash && prev.ref) {
                     descriptors.push({ ...prev, count: recs.length }); // unchanged → reuse blob
@@ -281,6 +286,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             // and deleting it dangles that root → 404 → corrupt index. Superseded
             // shards become orphans reclaimed by the grace-gated reconcile (24h),
             // long after every writer has converged on one root.
+            if (generation !== this._generation) throw new Error('Store reset');
             this._shards = descriptors;
             this._shardBits = shardBits;
 
@@ -295,13 +301,15 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             // Each collection as its own content-addressed collection blob.
             for (const c of collections) {
                 const desc = await this._buildCollection(this.data[c.key] || [], this._collDesc[c.key]);
+                if (generation !== this._generation) throw new Error('Store reset');
                 this._collDesc[c.key] = desc;
                 if (desc) { root[c.rootRef] = desc.ref; root[c.rootKey] = desc.key; root[c.rootHash] = desc.hash; }
             }
             return root;
         },
 
-        async _doFlush(retry = 0) {
+        async _doFlush(retry = 0, generation = this._generation) {
+            if (generation !== this._generation) return false;
             if (! this.loaded || ! this.data) return;
             try {
                 // Snapshot the slices that go into this root BEFORE any await. A record
@@ -311,17 +319,19 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                 // this.data[recordKey] synchronously first, so this matches what it seals.
                 const sent = this._snapshotFrom(this.data);
                 const root = await this._buildRoot();
+                if (generation !== this._generation) return false;
                 // Send the shard/collection blob refs the new root points at. The
                 // server rejects (422) a root referencing a blob with no ledger row —
                 // the integrity guard that makes a dangling-shard save impossible. The
                 // refs are non-secret UUIDs (already in the ledger / raw URLs), so this
                 // leaks nothing about content.
                 const body = JSON.stringify({
-                    ciphertext: window.Vault.sealManifest(root),
+                    ciphertext: window.Vault.sealManifest({ scope: 'shard' + prefix, data: root }),
                     version: this.version,
                     shards: this.shardRefs(),
                 });
                 const res = await fetch(prefix + '/store', { method: 'PUT', headers: jsonHeaders(), body });
+                if (generation !== this._generation) return false;
                 if (res.status === 409) {
                     // A concurrent writer advanced the version. REBASE: fetch the winning
                     // records and replay ONLY our delta (base -> current) onto them, per
@@ -329,6 +339,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     // survive instead of being overwritten by our stale in-memory copy
                     // (merge-safety spec §2/§3b). Merge in place to keep bound refs live.
                     const server = await this._fetchServerState();
+                    if (generation !== this._generation) return false;
                     // If the winning root is missing a shard (404), its record set is
                     // INCOMPLETE — merging + re-sealing would drop those records. Abort
                     // and surface: writes stay frozen until the blob is restored.
@@ -348,7 +359,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     // let a component re-resolve any element it holds by reference (e.g. an
                     // open editor's this.current) so edits after the rebase aren't lost.
                     if (this._afterRebase) this._afterRebase();
-                    if (retry < 8) { await new Promise((r) => setTimeout(r, Math.min(120 * 2 ** retry, 2000))); return this._doFlush(retry + 1); }
+                    if (retry < 8) { await new Promise((r) => setTimeout(r, Math.min(120 * 2 ** retry, 2000))); return this._doFlush(retry + 1, generation); }
                     throw new Error('store save conflict');
                 } else if (res.status === 429 && retry < 8) {
                     // Rate limited (e.g. a bulk empty-trash saturated the window). Back
@@ -357,9 +368,11 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     // now-deleted blobs 404 on the next load.
                     const ra = parseInt(res.headers.get('Retry-After') || '', 10);
                     await new Promise((r) => setTimeout(r, Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.min(500 * 2 ** retry, 8000)));
-                    return this._doFlush(retry + 1);
+                    return this._doFlush(retry + 1, generation);
                 } else if (res.ok) {
-                    this.version = (await res.json()).version ?? this.version + 1;
+                    const result = await res.json();
+                    if (generation !== this._generation) return false;
+                    this.version = result.version ?? this.version + 1;
                     // Committed: the base is exactly what we SENT (captured pre-await),
                     // not the live this.data — see the `sent` snapshot above.
                     this._base = sent;

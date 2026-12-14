@@ -284,12 +284,12 @@ function openGenPanel(field) {
 function attachGenBadge(field) {
     if (! field || field.dataset.llBadge) return;
     const item = { title: t('gen.suggest_title'), username: t('gen.suggest_sub'), __gen: true };
-    attachBadge(field, [item], () => openGenPanel(field), async () => [item]);
+    attachBadge(field, () => openGenPanel(field), async () => [item]);
 }
 document.addEventListener('click', (e) => { if (genHost && e.target !== genHost) closeGenPanel(); }, true);
 
 async function doFill(login) {
-    lastLogin = login; lastAt = Date.now();
+    lastLogin = login.id; lastAt = Date.now();
     const pw = passwordField();
     const user = pw ? usernameFor(pw) : usernameField();
     if (user) setValue(user, login.username);
@@ -339,7 +339,7 @@ function openPicker(anchor, logins, onPick = doFill) {
 }
 
 // Small badge inside the username field that opens the picker.
-function attachBadge(field, logins, onPick = doFill, fetchList = null) {
+function attachBadge(field, onPick = doFill, fetchList = null) {
     if (! field || field.dataset.llBadge) return;
     field.dataset.llBadge = '1';
     const show = async () => {
@@ -349,7 +349,7 @@ function attachBadge(field, logins, onPick = doFill, fetchList = null) {
             list = await fetchList();
         } else {
             const fresh = await send({ type: 'match', hostname: location.hostname });
-            list = fresh?.ok ? fresh.logins : logins;
+            list = fresh?.ok ? fresh.logins : [];
             if (onPick === fillCode) list = list.filter((l) => l.hasTotp); // OTP field: only logins with a code
         }
         if (list && list.length) openPicker(field, list, onPick);
@@ -384,18 +384,21 @@ async function scan() {
     if (! pw && ! user && ! otp) return;
     const res = await send({ type: 'match', hostname: location.hostname });
     if (! res?.ok || ! res.logins?.length) return;
-    if (user) attachBadge(user, res.logins);
+    if (user) attachBadge(user);
     if (pw && pw !== user && ! isNewPw(pw)) {
-        attachBadge(pw, res.logins);
+        attachBadge(pw);
         // Multi-step login: the password appeared after the identifier step. If
         // the user just picked a login, finish the fill without a second click.
         if (lastLogin && ! pw.value && Date.now() - lastAt < 90000) {
-            setValue(pw, lastLogin.password);
-            if (lastLogin.hasTotp) fillCode(lastLogin);
+            const selected = res.logins.find(login => login.id === lastLogin);
+            if (selected) {
+                setValue(pw, selected.password);
+                if (selected.hasTotp) fillCode(selected);
+            }
         }
     }
     // A standalone 2FA screen: offer the code on the OTP field.
-    if (otp && res.logins.some((l) => l.hasTotp)) attachBadge(otp, res.logins, fillCode);
+    if (otp && res.logins.some((l) => l.hasTotp)) attachBadge(otp, fillCode);
 }
 
 // Payment forms: offer stored cards on the card-number field (cards match any
@@ -413,7 +416,7 @@ async function scanCards() {
     if (! num || num.dataset.llBadge) return;
     const fetchCards = () => send({ type: 'cards' }).then((r) => (r?.ok ? (r.cards || []).map((c) => ({ ...c, username: cardMask(c.number) })) : []));
     const cards = await fetchCards();
-    if (cards.length) attachBadge(num, cards, fillCard, fetchCards);
+    if (cards.length) attachBadge(num, fillCard, fetchCards);
 }
 
 // Detect whether the page has any personal-info fields (by autocomplete or
@@ -442,11 +445,23 @@ async function scanIdentity() {
         ...id, title: identityLabel(id), username: id.email || '', __identity: true,
     })) : []));
     const identities = await fetchIdentities();
-    if (identities.length) attachBadge(anchor, identities, (id) => fillIdentity(id), fetchIdentities);
+    if (identities.length) attachBadge(anchor, (id) => fillIdentity(id), fetchIdentities);
 }
 
 document.addEventListener('click', (e) => { if (host && ! host.contains(e.target)) closePicker(); });
+// Send only a lock request. The worker verifies the browser-supplied origin.
+window.addEventListener('ledgerline-vault-lock', () => {
+    chrome.runtime.sendMessage({ type: 'webLock' }).catch(() => {});
+});
+
 chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
+    if (msg?.type === 'vault.locked') {
+        closePicker();
+        lastLogin = null;
+        conditionalRequest = null;
+        return;
+    }
+    if (!window.isSecureContext) return;
     if (msg?.type === 'fill' && msg.login) {
         const had = ! ! (passwordField() || usernameField());
         doFill(msg.login);
@@ -493,19 +508,19 @@ async function onFocusField(input) {
     if (CARDS_ALLOWED && (ac.includes('cc-number') || /card.?number|cardnum|ccnum|creditcard|cc-?num|kreditkart/.test(hay))) {
         const fetchCards = () => send({ type: 'cards' }).then((r) => (r?.ok ? (r.cards || []).map((c) => ({ ...c, username: cardMask(c.number) })) : []));
         const cards = await fetchCards();
-        if (cards.length) attachBadge(input, cards, fillCard, fetchCards);
+        if (cards.length) attachBadge(input, fillCard, fetchCards);
         return;
     }
     if (ac.includes('one-time-code') || /otp|totp|2fa|mfa|one.?time|auth.?code|verification|security.?code|\btoken\b/.test(hay)) {
         const res = await send({ type: 'match', hostname: location.hostname });
-        if (res?.ok && res.logins.some((l) => l.hasTotp)) attachBadge(input, res.logins, fillCode);
+        if (res?.ok && res.logins.some((l) => l.hasTotp)) attachBadge(input, fillCode);
         return;
     }
     if (t === 'password' && isNewPw(input)) { attachGenBadge(input); return; }
     // F5: non-new password field (sign-in form) gets the normal login autofill badge.
     if (t === 'password') {
         const res = await send({ type: 'match', hostname: location.hostname });
-        if (res?.ok && res.logins.length) attachBadge(input, res.logins);
+        if (res?.ok && res.logins.length) attachBadge(input);
         return;
     }
 
@@ -538,7 +553,7 @@ async function onFocusField(input) {
 
     if (isLoginField) {
         const res = await send({ type: 'match', hostname: location.hostname });
-        if (res?.ok && res.logins.length) attachBadge(input, res.logins);
+        if (res?.ok && res.logins.length) attachBadge(input);
     }
 }
 
@@ -862,6 +877,7 @@ window.addEventListener('message', async (e) => {
         return;
     }
 
+    if (!['passkey.create', 'passkey.get'].includes(e.data.kind)) return;
     let res;
     try { res = await chrome.runtime.sendMessage({ type: e.data.kind, request: e.data.request, origin: location.origin }); }
     catch (err) { res = { ok: false, error: String(err) }; }

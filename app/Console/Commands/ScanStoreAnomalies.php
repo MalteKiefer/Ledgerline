@@ -10,24 +10,14 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 
 /**
- * Turns the passive root_write forensic trail into an active data-loss detector.
- *
- * Every sealed-store save records its per-slice record counts (non-secret
- * cardinality) in blob_audit_log. This walks the trail per (user, module),
- * compares consecutive versions, and records a `store.count_regression` audit
- * event for any version where the total record count DROPPED — the strongest
- * automatic signal that a record was silently lost (e.g. a bad 409 rebase).
- *
- * A regression is a SIGNAL, not proof: a legitimate delete / empty-trash also
- * drops the count. The value is a timestamped, device-attributed shortlist to
- * investigate the moment a user reports "X vanished". Zero-knowledge: it reads
- * only counts + version + install id, never content.
+ * Flag decreases in already visible ciphertext sizes. Padding hides small
+ * losses, and ordinary deletions also shrink roots, so this is a hint only.
  */
 class ScanStoreAnomalies extends Command
 {
     protected $signature = 'store:anomaly-scan {--since=48h : Look back window (e.g. 24h, 7d, or an ISO date)} {--dry : Report only, do not write audit events} {--json : Machine-readable output}';
 
-    protected $description = 'Flag sealed-store versions where the record count regressed (potential silent data loss)';
+    protected $description = 'Flag sealed-store versions where the sealed root shrank (potential silent data loss)';
 
     public function handle(): int
     {
@@ -62,7 +52,7 @@ class ScanStoreAnomalies extends Command
             $prev = null;
             foreach ($rows as $row) {
                 $meta = is_array($row->meta) ? $row->meta : [];
-                $total = $meta['count_total'] ?? null;
+                $total = $meta['bytes'] ?? null;
                 $version = $meta['version'] ?? null;
                 $cur = ['total' => is_numeric($total) ? (int) $total : null, 'version' => $version, 'meta' => $meta, 'at' => $row->created_at];
 
@@ -84,7 +74,7 @@ class ScanStoreAnomalies extends Command
 
         if (! $this->option('dry')) {
             foreach ($found as $r) {
-                AuditLog::record('store.count_regression', null, $r['meta'], $r['user_id']);
+                AuditLog::record('store.size_regression', null, $r['meta'], $r['user_id']);
             }
         }
 
@@ -95,24 +85,18 @@ class ScanStoreAnomalies extends Command
         }
 
         if ($found === []) {
-            $this->info('No store count regressions in the window.');
+            $this->info('No store size regressions in the window.');
 
             return self::SUCCESS;
         }
 
-        $this->warn(count($found).' store count regression(s) found'.($this->option('dry') ? ' (dry run — not recorded)' : ' (recorded)').':');
+        $this->warn(count($found).' store size regression(s) found'.($this->option('dry') ? ' (dry run — not recorded)' : ' (recorded)').':');
         foreach ($found as $r) {
             $m = $r['meta'];
-            $drops = [];
-            if (is_array($m['drops'] ?? null)) {
-                foreach ($m['drops'] as $k => $v) {
-                    $drops[(string) $k] = is_numeric($v) ? (int) $v : 0;
-                }
-            }
             $this->line(sprintf(
-                '  user %d  %s  v%s→v%s  total %d→%d  (%s)  device=%s',
+                '  user %d  %s  v%s→v%s  bytes %d→%d',
                 $r['user_id'], $this->str($m['module'] ?? ''), $this->str($m['from_version'] ?? ''), $this->str($m['to_version'] ?? ''),
-                $this->intOr($m['from_total'] ?? 0), $this->intOr($m['to_total'] ?? 0), $this->fmtDrops($drops), $this->str($m['install_id'] ?? '—'),
+                $this->intOr($m['from_bytes'] ?? 0), $this->intOr($m['to_bytes'] ?? 0),
             ));
         }
 
@@ -136,29 +120,14 @@ class ScanStoreAnomalies extends Command
      */
     private function buildRegression(int $uid, string $module, array $prev, array $cur): array
     {
-        $prevCounts = is_array($prev['meta']['counts'] ?? null) ? $prev['meta']['counts'] : [];
-        $curCounts = is_array($cur['meta']['counts'] ?? null) ? $cur['meta']['counts'] : [];
-        $drops = [];
-        foreach ($prevCounts as $k => $pv) {
-            $cv = $curCounts[$k] ?? 0;
-            if (is_numeric($pv) && is_numeric($cv) && (int) $cv < (int) $pv) {
-                $drops[(string) $k] = (int) $cv - (int) $pv; // negative delta
-            }
-        }
-
         return [
             'user_id' => $uid,
             'meta' => [
                 'module' => $module,
                 'from_version' => $prev['version'],
                 'to_version' => $cur['version'],
-                'from_total' => $prev['total'],
-                'to_total' => $cur['total'],
-                'drops' => $drops,
                 'from_bytes' => $prev['meta']['bytes'] ?? null,
                 'to_bytes' => $cur['meta']['bytes'] ?? null,
-                'install_id' => $cur['meta']['install_id'] ?? null,
-                'app_version' => $cur['meta']['app_version'] ?? null,
             ],
         ];
     }
@@ -174,7 +143,7 @@ class ScanStoreAnomalies extends Command
         }
         $uids = array_values(array_unique(array_map(static fn (array $r): int => $r['user_id'], $found)));
         $existing = AuditLog::query()
-            ->where('action', 'store.count_regression')
+            ->where('action', 'store.size_regression')
             ->whereIn('user_id', $uids)
             ->get(['user_id', 'meta']);
         $seen = [];
@@ -188,20 +157,6 @@ class ScanStoreAnomalies extends Command
 
             return ! isset($seen[$key]);
         }));
-    }
-
-    /** @param array<string, int> $drops */
-    private function fmtDrops(array $drops): string
-    {
-        if ($drops === []) {
-            return 'total';
-        }
-        $parts = [];
-        foreach ($drops as $k => $d) {
-            $parts[] = $k.' '.$d;
-        }
-
-        return implode(', ', $parts);
     }
 
     private function parseSince(string $s): Carbon

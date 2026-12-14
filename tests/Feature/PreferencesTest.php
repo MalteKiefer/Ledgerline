@@ -16,18 +16,20 @@ class PreferencesTest extends TestCase
     {
         $user = $this->signIn();
         $prefs = UserSetting::for($user->id)->displayPrefs();
-        $this->assertSame(['distance' => 'km', 'elevation' => 'm', 'weight' => 'kg', 'temp' => 'c', 'glucose' => 'mgdl', 'time_format' => '24h', 'mail_remote' => false, 'mail_scripts' => false, 'cal_week_numbers' => false, 'cal_week_start' => 'mon', 'cal_default_view' => 'month', 'cal_day_start' => 8, 'cal_day_end' => 17], $prefs);
+        $this->assertSame(['distance' => 'km', 'elevation' => 'm', 'weight' => 'kg', 'temp' => 'c', 'glucose' => 'mgdl', 'time_format' => '24h', 'cal_week_numbers' => false, 'cal_week_start' => 'mon', 'cal_default_view' => 'month', 'cal_day_start' => 8, 'cal_day_end' => 17], $prefs);
     }
 
-    public function test_mail_display_prefs_can_be_toggled(): void
+    public function test_mail_remote_content_and_scripts_cannot_be_enabled(): void
     {
         $user = $this->signIn();
 
-        $this->post(route('preferences.update'), ['mail_remote' => '1', 'mail_scripts' => '1'])->assertRedirect();
+        UserSetting::for($user->id)->forceFill(['mail_load_remote' => true, 'mail_allow_scripts' => true])->save();
+        $this->post(route('preferences.update'), ['mail_remote' => '1', 'mail_scripts' => '1'])
+            ->assertSessionHasErrors(['mail_remote', 'mail_scripts']);
 
         $prefs = UserSetting::for($user->id)->displayPrefs();
-        $this->assertTrue($prefs['mail_remote']);
-        $this->assertTrue($prefs['mail_scripts']);
+        $this->assertArrayNotHasKey('mail_remote', $prefs);
+        $this->assertArrayNotHasKey('mail_scripts', $prefs);
     }
 
     public function test_calendar_prefs_can_be_updated(): void

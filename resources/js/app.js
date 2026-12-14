@@ -18,7 +18,6 @@ import todos from './components/todos';
 import notes from './components/notes';
 import bookmarks from './components/bookmarks';
 import toastHub from './components/toast-hub';
-import wysiwyg from './components/wysiwyg';
 import cropModal from './components/crop-modal';
 import backupRuns from './components/backup-runs';
 import devicePairing from './components/device-pairing';
@@ -196,37 +195,38 @@ document.addEventListener('alpine:init', () => {
             // Files would wrongly show the vault as locked.
             // Guest and public link pages must never restore or clear account keys.
             if (!document.querySelector('meta[name="vault-owner"]')?.content) { this.ready = true; return; }
-            try { await window.Vault.boot(); } catch (e) { /* stays locked */ }
+            const vault = window.Vault;
+            window.addEventListener('storage', (event) => {
+                if (event.key === vault.lockEvent || event.key === null) void this.lock(false);
+            });
+            const check = () => {
+                if (vault.expired()) void this.lock();
+            };
+            window.addEventListener('pageshow', check);
+            document.addEventListener('visibilitychange', check);
+            let last = 0;
+            const onActivity = event => {
+                check();
+                if (event.isTrusted && !this.locking && !document.hidden && Date.now() - last > 5000) {
+                    last = Date.now();
+                    vault.touch();
+                }
+            };
+            for (const event of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+                window.addEventListener(event, onActivity, { passive: true, capture: true });
+            }
+            setInterval(check, 2000);
+            try { this.configured = (await vault.boot()).configured; } catch { /* stays locked */ }
             this._unlockedAt++;
             this.ready = true;
-            try { this.configured = (await window.Vault.status()).configured; } catch (e) { /* leave false */ }
-            // Idle watchdog: auto-lock once the cached key's idle window passes,
-            // and extend that window on real user activity. Runs in-page (the
-            // previous check only ran at page load).
-            const bump = () => { if (window.Vault.unlocked()) window.Vault.touch(); };
-            let last = 0;
-            const onActivity = () => { const t = Date.now(); if (t - last > 15000) { last = t; bump(); } };
-            ['pointerdown', 'keydown', 'scroll'].forEach((ev) => window.addEventListener(ev, onActivity, { passive: true }));
-            setInterval(() => {
-                if (window.Vault.unlocked() && window.Vault.expiresAt() > 0 && Date.now() > window.Vault.expiresAt()) {
-                    this.lock();
-                }
-            }, 15000);
-            // NB: do NOT lock on `pagehide` — it fires on every same-tab navigation
-            // and reload, which would drop the cached key on each page change and
-            // force re-entry of the passphrase everywhere. The key is held in
-            // sessionStorage (already cleared by the browser when the tab closes),
-            // bound to the current login (vault-owner), and auto-locked by the idle
-            // watchdog above — so it correctly survives navigation but not a real
-            // tab close, logout or idle timeout.
         },
-        async setup(passphrase, remember = true) {
+        async setup(passphrase, remember = false) {
             const code = await window.Vault.setup(passphrase, remember);
             this.configured = true; this._unlockedAt++;
             return code;
         },
-        async unlock(passphrase, remember = true) { await window.Vault.unlock(passphrase, remember); this._unlockedAt++; },
-        async recover(code, remember = true) { await window.Vault.recover(code, remember); this._unlockedAt++; },
+        async unlock(passphrase, remember = false) { await window.Vault.unlock(passphrase, remember); this._unlockedAt++; },
+        async recover(code, remember = false) { await window.Vault.recover(code, remember); this._unlockedAt++; },
         async changePassphrase(a, b) { const code = await window.Vault.changePassphrase(a, b); this._unlockedAt++; return code; },
         async setPassphrase(b) { const code = await window.Vault.setPassphrase(b); this._unlockedAt++; return code; },
         // Flush any store with a pending debounced save BEFORE the vault key is
@@ -239,19 +239,20 @@ document.addEventListener('alpine:init', () => {
             const stores = new Set([...Object.values(window.LLModuleStore),
                 window.LLFilesStore, window.LLGalleryStore, window.LLNotesStore,
                 window.LLPasswordsStore, window.LLInvoicesStore]);
-            await Promise.all([...stores].map(s => s._timer ? s.flush() : s._chain));
+            await Promise.allSettled([...stores].filter(Boolean).map(s => s._timer ? s.flush() : s._chain));
         },
-        async lock() {
+        async lock(broadcast = true) {
             if (this.locking) return;
             this.locking = true;
+            document.documentElement.hidden = true;
+            window.Vault.beginLock(broadcast);
             try {
                 // A failed network connection must never prevent manual or idle lock.
                 await Promise.race([this._flushPending(), new Promise(resolve => setTimeout(resolve, 5000))]);
             } finally {
-                const cleared = window.Vault.lock();
+                window.Vault.lock(false);
                 this._unlockedAt++;
                 // Drop all component state, including editor buffers, workers and object URLs.
-                await cleared;
                 window.location.reload();
             }
         },
@@ -298,7 +299,6 @@ window.llToast = toast;
 
 // Component registrations (definitions live in ./components/*).
 Alpine.data('toastHub', toastHub);
-Alpine.data('wysiwyg', wysiwyg);
 Alpine.data('cropModal', cropModal);
 Alpine.data('devicePairing', devicePairing);
 Alpine.data('pwStrength', pwStrength);

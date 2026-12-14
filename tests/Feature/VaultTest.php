@@ -17,13 +17,13 @@ class VaultTest extends TestCase
     private function payload(bool $recovery = true): array
     {
         return [
-            'salt' => 'c2FsdA==',
+            'salt' => base64_encode(str_repeat('c', 16)),
             'kdf_ops' => 3,
             'kdf_mem' => 67108864,
-            'wrapped_vault_key' => 'd3JhcHBlZA==',
-            'wrap_nonce' => 'bm9uY2U=',
-            'wrapped_vault_key_recovery' => $recovery ? 'cmVjb3Zlcnk=' : null,
-            'recovery_nonce' => $recovery ? 'cm5vbmNl' : null,
+            'wrapped_vault_key' => base64_encode(str_repeat('d', 48)),
+            'wrap_nonce' => base64_encode(str_repeat('b', 24)),
+            'wrapped_vault_key_recovery' => $recovery ? base64_encode(str_repeat('c', 48)) : null,
+            'recovery_nonce' => $recovery ? base64_encode(str_repeat('c', 24)) : null,
         ];
     }
 
@@ -39,7 +39,7 @@ class VaultTest extends TestCase
 
         $this->actingAs($u)->getJson(route('vault.show'))
             ->assertOk()->assertJson(['configured' => true, 'has_recovery' => true])
-            ->assertJsonPath('wrapped_vault_key', 'd3JhcHBlZA==');
+            ->assertJsonPath('wrapped_vault_key', base64_encode(str_repeat('d', 48)));
     }
 
     public function test_store_refuses_to_overwrite_existing_vault(): void
@@ -56,18 +56,19 @@ class VaultTest extends TestCase
         $this->actingAs($u)->postJson(route('vault.store'), $this->payload())->assertCreated();
 
         $this->actingAs($u)->putJson(route('vault.rotate'), [
-            'salt' => 'bmV3c2FsdA==', 'kdf_ops' => 3, 'kdf_mem' => 67108864,
-            'wrapped_vault_key' => 'bmV3d3JhcA==', 'wrap_nonce' => 'bm5vbmNl',
+            'expected_version' => 0,
+            'salt' => base64_encode(str_repeat('b', 16)), 'kdf_ops' => 3, 'kdf_mem' => 67108864,
+            'wrapped_vault_key' => base64_encode(str_repeat('b', 48)), 'wrap_nonce' => base64_encode(str_repeat('b', 24)),
         ])->assertOk()->assertJson(['configured' => true]);
 
         $this->assertSame(1, Vault::query()->where('user_id', $u->id)->count());
-        $this->assertSame('bmV3d3JhcA==', Vault::query()->where('user_id', $u->id)->first()->wrapped_vault_key);
+        $this->assertSame(base64_encode(str_repeat('b', 48)), Vault::query()->where('user_id', $u->id)->firstOrFail()->wrapped_vault_key);
     }
 
     public function test_rotate_without_a_vault_is_404(): void
     {
         $u = User::factory()->create();
-        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false))->assertStatus(404);
+        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['expected_version' => 0])->assertStatus(404);
     }
 
     public function test_show_exposes_the_version_and_rotate_bumps_it(): void
@@ -76,7 +77,7 @@ class VaultTest extends TestCase
         $this->actingAs($u)->postJson(route('vault.store'), $this->payload())->assertCreated();
 
         $this->actingAs($u)->getJson(route('vault.show'))->assertOk()->assertJson(['version' => 0]);
-        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false))->assertOk()->assertJson(['version' => 1]);
+        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['expected_version' => 0])->assertOk()->assertJson(['version' => 1]);
     }
 
     public function test_a_stale_expected_version_rotate_is_rejected_with_409(): void
@@ -114,12 +115,12 @@ class VaultTest extends TestCase
 
         // A native/API client rotating the passphrase WITHOUT resending the recovery
         // wrap must NOT destroy the stored one (the only offline recovery path).
-        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false))->assertOk();
+        $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['expected_version' => 0])->assertOk();
 
         $this->actingAs($u)->getJson(route('vault.show'))
             ->assertOk()
             ->assertJson(['has_recovery' => true])
-            ->assertJsonPath('wrapped_vault_key_recovery', 'cmVjb3Zlcnk=');
+            ->assertJsonPath('wrapped_vault_key_recovery', base64_encode(str_repeat('c', 48)));
     }
 
     public function test_rotate_with_recovery_fields_replaces_the_wrap(): void
@@ -128,11 +129,33 @@ class VaultTest extends TestCase
         $this->actingAs($u)->postJson(route('vault.store'), $this->payload())->assertCreated();
 
         $this->actingAs($u)->putJson(route('vault.rotate'), array_merge($this->payload(true), [
-            'wrapped_vault_key_recovery' => 'bmV3d3JhcA==',
-            'recovery_nonce' => 'bmV3bm9uY2U=',
+            'expected_version' => 0,
+            'wrapped_vault_key_recovery' => base64_encode(str_repeat('b', 48)),
+            'recovery_nonce' => base64_encode(str_repeat('b', 24)),
         ]))->assertOk();
 
         $this->actingAs($u)->getJson(route('vault.show'))
-            ->assertJsonPath('wrapped_vault_key_recovery', 'bmV3d3JhcA==');
+            ->assertJsonPath('wrapped_vault_key_recovery', base64_encode(str_repeat('b', 48)));
+    }
+
+    public function test_invalid_parameters_and_blind_rotations_are_rejected(): void
+    {
+        $this->signIn();
+        foreach (['salt' => 'a', 'wrapped_vault_key' => 'raw', 'wrap_nonce' => 'bad', 'kdf_mem' => 268435457, 'kdf_ops' => 5, 'passphrase' => 'raw'] as $name => $bad) {
+            $this->postJson(route('vault.store'), [$name => $bad] + $this->payload())->assertUnprocessable();
+        }
+        $this->postJson(route('vault.store'), $this->payload())->assertCreated();
+        $this->putJson(route('vault.rotate'), $this->payload())->assertUnprocessable();
+        $this->getJson(route('vault.show'))->assertJsonPath('version', 0);
+    }
+
+    public function test_navigation_renders_one_unlock_panel_on_mail_and_profile_pages(): void
+    {
+        $this->signIn();
+        foreach (['mail.index', 'profile.encryption'] as $name) {
+            $html = $this->get(route($name))->assertOk()->getContent();
+            $this->assertIsString($html);
+            $this->assertSame(1, substr_count($html, '@vault-panel.window'));
+        }
     }
 }

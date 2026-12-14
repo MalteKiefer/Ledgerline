@@ -7,7 +7,7 @@
 // Read lazily + memoised. After saving on the appearance page, call setPrefs() so
 // the running UI reflects the change without a reload.
 
-const DEFAULTS = { distance: 'km', elevation: 'm', weight: 'kg', temp: 'c', glucose: 'mgdl', time_format: '24h', mail_remote: false, mail_scripts: false, cal_week_numbers: false, cal_week_start: 'mon', cal_default_view: 'month', cal_day_start: 8, cal_day_end: 17 };
+const DEFAULTS = { distance: 'km', elevation: 'm', weight: 'kg', temp: 'c', glucose: 'mgdl', time_format: '24h', cal_week_numbers: false, cal_week_start: 'mon', cal_default_view: 'month', cal_day_start: 8, cal_day_end: 17 };
 
 let _cache = null;
 
@@ -36,10 +36,6 @@ export function setPrefs(patch) {
 
 /** Whether times should render in 12-hour (AM/PM) form. */
 export function is12h() { return read().time_format === '12h'; }
-
-/** Mail-archive display prefs (both default false / safest). */
-export function mailRemote() { return read().mail_remote === true; }
-export function mailScripts() { return read().mail_scripts === true; }
 
 /** Calendar display prefs. */
 export function calWeekNumbers() { return read().cal_week_numbers === true; }

@@ -57,7 +57,7 @@ class SecurityAuditTest extends TestCase
         $this->assertSame(0, AuditLog::where('action', 'settings.security_changed')->count());
     }
 
-    public function test_pairing_stores_install_id_and_it_appears_in_device_audit(): void
+    public function test_pairing_stores_install_id_but_only_its_hash_appears_in_device_audit(): void
     {
         AppSettings::current()->update(['max_connected_devices' => 1]);
         $user = User::factory()->create();
@@ -77,7 +77,7 @@ class SecurityAuditTest extends TestCase
         $this->assertSame('1.2.3', $token->app_version);
 
         // Pairing a second device (cap=1) evicts the first — the eviction audit
-        // must carry that device's install_id for client correlation.
+        // must permit correlation without persisting the raw identifier.
         DevicePairing::create([
             'user_id' => $user->id,
             'code_hash' => hash('sha256', 'b-code'),
@@ -89,6 +89,7 @@ class SecurityAuditTest extends TestCase
 
         $evicted = AuditLog::where('action', 'device.evicted')->first();
         $this->assertNotNull($evicted);
-        $this->assertSame('inst-xyz', $evicted->meta['install_id']);
+        $this->assertSame(hash_hmac('sha256', 'inst-xyz', app('encrypter')->getKey()), $evicted->meta['install_hash']);
+        $this->assertStringNotContainsString('inst-xyz', $evicted->toJson());
     }
 }

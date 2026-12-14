@@ -1,3 +1,5 @@
+import { unwrapDevice, wrapDevice } from './shared/device-wrap.js';
+import { checkKdf, decryptFrames, openSealedManifest, padManifest } from './shared/vault-format.js';
 /**
  * Zero-knowledge encryption vault (client-side only).
  *
@@ -18,14 +20,30 @@ import { canonicalJSON } from './shared/canonical-json.js';
 const SUITE = 1;
 
 let sodium = null;
-const CACHE_KEY = 'vault.vk';
-const CACHE_EXPIRES = 'vault.vk.expires';
-const CACHE_OWNER = 'vault.vk.owner';
+const CACHE_KEY = 'vault.wrapped.v2';
+const LOCK_EVENT = 'vault.lock.v2';
+const IDLE = 'vault.activeUntil';
+let generation = 0;
+let pendingRecovery = null;
+
+function readLocal(name) {
+    try { return localStorage.getItem(name); } catch { return null; }
+}
+
+function cacheContext(mode, version, until, epoch) {
+    const owner = mode === 'trusted' ? currentUser() : currentOwner();
+    if (!owner || !Number.isSafeInteger(version)) throw new Error('Missing vault owner or version');
+    return JSON.stringify(['ledgerline/device/v2', owner, mode, version, until, epoch]);
+}
+
+function assertActive(ticket) {
+    if (ticket !== generation) throw new Error('Vault locked');
+}
 
 // Idle timeout (minutes) is configurable in Security settings; default 10.
 function idleMs() {
     const meta = document.querySelector('meta[name="vault-idle-minutes"]')?.getAttribute('content');
-    const minutes = Number(meta) > 0 ? Number(meta) : 10;
+    const minutes = Number(meta) >= 1 && Number(meta) <= 1440 ? Number(meta) : 10;
     return minutes * 60 * 1000;
 }
 
@@ -33,7 +51,7 @@ function idleMs() {
 // configurable in Security settings; default 7.
 function rememberDays() {
     const meta = document.querySelector('meta[name="vault-remember-days"]')?.getAttribute('content');
-    return Number(meta) > 0 ? Number(meta) : 7;
+    return Number(meta) >= 1 && Number(meta) <= 365 ? Number(meta) : 7;
 }
 
 // Per-login token the cached vault key is bound to. Empty when signed out. A
@@ -48,29 +66,6 @@ function currentOwner() {
 function currentUser() {
     return document.querySelector('meta[name="vault-user"]')?.getAttribute('content') || '';
 }
-
-// ---- Persistent (trusted-device) key storage ----
-// On a trusted device the vault key is kept across browser restarts for
-// rememberDays(), wrapped with a NON-EXTRACTABLE AES-GCM key held in IndexedDB:
-// a stolen disk yields only ciphertext plus an unusable key handle (unwrapping
-// needs code execution in this origin). This trades some at-rest strength for a
-// Proton-style stay-unlocked window; a "public computer" unlock skips it and
-// keeps the session-only + idle-lock behaviour.
-const IDB_NAME = 'll-vault';
-const IDB_STORE = 'session';
-function idbReq(req) { return new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); }); }
-async function idb(mode, fn) {
-    const db = await new Promise((res, rej) => {
-        const r = indexedDB.open(IDB_NAME, 1);
-        r.onupgradeneeded = () => r.result.createObjectStore(IDB_STORE);
-        r.onsuccess = () => res(r.result);
-        r.onerror = () => rej(r.error);
-    });
-    try { return await fn(db.transaction(IDB_STORE, mode).objectStore(IDB_STORE)); } finally { db.close(); }
-}
-async function idbGet(key) { try { return await idb('readonly', (s) => idbReq(s.get(key))); } catch (e) { return undefined; } }
-async function idbPut(key, val) { try { await idb('readwrite', (s) => idbReq(s.put(val, key))); } catch (e) { /* best effort */ } }
-async function idbDel(key) { try { await idb('readwrite', (s) => idbReq(s.delete(key))); } catch (e) { /* best effort */ } }
 
 const b64 = (bytes) => sodium.to_base64(bytes, sodium.base64_variants.ORIGINAL);
 const unb64 = (str) => sodium.from_base64(str, sodium.base64_variants.ORIGINAL);
@@ -96,21 +91,6 @@ function u32le(n) {
     return new Uint8Array([n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff]);
 }
 
-function readU32le(bytes, off) {
-    return bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16) | (bytes[off + 3] << 24);
-}
-
-function concat(chunks) {
-    const size = chunks.reduce((n, c) => n + c.length, 0);
-    const out = new Uint8Array(size);
-    let off = 0;
-    for (const c of chunks) {
-        out.set(c, off);
-        off += c.length;
-    }
-    return out;
-}
-
 // libsodium (the ~400 KB sumo/WASM build) is the single heaviest dependency and
 // is only needed once the vault is actually used, so it is code-split out of the
 // initial bundle and loaded on the first crypto call. Every public Vault method
@@ -131,6 +111,7 @@ function csrf() {
 
 async function api(method, body = null) {
     const res = await fetch('/vault', {
+        cache: 'no-store',
         method,
         headers: {
             Accept: 'application/json',
@@ -139,7 +120,7 @@ async function api(method, body = null) {
         },
         body: body ? JSON.stringify(body) : null,
     });
-    if (! res.ok && res.status !== 409 && res.status !== 404) {
+    if (!res.ok) {
         const err = new Error('vault request failed');
         err.status = res.status; // let callers show a rate-limit message on 429
         throw err;
@@ -256,24 +237,7 @@ export const ShareCrypto = {
     /** Decrypt a blob's framed secretstream ciphertext with a raw per-file key. */
     async decrypt(buffer, rawFk) {
         await ready();
-        const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-        const H = sodium.crypto_secretstream_xchacha20poly1305_HEADERBYTES;
-        const state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(bytes.subarray(0, H), rawFk);
-        const chunks = [];
-        let off = H;
-        for (;;) {
-            const len = (bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16) | (bytes[off + 3] << 24)) >>> 0;
-            off += 4;
-            const res = sodium.crypto_secretstream_xchacha20poly1305_pull(state, bytes.subarray(off, off + len));
-            if (res === false) throw new Error('decrypt failed');
-            off += len;
-            chunks.push(res.message);
-            if (res.tag === sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL) break;
-        }
-        let total = 0; for (const c of chunks) total += c.length;
-        const out = new Uint8Array(total);
-        let p = 0; for (const c of chunks) { out.set(c, p); p += c.length; }
-        return out;
+        return decryptFrames(sodium, buffer, rawFk);
     },
 };
 
@@ -372,10 +336,7 @@ export const VaultShareCrypto = {
     async sealVaultManifest(obj, vkBytes) {
         await ready();
         // Store v3 (§6.1/§5.2): canonical JSON + suite envelope, Padmé-padded.
-        let json = canonicalJSON(obj);
-        const target = Math.max(4096, padme(json.length + 1));
-        json += ' '.repeat(target - json.length);
-        const m = seal(sodium.from_string(json), vkBytes);
+        const m = seal(padManifest(canonicalJSON(obj)), vkBytes);
         return JSON.stringify({ suite: SUITE, c: m.cipher, n: m.nonce });
     },
 
@@ -385,260 +346,237 @@ export const VaultShareCrypto = {
      */
     async openVaultManifest(str, vkBytes) {
         await ready();
-        const { suite, c, n } = JSON.parse(str);
-        if (suite !== undefined && suite !== SUITE) {
-            throw new Error(`unknown sealed-manifest suite: ${suite}`);
-        }
-        return JSON.parse(sodium.to_string(open(c, n, vkBytes)));
+        return openSealedManifest(sodium, str, vkBytes);
     },
 };
 
+function unwrapPassphrase(passphrase, record) {
+    if (!record.configured) throw new Error('No vault');
+    checkKdf(record);
+    const kek = deriveKek(passphrase, unb64(record.salt), record.kdf_ops, record.kdf_mem);
+    try { return open(record.wrapped_vault_key, record.wrap_nonce, kek); }
+    finally { kek.fill(0); }
+}
+
+async function provision(method, vk, passphrase, version) {
+    if (typeof passphrase !== 'string' || passphrase.length < 10 || passphrase.length > 4096) throw new Error('Invalid passphrase');
+    const salt = sodium.randombytes_buf(sodium.crypto_pwhash_SALTBYTES);
+    const ops = sodium.crypto_pwhash_OPSLIMIT_SENSITIVE;
+    const mem = sodium.crypto_pwhash_MEMLIMIT_MODERATE;
+    const kek = deriveKek(passphrase, salt, ops, mem);
+    const code = sodium.randombytes_buf(32);
+    const recoveryKey = sodium.crypto_generichash(32, code);
+    try {
+        const wrapped = seal(vk, kek);
+        const recovery = seal(vk, recoveryKey);
+        kek.fill(0);
+        recoveryKey.fill(0);
+        const response = await api(method, {
+            salt: b64(salt), kdf_ops: ops, kdf_mem: mem,
+            wrapped_vault_key: wrapped.cipher, wrap_nonce: wrapped.nonce,
+            wrapped_vault_key_recovery: recovery.cipher, recovery_nonce: recovery.nonce,
+            expected_version: version,
+        });
+        if (response.configured !== true || (method === 'PUT' && response.version !== version + 1)) {
+            throw new Error('Vault update failed');
+        }
+        return sodium.to_hex(code).replace(/(.{4})/g, '$1 ').trim();
+    } finally { kek.fill(0); recoveryKey.fill(0); code.fill(0); }
+}
+
 export const Vault = {
     vk: null,
-    mode: 'trusted', // 'trusted' (persist N days) | 'public' (session + idle lock)
+    mode: 'public',
+    lockEvent: LOCK_EVENT,
+    _idle: 0,
+    _until: 0,
+    _epoch: null,
 
-    /** Ensure libsodium is loaded. Convenience wrapper around the module-level ready(). */
     async ready() { return ready(); },
 
     async boot() {
-        // Trusted device: a persisted, wrapped key survives a browser restart for
-        // the configured window — try it first (IndexedDB, async).
-        if (sessionStorage.getItem('vault.locked')) return;
-        if (await this._restoreTrusted()) {
-            return;
-        }
-        // Public computer / older session: a session-only key that dies with the
-        // tab and idle-locks. Nothing cached = never unlocked this tab; return
-        // WITHOUT loading libsodium so vault-free pages don't pay for it.
-        const cached = sessionStorage.getItem(CACHE_KEY);
-        if (! cached) {
-            return;
-        }
-        await ready();
-        const owner = currentOwner();
-        const expires = Number(sessionStorage.getItem(CACHE_EXPIRES) || 0);
-        const cachedOwner = sessionStorage.getItem(CACHE_OWNER) || '';
-        if (owner !== '' && cachedOwner === owner && expires > Date.now()) {
-            this.vk = unb64(cached);
-            this.mode = 'public';
-            this.touch();
-        } else {
-            this.lock();
-        }
-    },
-
-    unlocked() {
-        return this.vk !== null;
-    },
-
-    // Apply the unlocked key according to the chosen device trust: persist on a
-    // trusted device, or session-cache + idle-lock on a public one.
-    async _apply(remember) {
-        sessionStorage.removeItem('vault.locked');
-        if (remember) {
-            this.mode = 'trusted';
-            this._clearPublic();
-            await this._persistTrusted();
-        } else {
-            this.mode = 'public';
-            await this._clearTrusted();
-            this.cache();
-        }
-    },
-
-    async _persistTrusted() {
+        const ticket = generation;
+        // Never restore the old plaintext tab cache, even on an offline page.
         try {
-            let wrapKey = await idbGet('wrapKey');
-            if (! (wrapKey instanceof CryptoKey)) {
-                wrapKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-                await idbPut('wrapKey', wrapKey);
-            }
-            const iv = crypto.getRandomValues(new Uint8Array(12));
-            const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, wrapKey, this.vk));
-            await idbPut('vk', { ct: b64(ct), iv: b64(iv), expires: Date.now() + rememberDays() * 86400000, owner: currentUser() });
-        } catch (e) { /* persistence is best-effort; the tab still holds the key */ }
-    },
-    async _restoreTrusted() {
+            for (const name of ['vault.vk', 'vault.vk.owner', 'vault.vk.expires', 'vault.locked']) sessionStorage.removeItem(name);
+        } catch { /* memory-only browser */ }
+        const status = await this.status();
+        if (!status.configured || !currentOwner() || !currentUser()) return status;
+        const epoch = readLocal(LOCK_EVENT);
+        const idle = Number(readLocal(IDLE));
+        if (!Number.isSafeInteger(idle) || idle <= Date.now()) {
+            try {
+                sessionStorage.removeItem(CACHE_KEY);
+                localStorage.removeItem(CACHE_KEY);
+            } catch { /* storage disabled */ }
+            return status;
+        }
         try {
-            const rec = await idbGet('vk');
-            const wrapKey = await idbGet('wrapKey');
-            if (! rec || ! (wrapKey instanceof CryptoKey)) return false;
-            if (rec.owner !== currentUser() || Date.now() > rec.expires) { await this._clearTrusted(); return false; }
+            if (sessionStorage.getItem('vault.requireUnlock')) return status;
+            const tab = sessionStorage.getItem(CACHE_KEY);
+            const mode = tab ? 'public' : 'trusted';
+            const record = JSON.parse(tab || readLocal(CACHE_KEY) || 'null');
+            if (!record || !Number.isSafeInteger(record.until) || record.until <= Date.now()) return status;
+            const key = await unwrapDevice(record, cacheContext(mode, status.version, record.until, epoch));
             await ready();
-            this.vk = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(rec.iv) }, wrapKey, unb64(rec.ct)));
-            this.mode = 'trusted';
-            return true;
-        } catch (e) { return false; }
-    },
-    async _clearTrusted() { await idbDel('vk'); },
-    _clearPublic() {
-        sessionStorage.removeItem(CACHE_KEY);
-        sessionStorage.removeItem(CACHE_EXPIRES);
-        sessionStorage.removeItem(CACHE_OWNER);
+            if (ticket !== generation || epoch !== readLocal(LOCK_EVENT) || idle <= Date.now() ||
+                record.until <= Date.now() || key.length !== 32) { key.fill(0); return status; }
+            this.mode = mode;
+            this._epoch = epoch;
+            this._until = record.until;
+            this._idle = idle;
+            this.vk = key;
+        } catch { /* stale version, different login or unavailable storage: require passphrase */ }
+        return status;
     },
 
-    cache() {
-        sessionStorage.setItem(CACHE_KEY, b64(this.vk));
-        sessionStorage.setItem(CACHE_OWNER, currentOwner());
-        this.touch();
+    unlocked() { return this.vk !== null; },
+
+    async _apply(key, remember, version, ticket = generation) {
+        if (ticket !== generation || key.length !== 32) { key.fill(0); throw new Error('Invalid vault session'); }
+        const mode = remember ? 'trusted' : 'public';
+        const until = remember ? Date.now() + rememberDays() * 86400000 : Number.MAX_SAFE_INTEGER;
+        const epoch = readLocal(LOCK_EVENT);
+        try {
+            sessionStorage.removeItem(CACHE_KEY);
+            sessionStorage.removeItem('vault.requireUnlock');
+            localStorage.removeItem(CACHE_KEY);
+            const wrapped = await wrapDevice(key, cacheContext(mode, version, until, epoch));
+            if (ticket === generation && epoch === readLocal(LOCK_EVENT)) {
+                const storage = remember ? localStorage : sessionStorage;
+                storage.setItem(CACHE_KEY, JSON.stringify({ ...wrapped, until }));
+            }
+        } catch { /* no persistent storage: keep only the in-memory key */ }
+        if (ticket !== generation || epoch !== readLocal(LOCK_EVENT)) { key.fill(0); throw new Error('Vault locked'); }
+        this.vk?.fill(0);
+        this.vk = key;
+        this.mode = mode;
+        this._epoch = epoch;
+        this._until = until;
+        this._idle = Date.now() + idleMs();
+        try { localStorage.setItem(IDLE, String(this._idle)); } catch { /* memory only */ }
     },
 
     touch() {
-        // Only the public (session) mode idle-locks; a trusted device stays open.
-        if (this.vk && this.mode !== 'trusted') {
-            sessionStorage.setItem(CACHE_EXPIRES, String(Date.now() + idleMs()));
-        }
+        if (!this.vk || this.expired()) return;
+        this._idle = Date.now() + idleMs();
+        try { localStorage.setItem(IDLE, String(this._idle)); } catch { /* memory only */ }
     },
 
-    // When the session key idle-expires (ms epoch); 0 for a trusted device (no
-    // idle lock). Lets the in-page watchdog auto-lock a public session.
     expiresAt() {
-        if (this.mode === 'trusted') return 0;
-        return Number(sessionStorage.getItem(CACHE_EXPIRES) || 0);
+        const shared = Number(readLocal(IDLE));
+        return Math.min(this._until, Number.isSafeInteger(shared) && shared > 0 ? shared : this._idle);
     },
 
-    lock() {
+    expired() {
+        if (pendingRecovery && pendingRecovery.expires <= Date.now()) return true;
+        return !!this.vk && (this._epoch !== readLocal(LOCK_EVENT) || Date.now() >= this.expiresAt());
+    },
+
+    cancelRecovery() {
+        pendingRecovery?.key.fill(0);
+        pendingRecovery = null;
+    },
+
+    broadcastLock() {
+        try {
+            localStorage.setItem(LOCK_EVENT, crypto.randomUUID());
+            localStorage.removeItem(CACHE_KEY);
+            localStorage.removeItem(IDLE);
+        } catch { /* storage disabled */ }
+        if (typeof window !== 'undefined') window.dispatchEvent?.(new Event('ledgerline-vault-lock'));
+    },
+
+    // Invalidate pending unlocks immediately, even while pending edits flush.
+    beginLock(broadcast = true) {
+        generation++;
+        this.cancelRecovery();
+        try {
+            sessionStorage.removeItem(CACHE_KEY);
+            sessionStorage.setItem('vault.requireUnlock', '1');
+        } catch { /* storage disabled */ }
+        if (broadcast) this.broadcastLock();
+    },
+
+    lock(broadcast = true) {
+        this.beginLock(broadcast);
         this.vk?.fill(0);
         this._idKeys?.sk.fill(0);
         this._idKeys?.mlkemSeed.fill(0);
-        this.vk = null;
-        this._idKeys = null;
-        this._idKeysPromise = null;
-        this.mode = 'trusted';
-        this._clearPublic();
-        sessionStorage.setItem('vault.locked', '1');
-        return this._clearTrusted();
+        this.vk = this._idKeys = this._idKeysPromise = null;
+        this.mode = 'public';
     },
 
-    // Just fetches the server's public KDF params — no crypto, so it must NOT
-    // pull in libsodium (the vault store reads status() on every page).
-    async status() {
-        return api('GET');
-    },
+    async status() { return api('GET'); },
 
-    /** First-time setup: create the vault, return the recovery code to show once. */
-    async setup(passphrase, remember = true) {
+    async setup(passphrase, remember = false) {
+        const ticket = generation;
         await ready();
-        const salt = sodium.randombytes_buf(sodium.crypto_pwhash_SALTBYTES);
-        const ops = sodium.crypto_pwhash_OPSLIMIT_SENSITIVE;
-        const mem = sodium.crypto_pwhash_MEMLIMIT_MODERATE;
-        const kek = deriveKek(passphrase, salt, ops, mem);
-
-        const vk = sodium.randombytes_buf(sodium.crypto_secretbox_KEYBYTES);
-        const wrapped = seal(vk, kek);
-
-        // A high-entropy recovery code (its own wrap of the same vault key).
-        const recoveryBytes = sodium.randombytes_buf(32);
-        const recoveryKey = sodium.crypto_generichash(sodium.crypto_secretbox_KEYBYTES, recoveryBytes);
-        const wrappedRecovery = seal(vk, recoveryKey);
-
-        const resp = await api('POST', {
-            salt: b64(salt),
-            kdf_ops: ops,
-            kdf_mem: mem,
-            wrapped_vault_key: wrapped.cipher,
-            wrap_nonce: wrapped.nonce,
-            wrapped_vault_key_recovery: wrappedRecovery.cipher,
-            recovery_nonce: wrappedRecovery.nonce,
-        });
-
-        // The server refuses to overwrite an existing vault (409). api() deliberately
-        // does NOT throw on 409, so guard here: if a vault was already configured (e.g.
-        // a second device raced first-time setup), we must NOT adopt this freshly-minted,
-        // never-persisted vault key — sealing data under a phantom key the server never
-        // stored makes it permanently unrecoverable and hands the user a worthless
-        // recovery code. Surface it so the caller unlocks the real vault instead.
-        if (! resp || resp.configured !== true) {
-            throw new Error('vault already configured');
-        }
-
-        this.vk = vk;
-        await this._apply(remember);
-
-        // Grouped hex, easy to write down.
-        return sodium.to_hex(recoveryBytes).replace(/(.{4})/g, '$1 ').trim();
+        assertActive(ticket);
+        const key = sodium.randombytes_buf(32);
+        try {
+            const code = await provision('POST', key, passphrase);
+            await this._apply(key, remember, 0, ticket);
+            return code;
+        } catch (error) { key.fill(0); throw error; }
     },
 
-    /** Unlock with the passphrase. Throws if wrong. */
-    async unlock(passphrase, remember = true) {
-        await ready(); // libsodium is lazy-loaded; status() no longer forces it
-        const v = await this.status();
-        if (! v.configured) {
-            throw new Error('not configured');
-        }
-        const kek = deriveKek(passphrase, unb64(v.salt), v.kdf_ops, v.kdf_mem);
-        this.vk = open(v.wrapped_vault_key, v.wrap_nonce, kek); // throws on wrong passphrase
-        await this._apply(remember);
+    async unlock(passphrase, remember = false) {
+        const ticket = generation;
+        await ready();
+        const record = await this.status();
+        assertActive(ticket);
+        await this._apply(unwrapPassphrase(passphrase, record), remember, record.version, ticket);
     },
 
-    /** Restore access with the recovery code (spaces ignored). */
-    async recover(recoveryCode, remember = true) {
-        await ready(); // libsodium is lazy-loaded; status() no longer forces it
-        const v = await this.status();
-        if (! v.configured || ! v.has_recovery) {
-            throw new Error('no recovery');
-        }
-        const recoveryBytes = sodium.from_hex(recoveryCode.replace(/\s+/g, ''));
-        const recoveryKey = sodium.crypto_generichash(sodium.crypto_secretbox_KEYBYTES, recoveryBytes);
-        this.vk = open(v.wrapped_vault_key_recovery, v.recovery_nonce, recoveryKey); // throws on wrong code
-        await this._apply(remember);
+    // Keep recovery separate from the active vault until the replacement
+    // passphrase and recovery wrap have both been committed.
+    async recover(code, remember = false) {
+        const ticket = generation;
+        this.cancelRecovery();
+        const hex = code.replace(/\s+/g, '');
+        if (!/^[\da-f]{64}$/i.test(hex)) throw new Error('Invalid recovery code');
+        await ready();
+        const record = await this.status();
+        assertActive(ticket);
+        if (!record.configured || !record.has_recovery) throw new Error('No recovery');
+        const bytes = sodium.from_hex(hex);
+        const recoveryKey = sodium.crypto_generichash(32, bytes);
+        try {
+            const key = open(record.wrapped_vault_key_recovery, record.recovery_nonce, recoveryKey);
+            if (key.length !== 32) throw new Error('Invalid vault key');
+            pendingRecovery = { key, remember, version: record.version, expires: Date.now() + idleMs() };
+        } finally { bytes.fill(0); recoveryKey.fill(0); }
     },
 
-    /**
-     * Change the passphrase: verify the current one, then re-wrap the same vault
-     * key under a key derived from the new passphrase (fresh salt). Files are
-     * untouched — the vault key does not change. The recovery wrap is preserved.
-     */
     async changePassphrase(currentPass, newPass) {
-        await this.unlock(currentPass); // verifies the current passphrase, loads VK
-
-        return this.setPassphrase(newPass);
+        const ticket = generation;
+        await ready();
+        const record = await this.status();
+        assertActive(ticket);
+        const key = unwrapPassphrase(currentPass, record);
+        try { return await this._rotate(key, record.version, newPass, this.mode === 'trusted', ticket); }
+        catch (error) { key.fill(0); throw error; }
     },
 
-    /**
-     * Re-wrap the (already-unlocked, in-memory) vault key under a NEW passphrase
-     * and mint a fresh recovery code — no current passphrase needed. Used after a
-     * recovery-code unlock to set a new passphrase, and by changePassphrase.
-     * Returns the new recovery code to show once. Files are untouched (VK is the
-     * same), so everything stays decryptable.
-     */
     async setPassphrase(newPass) {
-        await ready(); // libsodium is lazy-loaded; ensure it before any crypto
-        if (! this.vk) {
-            throw new Error('locked');
+        if (!pendingRecovery || pendingRecovery.expires <= Date.now()) {
+            this.cancelRecovery();
+            throw new Error('Recovery expired');
         }
-        const salt = sodium.randombytes_buf(sodium.crypto_pwhash_SALTBYTES);
-        const ops = sodium.crypto_pwhash_OPSLIMIT_SENSITIVE;
-        const mem = sodium.crypto_pwhash_MEMLIMIT_MODERATE;
-        const kek = deriveKek(newPass, salt, ops, mem);
-        const wrapped = seal(this.vk, kek);
+        const { key, remember, version } = pendingRecovery;
+        const code = await this._rotate(key, version, newPass, remember, generation);
+        pendingRecovery = null;
+        return code;
+    },
 
-        // Mint a fresh recovery code (the old one no longer opens the vault).
-        const recoveryBytes = sodium.randombytes_buf(32);
-        const recoveryKey = sodium.crypto_generichash(sodium.crypto_secretbox_KEYBYTES, recoveryBytes);
-        const wrappedRecovery = seal(this.vk, recoveryKey);
-
-        // Optimistic concurrency: pass the version we based this rotate on so a
-        // concurrent passphrase change on another device is rejected (409) rather
-        // than silently clobbering one wrapped key.
-        const cur = await api('GET');
-        const res = await api('PUT', {
-            salt: b64(salt),
-            kdf_ops: ops,
-            kdf_mem: mem,
-            wrapped_vault_key: wrapped.cipher,
-            wrap_nonce: wrapped.nonce,
-            wrapped_vault_key_recovery: wrappedRecovery.cipher,
-            recovery_nonce: wrappedRecovery.nonce,
-            expected_version: cur?.version ?? 0,
-        });
-        if (res && res.error === 'version_conflict') {
-            throw new Error('vault rotate conflict — reload and try again');
-        }
-
-        this.cache();
-
-        return sodium.to_hex(recoveryBytes).replace(/(.{4})/g, '$1 ').trim();
+    async _rotate(key, version, passphrase, remember, ticket) {
+        if (key.length !== 32 || !Number.isSafeInteger(version)) throw new Error('Invalid vault');
+        const code = await provision('PUT', key, passphrase, version);
+        assertActive(ticket);
+        this.broadcastLock();
+        await this._apply(key, remember, version + 1, ticket);
+        return code;
     },
 
     // ---- Identity keypair (ZK vault sharing) ----
@@ -859,21 +797,7 @@ export const Vault = {
     decryptFileWith(buffer, encFileKey, vk) {
         const wrapped = JSON.parse(encFileKey);
         const fk = open(wrapped.c, wrapped.n, vk);
-        const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-        const H = sodium.crypto_secretstream_xchacha20poly1305_HEADERBYTES;
-        const state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(bytes.subarray(0, H), fk);
-        const chunks = [];
-        let off = H;
-        for (;;) {
-            const len = readU32le(bytes, off);
-            off += 4;
-            const res = sodium.crypto_secretstream_xchacha20poly1305_pull(state, bytes.subarray(off, off + len));
-            if (res === false) throw new Error('decrypt failed');
-            off += len;
-            chunks.push(res.message);
-            if (res.tag === sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL) break;
-        }
-        return concat(chunks);
+        return decryptFrames(sodium, buffer, fk);
     },
 
     /**
@@ -905,7 +829,7 @@ export const Vault = {
             start(header) { state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(header, fk); },
             pull(cipherMsg) {
                 const res = sodium.crypto_secretstream_xchacha20poly1305_pull(state, cipherMsg);
-                if (res === false) throw new Error('decrypt failed');
+                if (!res || ![sodium.crypto_secretstream_xchacha20poly1305_TAG_MESSAGE, sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL].includes(res.tag)) throw new Error('decrypt failed');
                 return { message: res.message, final: res.tag === sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL };
             },
         };
@@ -947,10 +871,7 @@ export const Vault = {
         // Store v3 (§6.1/§5.2): canonical JSON payload, suite-tagged envelope. The
         // canonical bytes are padded with trailing spaces to a Padmé bucket (JSON
         // parse ignores them); the whole thing is secretbox-sealed under VK.
-        let json = canonicalJSON(obj);
-        const target = Math.max(4096, this._padme(json.length + 1));
-        json += ' '.repeat(target - json.length);
-        const m = seal(sodium.from_string(json), this.vk);
+        const m = seal(padManifest(canonicalJSON(obj)), this.vk);
         return JSON.stringify({ suite: SUITE, c: m.cipher, n: m.nonce });
     },
 
@@ -960,11 +881,7 @@ export const Vault = {
     /** Open a sealed manifest string back into the workspace object. Fail-closed on
      *  an unknown suite (never guess the crypto stack). */
     openManifest(enc) {
-        const { suite, c, n } = JSON.parse(enc);
-        if (suite !== undefined && suite !== SUITE) {
-            throw new Error(`unknown sealed-manifest suite: ${suite}`);
-        }
-        return JSON.parse(sodium.to_string(open(c, n, this.vk)));
+        return openSealedManifest(sodium, enc, this.vk);
     },
 
     /** The framed-ciphertext size for a plaintext of `total` bytes: a stream

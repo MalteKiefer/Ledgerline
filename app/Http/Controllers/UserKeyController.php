@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
+use App\Models\User;
+use App\Support\KeyMaterial;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Manages the user's x25519 identity keypair (used for ZK vault-key wrapping).
@@ -35,7 +38,7 @@ class UserKeyController extends Controller
             // Store v3 (§6.3): post-quantum ML-KEM-768 identity material.
             'mlkem_public_key' => $user->mlkem_public_key,
             'wrapped_mlkem_secret_key' => $user->wrapped_mlkem_secret_key,
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     /**
@@ -46,51 +49,48 @@ class UserKeyController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
-        $request->validate([
-            'public_key' => ['required', 'string'],
-            'wrapped_secret_key' => ['required', 'string'],
-            'fingerprint' => ['required', 'string'],
-            // ML-KEM-768 identity (Store v3 §6.3), published with the X25519 pair
-            // so every recipient can be wrapped to the hybrid KEM.
-            'mlkem_public_key' => ['required', 'string'],
-            'wrapped_mlkem_secret_key' => ['required', 'string'],
-        ]);
-
-        $publicKey = $request->string('public_key')->value();
-        $wrappedSecretKey = $request->string('wrapped_secret_key')->value();
-        $fingerprint = $request->string('fingerprint')->value();
-        $mlkemPublicKey = $request->string('mlkem_public_key')->value();
-        $wrappedMlkemSecretKey = $request->string('wrapped_mlkem_secret_key')->value();
-
-        $user = $this->requireUser($request);
-
-        // Write-once guard: if the user already has a different public key stored,
-        // reject. This prevents silent key rotation that would break all pending
-        // vault invitations (wrapped vault keys are sealed to the original pubkey).
-        // BOTH halves of the hybrid identity are guarded — an unchanged X25519 key
-        // with a rotated ML-KEM key would orphan every hybrid-wrapped vault key just
-        // the same, so a change in EITHER is a conflict.
-        if (
-            (filled($user->x25519_public_key) && $user->x25519_public_key !== $publicKey) ||
-            (filled($user->mlkem_public_key) && $user->mlkem_public_key !== $mlkemPublicKey)
-        ) {
-            return response()->json(['error' => 'key_conflict'], 409);
+        $fields = ['public_key', 'wrapped_secret_key', 'fingerprint', 'mlkem_public_key', 'wrapped_mlkem_secret_key'];
+        abort_if(array_diff(array_keys($request->all()), $fields) !== [], 422);
+        foreach ($fields as $field) {
+            $value = $request->input($field);
+            abort_unless(is_string($value) && strlen($value) <= 1600, 422);
         }
+        $publicKey = $request->string('public_key')->value();
+        $mlkemPublicKey = $request->string('mlkem_public_key')->value();
+        $ec = KeyMaterial::decode($publicKey, 32);
+        $pq = KeyMaterial::decode($mlkemPublicKey, 1184);
+        abort_if($ec === null || $pq === null, 422);
+        $fingerprint = bin2hex(sodium_crypto_generichash($ec.$pq, '', 16));
+        abort_unless($fingerprint === $request->input('fingerprint'), 422);
+        $wrapped = $request->string('wrapped_secret_key')->value();
+        $wrappedSeed = $request->string('wrapped_mlkem_secret_key')->value();
+        abort_unless(KeyMaterial::wrapped($wrapped, 32) && KeyMaterial::wrapped($wrappedSeed, 64), 422);
 
-        $user->forceFill([
+        $identity = [
             'x25519_public_key' => $publicKey,
-            'wrapped_x25519_secret_key' => $wrappedSecretKey,
+            'wrapped_x25519_secret_key' => $wrapped,
             'public_key_fingerprint' => $fingerprint,
             'mlkem_public_key' => $mlkemPublicKey,
-            'wrapped_mlkem_secret_key' => $wrappedMlkemSecretKey,
-        ])->save();
+            'wrapped_mlkem_secret_key' => $wrappedSeed,
+        ];
+        $id = $this->requireUser($request)->id;
 
-        // Fingerprint is already non-secret (it is compared out-of-band for TOFU).
-        // NEVER log the wrapped secret key material.
-        AuditLog::record('identity.key.published', $user, [
-            'fingerprint' => $fingerprint,
-        ]);
+        return DB::transaction(function () use ($id, $identity, $fingerprint): JsonResponse {
+            $user = User::query()->lockForUpdate()->findOrFail($id);
+            foreach ($identity as $field => $value) {
+                $existing = $user->getAttribute($field);
+                if ($existing !== null && $existing !== $value) {
+                    return response()->json(['error' => 'key_conflict'], 409);
+                }
+            }
 
-        return response()->json(['ok' => true]);
+            $user->forceFill($identity);
+            if ($user->isDirty()) {
+                $user->save();
+                AuditLog::record('identity.key.published', $user, ['fingerprint' => $fingerprint]);
+            }
+
+            return response()->json(['ok' => true]);
+        });
     }
 }

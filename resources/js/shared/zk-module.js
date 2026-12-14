@@ -14,7 +14,7 @@ export async function bootStore(store, moduleName) {
     const ms = window.LLModuleStore[moduleName];
     if (! ms) throw new Error('unknown module store: ' + moduleName);
     if (! ms.loaded) await ms.load();
-    return true;
+    return store.vault.unlocked;
 }
 
 // Same gate for the separate gallery index store (LLGalleryStore).
@@ -22,7 +22,7 @@ export async function bootGalleryStore(store) {
     while (! store.vault.ready) { await new Promise((r) => setTimeout(r, 20)); }
     if (! store.vault.unlocked) return false;
     if (! window.LLGalleryStore.loaded) await window.LLGalleryStore.load();
-    return true;
+    return store.vault.unlocked;
 }
 
 export function zkModule(cfg) {
@@ -68,7 +68,9 @@ export function zkModule(cfg) {
             while (! this.$store.vault.ready) { await new Promise((r) => setTimeout(r, 20)); }
             if (! this.$store.vault.unlocked) { this.state = 'locked'; return false; }
             if (! ms.loaded) await ms.load();
+            if (! this.$store.vault.unlocked) { this.state = 'locked'; return false; }
             if (cfg.afterLoad) await cfg.afterLoad(this, ms);
+            if (! this.$store.vault.unlocked) { this.state = 'locked'; return false; }
             const data = ms.data;
             for (const [key, prop] of Object.entries(cfg.map)) this[prop] = data[key];
             this.state = 'ready';
@@ -81,6 +83,7 @@ export function zkModule(cfg) {
                 if (on && this.state !== 'ready') await this._bootAssign();
                 if (! on) {
                     this.state = 'locked';
+                    this.query = this.activeTag = this.tagDraft = this.tagsValue = '';
                     for (const prop of Object.values(cfg.map)) this[prop] = [];
                     if (cfg.onLock) cfg.onLock(this);
                     this._store().reset();

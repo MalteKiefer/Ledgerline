@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 return [
     /*
-     * Bearer/query token guarding the Prometheus /metrics endpoint. When empty
+     * Bearer token guarding the Prometheus /metrics endpoint. When empty
      * the endpoint is disabled (returns 404). Set OPS_METRICS_TOKEN to enable.
      */
     'metrics_token' => env('OPS_METRICS_TOKEN', ''),

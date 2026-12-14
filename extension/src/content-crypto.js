@@ -1,3 +1,4 @@
+import { decryptFrames } from '../../resources/js/shared/vault-format.js';
 // Per-blob content crypto for the extension — a byte-faithful port of vault.js
 // encryptContentWith / decryptFileWith so a shard blob sealed by the web app opens
 // here and vice versa. Used ONLY for the sharded passwords store's record-shard
@@ -22,10 +23,6 @@ function u32le(n) {
     new DataView(b.buffer).setUint32(0, n, true);
     return b;
 }
-function readU32le(bytes, off) {
-    return new DataView(bytes.buffer, bytes.byteOffset + off, 4).getUint32(0, true);
-}
-
 function seal(data, key) {
     const nonce = sodium.randombytes_buf(sodium.crypto_secretbox_NONCEBYTES);
     return { cipher: b64(sodium.crypto_secretbox_easy(data, nonce, key)), nonce: b64(nonce) };
@@ -85,24 +82,5 @@ export async function decryptContent(buffer, encFileKey, vk) {
     await ready();
     const wrapped = JSON.parse(encFileKey);
     const fk = open(wrapped.c, wrapped.n, vk);
-    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-    const H = sodium.crypto_secretstream_xchacha20poly1305_HEADERBYTES;
-    const state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(bytes.subarray(0, H), fk);
-    const chunks = [];
-    let off = H;
-    for (;;) {
-        const len = readU32le(bytes, off);
-        off += 4;
-        const res = sodium.crypto_secretstream_xchacha20poly1305_pull(state, bytes.subarray(off, off + len));
-        if (res === false) throw new Error('decrypt failed');
-        chunks.push(res.message);
-        off += len;
-        if (res.tag === sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL) break;
-    }
-    let size = 0;
-    for (const c of chunks) size += c.length;
-    const out = new Uint8Array(size);
-    let p = 0;
-    for (const c of chunks) { out.set(c, p); p += c.length; }
-    return out;
+    return decryptFrames(sodium, buffer, fk);
 }

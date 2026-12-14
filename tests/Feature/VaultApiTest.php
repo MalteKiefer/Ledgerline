@@ -53,7 +53,7 @@ class VaultApiTest extends TestCase
             'vault_id' => $vault->id,
             'user_id' => $user->id,
             'role' => $role,
-            'wrapped_vault_key' => 'WRAPPED',
+            'wrapped_vault_key' => self::memberKey('WRAPPED'),
             'recipient_fingerprint' => null,
             'status' => $status,
         ]);
@@ -68,7 +68,7 @@ class VaultApiTest extends TestCase
         $owner = $this->signIn();
 
         $response = $this->postJson(route('vaults.store'), [
-            'wrapped_vault_key' => 'WRAPPED-VK',
+            'wrapped_vault_key' => self::memberKey('WRAPPED-VK'),
         ]);
 
         $response->assertCreated();
@@ -80,7 +80,7 @@ class VaultApiTest extends TestCase
         $owner = $this->signIn();
 
         $response = $this->postJson(route('vaults.store'), [
-            'wrapped_vault_key' => 'WRAPPED-VK',
+            'wrapped_vault_key' => self::memberKey('WRAPPED-VK'),
         ]);
 
         $vaultId = $response->json('id');
@@ -92,7 +92,7 @@ class VaultApiTest extends TestCase
         $this->assertNotNull($membership);
         $this->assertSame('manager', $membership->role->value);
         $this->assertSame('active', $membership->status);
-        $this->assertSame('WRAPPED-VK', $membership->wrapped_vault_key);
+        $this->assertSame(self::memberKey('WRAPPED-VK'), $membership->wrapped_vault_key);
     }
 
     public function test_create_vault_creates_store_row_at_version_zero(): void
@@ -100,7 +100,7 @@ class VaultApiTest extends TestCase
         $this->signIn();
 
         $response = $this->postJson(route('vaults.store'), [
-            'wrapped_vault_key' => 'WRAPPED-VK',
+            'wrapped_vault_key' => self::memberKey('WRAPPED-VK'),
         ]);
 
         $vaultId = $response->json('id');
@@ -115,7 +115,7 @@ class VaultApiTest extends TestCase
     {
         // Web routes redirect unauthenticated requests to login (302).
         $response = $this->postJson(route('vaults.store'), [
-            'wrapped_vault_key' => 'WRAPPED-VK',
+            'wrapped_vault_key' => self::memberKey('WRAPPED-VK'),
         ]);
 
         $response->assertRedirect();
@@ -142,8 +142,8 @@ class VaultApiTest extends TestCase
     {
         $owner = $this->signIn();
 
-        $this->postJson(route('vaults.store'), ['wrapped_vault_key' => 'WRAPPED-1']);
-        $this->postJson(route('vaults.store'), ['wrapped_vault_key' => 'WRAPPED-2']);
+        $this->postJson(route('vaults.store'), ['wrapped_vault_key' => self::memberKey('WRAPPED-1')]);
+        $this->postJson(route('vaults.store'), ['wrapped_vault_key' => self::memberKey('WRAPPED-2')]);
 
         $response = $this->getJson(route('vaults.index'));
 
@@ -195,14 +195,14 @@ class VaultApiTest extends TestCase
         $this->addMember($vault, $owner, 'manager');
         SharedVaultStore::create([
             'vault_id' => $vault->id,
-            'sealed_manifest' => 'some-ciphertext',
+            'sealed_manifest' => self::sealed('some-ciphertext'),
             'version' => 3,
         ]);
 
         $response = $this->getJson(route('vaults.storeShow', $vault));
 
         $response->assertOk();
-        $response->assertJson(['sealed_manifest' => 'some-ciphertext', 'version' => 3]);
+        $response->assertJson(['sealed_manifest' => self::sealed('some-ciphertext'), 'version' => 3]);
     }
 
     public function test_store_show_denied_for_non_member(): void
@@ -230,14 +230,14 @@ class VaultApiTest extends TestCase
         SharedVaultStore::create(['vault_id' => $vault->id, 'version' => 0]);
 
         $response = $this->putJson(route('vaults.storeSave', $vault), [
-            'sealed_manifest' => 'new-ciphertext',
+            'sealed_manifest' => self::sealed('new-ciphertext'),
             'expected_version' => 0,
         ]);
 
         $response->assertOk();
         $response->assertJson(['version' => 1]);
 
-        $this->assertSame('new-ciphertext', SharedVaultStore::find($vault->id)->sealed_manifest);
+        $this->assertSame(self::sealed('new-ciphertext'), SharedVaultStore::find($vault->id)->sealed_manifest);
     }
 
     public function test_store_save_returns_409_on_stale_version(): void
@@ -247,12 +247,12 @@ class VaultApiTest extends TestCase
         $this->addMember($vault, $owner, 'manager');
         SharedVaultStore::create([
             'vault_id' => $vault->id,
-            'sealed_manifest' => 'current-ciphertext',
+            'sealed_manifest' => self::sealed('current-ciphertext'),
             'version' => 5,
         ]);
 
         $response = $this->putJson(route('vaults.storeSave', $vault), [
-            'sealed_manifest' => 'stale-write',
+            'sealed_manifest' => self::sealed('stale-write'),
             'expected_version' => 3,  // stale
         ]);
 
@@ -261,7 +261,7 @@ class VaultApiTest extends TestCase
         $this->assertArrayHasKey('version', $data);
         $this->assertSame(5, $data['version']);
         $this->assertArrayHasKey('sealed_manifest', $data);
-        $this->assertSame('current-ciphertext', $data['sealed_manifest']);
+        $this->assertSame(self::sealed('current-ciphertext'), $data['sealed_manifest']);
     }
 
     public function test_store_save_denied_for_viewer(): void
@@ -273,7 +273,7 @@ class VaultApiTest extends TestCase
         SharedVaultStore::create(['vault_id' => $vault->id, 'version' => 0]);
 
         $response = $this->putJson(route('vaults.storeSave', $vault), [
-            'sealed_manifest' => 'forbidden-write',
+            'sealed_manifest' => self::sealed('forbidden-write'),
             'expected_version' => 0,
         ]);
 
@@ -289,7 +289,7 @@ class VaultApiTest extends TestCase
         SharedVaultStore::create(['vault_id' => $vault->id, 'version' => 0]);
 
         $response = $this->putJson(route('vaults.storeSave', $vault), [
-            'sealed_manifest' => 'forbidden-write',
+            'sealed_manifest' => self::sealed('forbidden-write'),
             'expected_version' => 0,
         ]);
 
@@ -412,7 +412,7 @@ class VaultApiTest extends TestCase
         $response = $this->postJson(route('vaults.members.store', $vault), [
             'user_id' => $target->id,
             'role' => 'viewer',
-            'wrapped_vault_key' => 'WRAPPED-FOR-TARGET',
+            'wrapped_vault_key' => self::memberKey('WRAPPED-FOR-TARGET'),
             'recipient_fingerprint' => 'fp-target',
         ]);
 
@@ -441,11 +441,11 @@ class VaultApiTest extends TestCase
         // Both a keyless existing user AND a non-existent id must be rejected by the
         // user_id validation (redirect/422 on the web route), never a 201 — so the
         // 201-vs-reject difference is not a user-existence oracle. No member is created.
-        $r1 = $this->postJson(route('vaults.members.store', $vault), ['user_id' => $keyless->id, 'role' => 'viewer', 'wrapped_vault_key' => 'x']);
+        $r1 = $this->postJson(route('vaults.members.store', $vault), ['user_id' => $keyless->id, 'role' => 'viewer', 'wrapped_vault_key' => self::memberKey('x')]);
         $this->assertGreaterThanOrEqual(300, $r1->getStatusCode());
         $this->assertLessThan(500, $r1->getStatusCode());
 
-        $r2 = $this->postJson(route('vaults.members.store', $vault), ['user_id' => 999999, 'role' => 'viewer', 'wrapped_vault_key' => 'x']);
+        $r2 = $this->postJson(route('vaults.members.store', $vault), ['user_id' => 999999, 'role' => 'viewer', 'wrapped_vault_key' => self::memberKey('x')]);
         $this->assertSame($r1->getStatusCode(), $r2->getStatusCode()); // identical outcome → no oracle
 
         $this->assertSame(0, SharedVaultMember::where('vault_id', $vault->id)->where('user_id', $keyless->id)->count());
@@ -464,7 +464,7 @@ class VaultApiTest extends TestCase
         $response = $this->postJson(route('vaults.members.store', $vault), [
             'user_id' => $target->id,
             'role' => 'viewer',
-            'wrapped_vault_key' => 'WRAPPED',
+            'wrapped_vault_key' => self::memberKey('WRAPPED'),
         ]);
 
         // CreateMemberRequest authorize() fails → 403
@@ -484,7 +484,7 @@ class VaultApiTest extends TestCase
         $response = $this->postJson(route('vaults.members.store', $vault), [
             'user_id' => $target->id,
             'role' => 'viewer',
-            'wrapped_vault_key' => 'WRAPPED',
+            'wrapped_vault_key' => self::memberKey('WRAPPED'),
         ]);
 
         // Duplicate (vault_id, user_id) → validation rejects gracefully, not 500.

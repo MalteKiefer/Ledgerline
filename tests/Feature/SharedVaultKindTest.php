@@ -17,7 +17,7 @@ class SharedVaultKindTest extends TestCase
     public function test_store_defaults_to_password_kind(): void
     {
         $this->signIn();
-        $id = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => 'wk'])
+        $id = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => self::memberKey('wk')])
             ->assertCreated()->json('id');
         $this->assertSame('password', SharedVault::find($id)->kind);
     }
@@ -25,7 +25,7 @@ class SharedVaultKindTest extends TestCase
     public function test_store_can_create_a_folder_vault(): void
     {
         $this->signIn();
-        $id = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => 'wk', 'kind' => 'folder'])
+        $id = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => self::memberKey('wk'), 'kind' => 'folder'])
             ->assertCreated()->json('id');
         $this->assertSame('folder', SharedVault::find($id)->kind);
     }
@@ -33,7 +33,7 @@ class SharedVaultKindTest extends TestCase
     public function test_store_can_create_a_calendar_vault(): void
     {
         $this->signIn();
-        $id = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => 'wk', 'kind' => 'calendar'])
+        $id = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => self::memberKey('wk'), 'kind' => 'calendar'])
             ->assertCreated()->json('id');
         $this->assertSame('calendar', SharedVault::find($id)->kind);
 
@@ -44,15 +44,15 @@ class SharedVaultKindTest extends TestCase
     public function test_store_rejects_unknown_kind(): void
     {
         $this->signIn();
-        $this->postJson(route('vaults.store'), ['wrapped_vault_key' => 'wk', 'kind' => 'bogus'])
+        $this->postJson(route('vaults.store'), ['wrapped_vault_key' => self::memberKey('wk'), 'kind' => 'bogus'])
             ->assertStatus(422);
     }
 
     public function test_index_filters_by_kind(): void
     {
         $user = $this->signIn();
-        $pw = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => 'wk'])->json('id');
-        $fd = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => 'wk', 'kind' => 'folder'])->json('id');
+        $pw = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => self::memberKey('wk')])->json('id');
+        $fd = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => self::memberKey('wk'), 'kind' => 'folder'])->json('id');
 
         $folderRows = $this->getJson(route('vaults.index', ['kind' => 'folder']))->assertOk()->json();
         $ids = array_column($folderRows, 'vault_id');
@@ -67,7 +67,7 @@ class SharedVaultKindTest extends TestCase
     {
         // Owner creates a folder vault → their index row is owner=true.
         $owner = $this->signIn();
-        $vaultId = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => 'wk', 'kind' => 'folder'])->json('id');
+        $vaultId = $this->postJson(route('vaults.store'), ['wrapped_vault_key' => self::memberKey('wk'), 'kind' => 'folder'])->json('id');
         $ownerRow = collect($this->getJson(route('vaults.index'))->assertOk()->json())
             ->firstWhere('vault_id', $vaultId);
         $this->assertTrue($ownerRow['owner']);
@@ -76,7 +76,7 @@ class SharedVaultKindTest extends TestCase
         $member = User::factory()->create();
         SharedVaultMember::create([
             'vault_id' => $vaultId, 'user_id' => $member->id,
-            'role' => 'editor', 'status' => 'active', 'wrapped_vault_key' => 'wk',
+            'role' => 'editor', 'status' => 'active', 'wrapped_vault_key' => self::memberKey('wk'),
         ]);
         $this->app['auth']->forgetGuards();
         $memberRow = collect($this->actingAs($member)->getJson(route('vaults.index'))->assertOk()->json())

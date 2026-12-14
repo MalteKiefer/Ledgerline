@@ -9,7 +9,6 @@ use App\Models\FileBlob;
 use App\Models\GalleryStore;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -36,12 +35,12 @@ class ApiDataTest extends TestCase
         $user = User::factory()->create();
         $h = $this->bearer($user);
 
-        $this->putJson('/api/v1/store/notes', ['ciphertext' => 'sealed-blob', 'version' => 0], $h)->assertOk();
+        $this->putJson('/api/v1/store/notes', ['ciphertext' => self::sealed('sealed-blob'), 'version' => 0], $h)->assertOk();
         $res = $this->getJson('/api/v1/store/notes', $h)->assertOk();
 
         // Zero-knowledge: the only fields are the ciphertext + version — no plaintext.
         $this->assertSame(['ciphertext', 'version'], array_keys($res->json()));
-        $res->assertJson(['ciphertext' => 'sealed-blob', 'version' => 1]);
+        $res->assertJson(['ciphertext' => self::sealed('sealed-blob'), 'version' => 1]);
     }
 
     public function test_files_raw_is_owner_scoped_over_the_api(): void
@@ -84,7 +83,7 @@ class ApiDataTest extends TestCase
         $user = User::factory()->create();
 
         $blob = $this->post('/api/v1/files/upload', [
-            'file' => UploadedFile::fake()->create('doc.pdf', 12, 'application/pdf'),
+            'file' => self::sealedUpload(12),
         ], $this->bearer($user))->assertCreated()->json('id');
 
         $this->assertSame($user->id, (int) FileBlob::find($blob)->user_id);
@@ -95,12 +94,12 @@ class ApiDataTest extends TestCase
         $alice = User::factory()->create();
         $bob = User::factory()->create();
 
-        $this->putJson('/api/v1/gallery/store', ['ciphertext' => 'alice-gallery', 'version' => 0], $this->bearer($alice))->assertOk();
+        $this->putJson('/api/v1/gallery/store', ['ciphertext' => self::sealed('alice-gallery'), 'version' => 0], $this->bearer($alice))->assertOk();
 
         $this->app['auth']->forgetGuards();
         $this->getJson('/api/v1/gallery/store', $this->bearer($bob))
             ->assertOk()->assertJson(['ciphertext' => null, 'version' => 0]);
-        $this->assertSame($alice->id, GalleryStore::query()->where('ciphertext', 'alice-gallery')->value('user_id'));
+        $this->assertSame($alice->id, GalleryStore::query()->where('ciphertext', self::sealed('alice-gallery'))->value('user_id'));
     }
 
     public function test_usage_endpoints_report_the_token_users_bytes(): void

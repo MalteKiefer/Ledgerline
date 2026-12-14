@@ -7,7 +7,6 @@ namespace Tests\Feature;
 use App\Models\PasswordBlob;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -31,7 +30,7 @@ class PasswordBlobStoreTest extends TestCase
         $user = $this->signIn();
 
         $blob = $this->post(route('passwords.upload'), [
-            'file' => UploadedFile::fake()->create('shard.enc', 4),
+            'file' => self::sealedUpload(4),
         ])->assertCreated()->json('id');
 
         Storage::disk(config('files.disk'))->assertExists('passwords/'.$blob);

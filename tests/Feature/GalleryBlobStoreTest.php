@@ -7,7 +7,6 @@ namespace Tests\Feature;
 use App\Models\GalleryBlob;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -25,7 +24,7 @@ class GalleryBlobStoreTest extends TestCase
     public function test_upload_stores_bytes_and_records_ownership(): void
     {
         $user = $this->signIn();
-        $blob = $this->post(route('gallery.upload'), ['file' => UploadedFile::fake()->create('enc.bin', 12)])
+        $blob = $this->post(route('gallery.upload'), ['file' => self::sealedUpload(12)])
             ->assertCreated()->json('id');
 
         Storage::disk(config('files.disk'))->assertExists('gallery/'.$blob);
@@ -39,7 +38,7 @@ class GalleryBlobStoreTest extends TestCase
         config(['gallery.quota_mb' => 1]);
         $user = $this->signIn();
         GalleryBlob::create(['blob' => (string) Str::uuid(), 'user_id' => $user->id, 'size' => 1024 * 1024, 'created_at' => now()]);
-        $this->post(route('gallery.upload'), ['file' => UploadedFile::fake()->create('m.bin', 4)])->assertStatus(413);
+        $this->post(route('gallery.upload'), ['file' => self::sealedUpload(4)])->assertStatus(413);
     }
 
     public function test_usage_reports_blob_bytes(): void

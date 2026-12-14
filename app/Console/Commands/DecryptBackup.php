@@ -24,7 +24,7 @@ class DecryptBackup extends Command
         $output = $this->argument('output');
 
         if (! is_file($input)) {
-            $this->error("Input file not found: {$input}");
+            $this->error('Input file not found.');
 
             return self::FAILURE;
         }
@@ -39,12 +39,12 @@ class DecryptBackup extends Command
         try {
             $cipher->decryptFile($input, $output, $passphrase);
         } catch (\Throwable $e) {
-            $this->error($e->getMessage());
+            $this->error('Decryption failed ('.class_basename($e).').');
 
             return self::FAILURE;
         }
 
-        $this->info("Decrypted to {$output}");
+        $this->info('Decryption complete.');
 
         return self::SUCCESS;
     }

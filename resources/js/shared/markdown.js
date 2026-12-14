@@ -2,6 +2,8 @@
 // needed to preview a note, so it is code-split out of the initial bundle and
 // loaded on first use. Returns a memoised { render(md) } that highlights fenced
 // code (client-side — notes are zero-knowledge) and DOMPurify-sanitises output.
+import { privateHtml } from './private-html.js';
+
 let _markdown = null;
 export async function loadMarkdown() {
     if (_markdown) return _markdown;
@@ -28,6 +30,6 @@ export async function loadMarkdown() {
             },
         }),
     );
-    _markdown = { render: (md) => (md ? DOMPurify.default.sanitize(marked.parse(md)) : '') };
+    _markdown = { render: (md) => (md ? privateHtml(DOMPurify.default, marked.parse(md)) : '') };
     return _markdown;
 }

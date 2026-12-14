@@ -34,7 +34,7 @@ class AvatarUploadTest extends TestCase
     public function test_profile_ciphertext_is_visible_only_to_its_owner(): void
     {
         $owner = User::factory()->create();
-        $sealed = base64_encode(random_bytes(96));
+        $sealed = self::sealed('profile');
         $this->actingAs($owner)->putJson('/store/profile', ['version' => 0, 'ciphertext' => $sealed])->assertSuccessful();
         $this->getJson('/store/profile')->assertOk()->assertJsonPath('ciphertext', $sealed);
         $this->actingAs(User::factory()->admin()->create())->getJson('/store/profile')

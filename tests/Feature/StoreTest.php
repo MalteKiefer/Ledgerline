@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\BlobAuditLog;
 use App\Models\ModuleStore;
+use App\Models\StoreHistory;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -13,6 +14,17 @@ use Tests\TestCase;
 class StoreTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_invalid_envelopes_never_reach_live_or_history_storage(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $valid = self::sealed('private note');
+        foreach (['private note', self::sealed('short', true), str_replace('"suite":1', '"suite":2', $valid), '{"title":"private note",'.substr($valid, 1), '{"suite":1,'.substr($valid, 1)] as $invalid) {
+            $this->putJson(route('module-store.save', 'notes'), ['ciphertext' => $invalid, 'version' => 0])->assertUnprocessable();
+        }
+        $this->assertSame(0, ModuleStore::query()->count());
+        $this->assertSame(0, StoreHistory::query()->count());
+    }
 
     public function test_a_fresh_user_gets_an_empty_module_store(): void
     {
@@ -35,33 +47,33 @@ class StoreTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $this->actingAs($user)->putJson(route('module-store.save', 'calendar'), ['ciphertext' => 'cal', 'version' => 0])
+        $this->actingAs($user)->putJson(route('module-store.save', 'calendar'), ['ciphertext' => self::sealed('cal'), 'version' => 0])
             ->assertOk()
             ->assertJson(['version' => 1]);
 
         $this->actingAs($user)->getJson(route('module-store.show', 'calendar'))
             ->assertOk()
-            ->assertJson(['ciphertext' => 'cal', 'version' => 1]);
+            ->assertJson(['ciphertext' => self::sealed('cal'), 'version' => 1]);
     }
 
     public function test_saving_advances_the_version_and_persists(): void
     {
         $user = User::factory()->create();
 
-        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => 'x', 'version' => 0])
+        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => self::sealed('x'), 'version' => 0])
             ->assertOk()
             ->assertJson(['version' => 1]);
 
-        $this->assertSame('x', ModuleStore::query()->where('user_id', $user->id)->where('module', 'notes')->value('ciphertext'));
+        $this->assertSame(self::sealed('x'), ModuleStore::query()->where('user_id', $user->id)->where('module', 'notes')->value('ciphertext'));
         $this->assertSame(1, (int) ModuleStore::query()->where('user_id', $user->id)->where('module', 'notes')->value('version'));
     }
 
     public function test_a_version_conflict_leaves_a_store_conflict_trail(): void
     {
         $user = User::factory()->create();
-        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => 'a', 'version' => 0])->assertOk();
+        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => self::sealed('a'), 'version' => 0])->assertOk();
         // Stale write at version 0 (server is at 1) → 409.
-        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => 'b', 'version' => 0])->assertStatus(409);
+        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => self::sealed('b'), 'version' => 0])->assertStatus(409);
 
         $this->assertDatabaseHas('blob_audit_log', [
             'module' => 'store:notes',
@@ -74,48 +86,45 @@ class StoreTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $this->actingAs($user)->putJson(route('module-store.save', 'explore'), ['ciphertext' => 'aaaaaa', 'version' => 0])->assertOk();
-        $this->actingAs($user)->putJson(route('module-store.save', 'explore'), ['ciphertext' => 'bb', 'version' => 1])->assertOk();
+        $this->actingAs($user)->putJson(route('module-store.save', 'explore'), ['ciphertext' => self::sealed('aaaaaa'), 'version' => 0])->assertOk();
+        $this->actingAs($user)->putJson(route('module-store.save', 'explore'), ['ciphertext' => self::sealed('bb'), 'version' => 1])->assertOk();
 
         $rows = BlobAuditLog::query()->where('module', 'store:explore')->where('action', 'root_write')->orderBy('id')->get();
         $this->assertCount(2, $rows);
         // The trail records version + ciphertext hash + byte length (a shrink between
         // versions is the smoking gun for a dropped-records overwrite). Never plaintext.
         $this->assertSame(1, $rows[0]->meta['version']);
-        $this->assertSame(6, $rows[0]->meta['bytes']);
-        $this->assertSame(2, $rows[1]->meta['bytes']);
-        $this->assertSame(hash('sha256', 'aaaaaa'), $rows[0]->sha256);
+        $this->assertSame(strlen(self::sealed('aaaaaa')), $rows[0]->meta['bytes']);
+        $this->assertSame(strlen(self::sealed('bb')), $rows[1]->meta['bytes']);
+        $this->assertSame(hash('sha256', self::sealed('aaaaaa')), $rows[0]->sha256);
     }
 
-    public function test_root_write_records_client_sent_record_counts(): void
+    public function test_root_write_rejects_client_sent_record_counts(): void
     {
         $user = User::factory()->create();
 
         $this->actingAs($user)->putJson(route('module-store.save', 'notes'), [
-            'ciphertext' => 'aaaa', 'version' => 0, 'counts' => ['notes' => 5, 'tags' => 2],
-        ])->assertOk();
-
-        $row = BlobAuditLog::query()->where('module', 'store:notes')->where('action', 'root_write')->firstOrFail();
-        $this->assertSame(['notes' => 5, 'tags' => 2], $row->meta['counts']);
-        $this->assertSame(7, $row->meta['count_total']);
+            'ciphertext' => self::sealed('aaaa'), 'version' => 0, 'counts' => ['notes' => 5, 'tags' => 2],
+        ])->assertUnprocessable();
+        $this->assertDatabaseCount('blob_audit_log', 0);
     }
 
-    public function test_counts_are_optional_for_older_clients(): void
+    public function test_audit_omits_record_counts(): void
     {
         $user = User::factory()->create();
 
-        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => 'aaaa', 'version' => 0])->assertOk();
+        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => self::sealed('aaaa'), 'version' => 0])->assertOk();
 
         $row = BlobAuditLog::query()->where('module', 'store:notes')->where('action', 'root_write')->firstOrFail();
-        $this->assertNull($row->meta['counts']);
-        $this->assertNull($row->meta['count_total']);
+        $this->assertArrayNotHasKey('counts', $row->meta);
+        $this->assertArrayNotHasKey('count_total', $row->meta);
     }
 
     public function test_modules_are_isolated_from_each_other(): void
     {
         $user = User::factory()->create();
 
-        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => 'n', 'version' => 0])
+        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => self::sealed('n'), 'version' => 0])
             ->assertOk();
 
         // A different module is still empty — the notes write did not touch it.
@@ -129,16 +138,16 @@ class StoreTest extends TestCase
         $user = User::factory()->create();
 
         // First write moves the server to version 1.
-        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => 'x', 'version' => 0])
+        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => self::sealed('x'), 'version' => 0])
             ->assertOk();
 
         // A second write still based on version 0 is a lost-update conflict.
-        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => 'y', 'version' => 0])
+        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => self::sealed('y'), 'version' => 0])
             ->assertStatus(409)
             ->assertJson(['error' => 'version_conflict']);
 
         // The stale write did not overwrite the stored manifest.
-        $this->assertSame('x', ModuleStore::query()->where('user_id', $user->id)->where('module', 'notes')->value('ciphertext'));
+        $this->assertSame(self::sealed('x'), ModuleStore::query()->where('user_id', $user->id)->where('module', 'notes')->value('ciphertext'));
     }
 
     public function test_a_matching_etag_returns_304_and_a_write_invalidates_it(): void
@@ -156,7 +165,7 @@ class StoreTest extends TestCase
         $this->assertSame('', $revalidated->getContent());
 
         // A write bumps the version, so the ETag must change.
-        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => 'x', 'version' => 0])
+        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => self::sealed('x'), 'version' => 0])
             ->assertOk();
 
         $afterWrite = $this->actingAs($user)->getJson(route('module-store.show', 'notes'))->assertOk();
@@ -166,6 +175,6 @@ class StoreTest extends TestCase
         // The stale ETag no longer matches → fresh 200 with the current ciphertext.
         $this->actingAs($user)->getJson(route('module-store.show', 'notes'), ['If-None-Match' => $etag])
             ->assertOk()
-            ->assertJson(['ciphertext' => 'x', 'version' => 1]);
+            ->assertJson(['ciphertext' => self::sealed('x'), 'version' => 1]);
     }
 }

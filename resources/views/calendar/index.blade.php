@@ -16,6 +16,7 @@
         import_done: @js(__('calendar.import_done')),
         feed: { birthday: @js(__('calendar.feed_birthday')), anniversary: @js(__('calendar.feed_anniversary')) },
         remindersUrl: '{{ route('calendar.reminders') }}',
+        schoolLabel: @js(__('calendar.school_label')),
         icsError: @js(__('calendar.ics_error')),
         contactsUrl: '{{ route('contacts.index') }}',
         kind: { birthday: @js(__('calendar.kind_birthday')), anniversary: @js(__('calendar.kind_anniversary')) },

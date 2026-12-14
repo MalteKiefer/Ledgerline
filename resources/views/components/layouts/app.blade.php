@@ -111,6 +111,8 @@
     </div>
 
     @auth
+        {{-- The navigation lock must work even outside a module with its own setup prompt. --}}
+        @include('vault._panel')
         <div x-data="toastHub({})" class="fixed bottom-4 right-4 z-[2000] space-y-2" x-cloak>
             <template x-for="t in items" :key="t.id">
                 <div class="flex items-center gap-3 rounded-2xl bg-gray-900 px-4 py-3 text-sm text-white shadow-lg">

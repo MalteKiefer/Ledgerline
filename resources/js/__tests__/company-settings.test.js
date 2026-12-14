@@ -26,7 +26,7 @@ describe('private invoice settings', () => {
         Object.assign(editor.profile, { name: 'Private GmbH', iban: 'DE1234', logo });
         await editor.save();
         expect(editor.status).toBe('saved');
-        expect(sealManifest).toHaveBeenCalledWith({ v: 3, profile: editor.profile });
+        expect(sealManifest).toHaveBeenCalledWith({ scope: 'module/company', data: { v: 3, profile: editor.profile } });
         const [url, put] = fetch.mock.calls[1];
         expect(url).toBe('/store/company');
         expect(JSON.parse(put.body)).toEqual({ version: 0, ciphertext: 'opaque' });

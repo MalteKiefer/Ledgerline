@@ -11,7 +11,6 @@
             envelopeBase: '{{ route('mail.messages.envelope', ['message' => '__id__']) }}',
             trashBase: '{{ route('mail.messages.trash') }}',
             restoreBase: '{{ route('mail.messages.restore') }}',
-            seenBase: '{{ route('mail.messages.seen') }}',
             seenFailed: @js(__('mail.seen_failed')),
             loadFailed: @js(__('mail.load_failed')),
             decryptFailed: @js(__('mail.decrypt_failed')),
@@ -247,9 +246,8 @@
                             </div>
                             </template>
 
-                            {{-- Controls: load remote content for this mail, show original headers --}}
+                            {{-- Original headers --}}
                             <div class="mb-3 flex flex-wrap items-center gap-2">
-                                <x-button variant="secondary" size="sm" icon="photo" x-show="canLoadRemote" @click="loadRemoteOnce()">{{ __('mail.load_remote') }}</x-button>
                                 <x-button variant="secondary" size="sm" icon="document-text" @click="showHeaders = !showHeaders">
                                     <span x-show="!showHeaders">{{ __('mail.headers') }}</span>
                                     <span x-show="showHeaders" x-cloak>{{ __('common.close') }}</span>
@@ -257,10 +255,9 @@
                             </div>
                             <pre x-show="showHeaders" x-cloak x-text="rawHead" class="mb-4 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-black/[0.06] dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3 font-mono text-[11px] text-gray-700 dark:text-gray-300"></pre>
 
-                            {{-- Body: sandboxed iframe (scripts on), sanitized HTML (scripts off), else plain text --}}
-                            <iframe x-show="bodyFrame" x-cloak :srcdoc="bodyFrame" :sandbox="frameSandbox" referrerpolicy="no-referrer" class="h-[62vh] w-full rounded-lg border border-black/[0.06] dark:border-white/10 bg-white"></iframe>
-                            <div x-show="bodyHtml && !bodyFrame" x-html="bodyHtml" class="ll-mail-body text-sm text-gray-800 dark:text-gray-200"></div>
-                            <pre x-show="!bodyHtml && !bodyFrame" class="whitespace-pre-wrap break-words font-sans text-sm text-gray-800 dark:text-gray-200" x-text="bodyText || @js(__('mail.no_body'))"></pre>
+                            {{-- Body: sandboxed local HTML or plain text --}}
+                            <iframe x-show="bodyFrame" x-cloak :srcdoc="bodyFrame" sandbox="" referrerpolicy="no-referrer" class="h-[62vh] w-full rounded-lg border border-black/[0.06] dark:border-white/10 bg-white"></iframe>
+                            <pre x-show="!bodyFrame" class="whitespace-pre-wrap break-words font-sans text-sm text-gray-800 dark:text-gray-200" x-text="bodyText || @js(__('mail.no_body'))"></pre>
                         </div>
                         </template>
                     </div>

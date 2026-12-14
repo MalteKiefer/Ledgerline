@@ -10,7 +10,7 @@ import { getJson, postForm } from '../shared/api.js';
 import { fetchBlobBuffer } from '../shared/blob-io.js';
 import { parseMessage, parseDate, displayAddress, splitMessage, isSpam, parseAuthResults, rawHeaderBlock } from '../shared/mime.js';
 import { formatDate, saveBlobAs } from '../shared/dom.js';
-import { mailRemote, mailScripts } from '../shared/prefs.js';
+import { mailFrame, privateHtml } from '../shared/private-html.js';
 import { discardLegacyMailCache } from '../shared/mail-cache.js';
 import { sealEml, sealForOwner } from '../shared/mail-import.js';
 import { isPgpEncrypted, extractPgpMessage, decrypt as pgpDecrypt } from '../shared/pgp.js';
@@ -50,6 +50,8 @@ export default (config) => ({
     cache: [],       // all decrypted rows for the current account scope
     accounts: [],    // [{id, name}] for the mailbox filter
     loading: false,
+    _generation: 0,
+    _pendingRows: null,
     progress: 0,
     progressTotal: 0,
     capped: false,
@@ -66,7 +68,6 @@ export default (config) => ({
     fTo: '',
     searchBody: true,      // include the message body in text search
     _savingAtt: false,     // an attachment save (to Files/Gallery) is in progress
-    _forceRemote: false,   // per-open override to load remote content for this mail
     reindexing: false,     // full-text (content) reindex in progress
     reindexDone: 0,
     reindexTotal: 0,
@@ -81,11 +82,21 @@ export default (config) => ({
     async init() {
         this.$watch('unlocked', (v) => {
             if (v) { this.load(); return; }
+            this._generation++;
+            this._pendingRows?.clear();
+            this._pendingRows = null;
+            this.loading = this.importing = this.reindexing = false;
+            this.progress = this.progressTotal = this.reindexDone = this.reindexTotal = 0;
+            this.fAccount = '';
             this.closeMessage();
             this.cache = [];
+            this.accounts = [];
+            window.LLModuleStore.mailstate.reset();
+            window.LLModuleStore.mailkeys?.reset();
             this.importResult = '';
             this.selected = [];
-            this.fText = '';
+            this.fText = this.fFrom = this.fTo = '';
+            this.fFolder = 'INBOX';
         });
         this.$watch('fAccount', () => this.load());
         this.$watch('showTrash', () => this.load());
@@ -96,12 +107,20 @@ export default (config) => ({
     async load() {
         if (!this.unlocked || this.loading) return;
         this.loading = true;
+        const generation = this._generation;
+        const active = () => this.unlocked && this._generation === generation;
+        const state = window.LLModuleStore.mailstate;
         this.error = '';
         this.capped = false;
         this.progress = 0;
         this.progressTotal = 0;
         try {
-            const ledger = await this.fetchLedger();
+            if (!state.loaded) await state.load();
+            else await state.refresh();
+            if (!active()) return;
+            if (!Array.isArray(state.data.read)) throw new Error('Invalid mail state');
+            const ledger = await this.fetchLedger(generation);
+            if (!active()) return;
             if (!this.fAccount) {
                 this.accounts = [...new Set(ledger.map((m) => m.account_id).filter(Boolean))]
                     .map((id) => ({ id, name: '#' + id }));
@@ -118,7 +137,9 @@ export default (config) => ({
             }
 
             // Decrypted search data lives only in this unlocked view.
+            if (!active()) return;
             const cached = new Map();
+            this._pendingRows = cached;
             const needEnv = [];
             const needBackfill = [];
             for (const m of ledger) {
@@ -128,30 +149,36 @@ export default (config) => ({
             this.progressTotal = needEnv.length + needBackfill.length;
 
             await this._pool(needEnv, DECRYPT_CONCURRENCY, async (m) => {
-                try { const e = await this._decryptEnvelope(m); cached.set(m.id, e); } catch { /* skip */ }
-                this.progress++;
+                try { const e = await this._decryptEnvelope(m); if (active()) cached.set(m.id, e); } catch { /* skip */ }
+                if (active()) this.progress++;
             });
+            if (!active()) return;
             await this._pool(needBackfill, 4, async (m) => {
-                try { const e = await this._backfill(m); cached.set(m.id, e); } catch { /* skip */ }
-                this.progress++;
+                try { const e = await this._backfill(m); if (active()) cached.set(m.id, e); } catch { /* skip */ }
+                if (active()) this.progress++;
             });
-            if (!this.unlocked) return;
-
-            this.cache = ledger.map((m) => this._buildRow(m, cached.get(m.id)));
+            if (!active()) return;
+            const read = new Set(state.data.read.map(r => r.id));
+            this.cache = ledger.map((m) => this._buildRow(m, cached.get(m.id), read.has(m.id)));
             // Default-to-INBOX only holds if the mailbox actually has an INBOX
             // folder; otherwise fall back to "all folders" so nothing is hidden.
             if (this.fFolder === 'INBOX' && !this.cache.some((r) => r.folder === 'INBOX')) this.fFolder = '';
             this.page = 1;
             this.selected = [];
         } catch (e) {
-            this.error = this.config.loadFailed;
+            if (active()) this.error = this.config.loadFailed;
         } finally {
-            this.loading = false;
+            if (generation === this._generation) {
+                this._pendingRows = null;
+                this.loading = false;
+            }
         }
     },
 
     async importMail(input) {
         if (this.importing || !this.unlocked || !input.files?.length) return;
+        const generation = this._generation;
+        const active = () => this.unlocked && this._generation === generation;
         const files = Array.from(input.files);
         input.value = '';
         this.importing = true;
@@ -161,9 +188,10 @@ export default (config) => ({
         let added = 0, duplicates = 0;
         try {
             for (const file of files) {
-                if (!this.unlocked) break;
+                if (!active()) break;
                 try {
                     const body = await sealEml(file, window.Vault);
+                    if (!active()) break;
                     const send = () => fetch(this.config.importUrl, {
                         method: 'POST', body, headers: { Accept: 'application/json', 'X-CSRF-TOKEN': this.config.csrf },
                     });
@@ -173,7 +201,7 @@ export default (config) => ({
                         // same ciphertext once after the server's throttle window.
                         const delay = Math.min(60, Math.max(1, Number(res.headers.get('Retry-After')) || 60));
                         await new Promise((resolve) => setTimeout(resolve, (delay + 1) * 1000));
-                        if (!this.unlocked) break;
+                        if (!active()) break;
                         res = await send();
                     }
                     if ([401, 403, 419, 429].includes(res.status)) break;
@@ -182,16 +210,18 @@ export default (config) => ({
                     if (result.duplicate === true) duplicates++;
                     else if (result.id) added++;
                 } catch { /* Count this failure and continue with the other files. */ }
-                finally { this.progress++; }
+                finally { if (active()) this.progress++; }
             }
         } finally {
-            this.importing = false;
-            this.importResult = this.config.importSummary.replace(':added', added).replace(':duplicates', duplicates)
-                .replace(':failed', files.length - added - duplicates);
+            if (active()) {
+                this.importing = false;
+                this.importResult = this.config.importSummary.replace(':added', added).replace(':duplicates', duplicates)
+                    .replace(':failed', files.length - added - duplicates);
+            }
         }
-        if (added && this.unlocked) {
-            this.fFolder = 'INBOX';
+        if (added && active()) {
             this.fText = this.fFrom = this.fTo = '';
+            this.fFolder = 'INBOX';
             this.fAccount = '';
             this.showTrash = false;
             await this.load();
@@ -203,7 +233,7 @@ export default (config) => ({
     },
 
     // Walk the paginated ledger for the current account scope (newest first).
-    async fetchLedger() {
+    async fetchLedger(generation = this._generation) {
         const rows = [];
         let page = 1;
         let last = 1;
@@ -211,6 +241,7 @@ export default (config) => ({
             const acc = this.fAccount ? `&account_id=${encodeURIComponent(this.fAccount)}` : '';
             const trash = this.showTrash ? '&trashed=1' : '';
             const res = await getJson(`${this.config.messagesUrl}?page=${page}&per_page=${LEDGER_PAGE}${acc}${trash}`);
+            if (!this.unlocked || generation !== this._generation) return [];
             rows.push(...(res.data ?? []));
             last = res.meta?.last_page ?? 1;
             page++;
@@ -222,7 +253,10 @@ export default (config) => ({
     // Bounded-concurrency runner.
     async _pool(items, conc, fn) {
         let i = 0;
-        const worker = async () => { while (i < items.length) { const j = i++; await fn(items[j]); } };
+        const generation = this._generation;
+        const worker = async () => {
+            while (i < items.length && this.unlocked && generation === this._generation) await fn(items[i++]);
+        };
         await Promise.all(Array.from({ length: Math.max(1, Math.min(conc, items.length)) }, worker));
     },
 
@@ -267,8 +301,10 @@ export default (config) => ({
     // searchable body index), and upload it (sealed to our own keys) so future
     // loads / other devices skip the body.
     async _backfill(m) {
+        const generation = this._generation;
         const buffer = await fetchBlobBuffer(this.config.rawBase.replace('__id__', m.id));
         const bytes = await window.Vault.decryptMailBlob(m.sealed_key, buffer);
+        if (!this.unlocked || generation !== this._generation) return;
         const msg = parseMessage(bytes);
         const env = this._envFromParsed(m, msg.envelope);
         env.body = this._bodyIndex(msg);
@@ -295,13 +331,14 @@ export default (config) => ({
     // the blob once, extract the searchable body, re-seal the envelope (with the
     // body) and cache it. Bounded concurrency + progress; safe to re-run.
     async reindexContent() {
-        if (this.reindexing) return;
+        if (this.reindexing || !this.unlocked) return;
+        const generation = this._generation;
         const todo = this.cache.filter((r) => r.ok && !r.hasBody);
         if (!todo.length) return;
         this.reindexing = true;
         this.reindexDone = 0;
         this.reindexTotal = todo.length;
-        const fresh = [];
+        let count = 0;
         await this._pool(todo, 4, async (r) => {
             try {
                 const buffer = await fetchBlobBuffer(this.config.rawBase.replace('__id__', r.id));
@@ -310,19 +347,20 @@ export default (config) => ({
                 const env = this._envFromParsed({ id: r.id, created_at: r.archivedAt }, msg.envelope);
                 env.body = this._bodyIndex(msg);
                 await this._uploadEnvelope(r.id, env).catch(() => {});
-                fresh.push(env);
+                if (!this.unlocked || generation !== this._generation) return;
+                count++;
                 // live-update the row so search works immediately
                 r.body = env.body; r.hasBody = true;
             } catch { /* skip one */ }
-            this.reindexDone++;
+            if (generation === this._generation) this.reindexDone++;
         });
+        if (generation !== this._generation) return;
         this.reindexing = false;
-        window.llToast?.(this.config.reindexDoneMsg.replace(':n', String(fresh.length)));
+        window.llToast?.(this.config.reindexDoneMsg.replace(':n', String(count)));
     },
 
-    // Merge an immutable cached envelope with the fresh ledger meta (seen /
-    // trashed / folder / account come from the server, never the cache).
-    _buildRow(m, env) {
+    // Only the decrypted state store determines whether a message has been read.
+    _buildRow(m, env, seen = false) {
         const base = {
             id: m.id,
             sealedKey: m.sealed_key,
@@ -330,7 +368,7 @@ export default (config) => ({
             accountId: m.account_id,
             mailbox: this.accountName(m.account_id),
             archivedAt: m.created_at,
-            seen: m.seen !== false,
+            seen,
             trashed: m.trashed === true,
         };
         if (!env) {
@@ -363,24 +401,33 @@ export default (config) => ({
     },
 
     // ---- Read / unread ----
-    // Mark the given message ids seen/unseen on the server and in the local cache.
+    // ID-keyed records let the module store merge independent edits across devices.
     async setSeen(ids, seen) {
-        if (!ids.length) return;
-        const set = new Set(ids);
-        // Optimistic + in-place: mutate seen on the reactive cache rows so the list's
-        // bold/normal :class flips INSTANTLY (no reload, no waiting on the POST). The
-        // rows are Alpine-reactive proxies, so an in-place property write re-renders
-        // reliably. Revert on server failure.
-        const prev = new Map();
-        this.cache.forEach((r) => { if (set.has(r.id)) { prev.set(r.id, r.seen); r.seen = seen; } });
-        if (this.open && set.has(this.open.id)) this.open.seen = seen;
-        try {
-            await postForm(this.config.seenBase, { ids, seen: seen ? 1 : 0 });
-        } catch {
-            this.cache.forEach((r) => { if (prev.has(r.id)) r.seen = prev.get(r.id); });
-            if (this.open && prev.has(this.open.id)) this.open.seen = prev.get(this.open.id);
+        if (!ids.length || !this.unlocked) return;
+        const state = window.LLModuleStore.mailstate;
+        if (!state.loaded) return;
+        const generation = this._generation;
+        const before = state.data.read;
+        const read = new Set(before.map(r => r.id));
+        for (const id of ids) {
+            if (seen) read.add(id);
+            else read.delete(id);
+        }
+        const next = Array.from(read, id => ({ id }));
+        state.data.read = next;
+        this._applyRead(read);
+        const saved = await state.flush();
+        if (!this.unlocked || this._generation !== generation || !state.loaded) return;
+        if (!saved) {
+            if (state.data.read === next) state.data.read = before;
             window.llToast?.(this.config.seenFailed);
         }
+        // A 409 may have merged additional changes from another device.
+        this._applyRead(new Set(state.data.read.map(r => r.id)));
+    },
+    _applyRead(read) {
+        for (const row of this.cache) row.seen = read.has(row.id);
+        if (this.open) this.open.seen = read.has(this.open.id);
     },
     async bulkMarkSeen(seen) {
         if (!this.selected.length) return;
@@ -442,9 +489,7 @@ export default (config) => ({
     auth: {},          // { spf, dkim, dmarc }
     rawHead: '',
     showHeaders: false,
-    bodyHtml: '',      // sanitized HTML body (inline, default case)
-    bodyFrame: '',     // srcdoc for the sandboxed iframe (scripts on, or remote images)
-    frameSandbox: '',  // sandbox attribute for the body iframe (scripts vs no-scripts)
+    bodyFrame: '',     // srcdoc for the sandboxed iframe
     _raw: null,        // decrypted RFC822 bytes of the open message (for EML export)
     _urls: [],         // object URLs to revoke on close
 
@@ -455,15 +500,13 @@ export default (config) => ({
 
     async openMessage(r) {
         this.open = r;
-        // Auto-mark read on open (fire-and-forget; updates cache + server).
-        if (!r.seen) this.setSeen([r.id], true);
+        const generation = this._generation;
         this.msg = null;
         this.pgp = '';
         this.spam = false;
         this.auth = {};
         this.rawHead = '';
         this.showHeaders = false;
-        this.bodyHtml = '';
         this.bodyFrame = '';
         this._raw = null;
         this.openError = '';
@@ -471,9 +514,9 @@ export default (config) => ({
         try {
             const buffer = await fetchBlobBuffer(this.config.rawBase.replace('__id__', r.id));
             const bytes = await window.Vault.decryptMailBlob(r.sealedKey, buffer);
-            if (!this.unlocked || this.open?.id !== r.id) return;
+            if (!this.unlocked || generation !== this._generation || this.open?.id !== r.id) return;
             this._raw = bytes; // ORIGINAL bytes (kept intact for EML export)
-            this.msg = parseMessage(bytes);
+            let message = parseMessage(bytes);
 
             // Spam flag + SPF/DKIM/DMARC + raw headers come from the ORIGINAL
             // (outer) headers of the received mail.
@@ -487,63 +530,44 @@ export default (config) => ({
             // the vault-sealed private keys and re-parse the plaintext. Headers
             // (from/to/subject) are on the outer message and stay as-is.
             this.pgp = '';
+            let pgp = '';
             const rawText = new TextDecoder('latin1').decode(bytes);
             if (isPgpEncrypted(rawText)) {
                 const armored = extractPgpMessage(rawText);
                 const keys = await this._pgpKeys();
                 if (!keys.length) {
-                    this.pgp = 'nokey';
+                    pgp = 'nokey';
                 } else if (armored) {
                     try {
                         const { text } = await pgpDecrypt(armored, keys);
-                        this.msg = parseMessage(text);
-                        this.pgp = 'ok';
-                    } catch { this.pgp = 'fail'; }
+                        message = parseMessage(text);
+                        pgp = 'ok';
+                    } catch { pgp = 'fail'; }
                 }
             } else if (isSmimeEncrypted(rawText)) {
                 const keys = await this._smimeKeys();
                 if (!keys.length) {
-                    this.pgp = 'nokey';
+                    pgp = 'nokey';
                 } else {
                     try {
                         const { text } = await decryptSmime(rawText, keys);
-                        this.msg = parseMessage(text);
-                        this.pgp = 'ok';
-                    } catch { this.pgp = 'fail'; }
+                        message = parseMessage(text);
+                        pgp = 'ok';
+                    } catch { pgp = 'fail'; }
                 }
             }
 
-            this._forceRemote = false;
-            await this._renderBody();
+            const frame = await this._renderBody(message);
+            if (!this.unlocked || generation !== this._generation || this.open?.id !== r.id) return;
+            this.pgp = pgp;
+            this.msg = message;
+            this.bodyFrame = frame;
+            if (!r.seen) void this.setSeen([r.id], true);
         } catch {
-            this.openError = this.config.decryptFailed;
+            if (generation === this._generation && this.open?.id === r.id) this.openError = this.config.decryptFailed;
         } finally {
-            this.openLoading = false;
+            if (generation === this._generation && this.open?.id === r.id) this.openLoading = false;
         }
-    },
-
-    // Sanitize attacker-controlled mail HTML for inline render: DOMPurify strips
-    // scripts/event handlers (XSS), we additionally forbid <style> (so mail CSS
-    // cannot restyle the whole app) and block remote images (tracking pixels).
-    async _sanitizeHtml(html, allowRemote) {
-        const DOMPurify = (await import('dompurify')).default;
-        // The hook reads this flag each call (hooks are global/one-time).
-        this._allowRemote = allowRemote;
-        if (!DOMPurify._llMailHook) {
-            const self = this;
-            DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-                if (node.nodeName === 'IMG' && !self._allowRemote && /^https?:/i.test(node.getAttribute('src') || '')) {
-                    node.removeAttribute('src');
-                    node.setAttribute('alt', node.getAttribute('alt') || '[remote image blocked]');
-                }
-                if (node.nodeName === 'A') { node.setAttribute('target', '_blank'); node.setAttribute('rel', 'noopener noreferrer'); }
-            });
-            DOMPurify._llMailHook = true;
-        }
-        return DOMPurify.sanitize(html, {
-            FORBID_TAGS: ['style', 'script', 'title', 'head', 'meta', 'link', 'base', 'iframe', 'object', 'embed'],
-            FORBID_ATTR: ['background'],
-        });
     },
 
     // Attachments shown in the list — inline (cid) images are embedded into the
@@ -565,57 +589,17 @@ export default (config) => ({
         return html.replace(/src\s*=\s*(["'])cid:([^"']+)\1/gi, (m, q, id) => {
             const key = id.trim().toLowerCase().replace(/^<|>$/g, '');
             const att = map.get(key);
-            if (!att || !att.bytes) return m;
+            if (!att?.bytes || !/^image\/(?:png|jpeg|gif|webp|avif)$/i.test(att.contentType)) return m;
             return `src=${q}data:${att.contentType};base64,${bytesToB64(att.bytes)}${q}`;
         });
     },
 
-    // Build the srcdoc for a sandboxed iframe. The iframe has NO allow-same-origin,
-    // so it runs in an opaque origin isolated from the app (no cookies/storage/vault).
-    // The inner CSP gates remote images on the remote-content choice and scripts on
-    // the scripts choice; cid images are already inlined as data: by the caller.
-    _buildFrame(html, allowRemote, allowScripts) {
-        const imgSrc = allowRemote ? 'img-src https: data:; media-src https: data:; font-src https: data:' : 'img-src data:; font-src data:';
-        const scriptSrc = allowScripts ? "script-src 'unsafe-inline' 'unsafe-eval'" : "script-src 'none'";
-        const csp = `default-src 'none'; ${imgSrc}; style-src 'unsafe-inline'; ${scriptSrc}`;
-        return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"></head><body style="margin:0;font:14px/1.5 sans-serif;color:#111">${html}</body></html>`;
-    },
-
-    // Render the HTML body.
-    //  - scripts ON            -> sandboxed iframe WITH allow-scripts (opaque origin)
-    //  - remote ON, scripts OFF -> sandboxed iframe WITHOUT scripts (own CSP loads
-    //                              remote images; the app CSP would block them inline)
-    //  - default                -> DOMPurify inline (external images stripped)
-    // cid: inline images are resolved to data: in every case.
-    async _renderBody() {
-        this.bodyHtml = '';
-        this.bodyFrame = '';
-        this.frameSandbox = '';
-        if (!this.msg?.htmlBody) return;
-        const remote = mailRemote() || this._forceRemote;
-        const html = this._resolveCidImages(this.msg.htmlBody, this.msg.attachments);
-        if (mailScripts()) {
-            this.frameSandbox = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
-            this.bodyFrame = this._buildFrame(html, remote, true);
-        } else if (remote) {
-            // Strip scripts/handlers (belt) then isolate in a scriptless sandbox so
-            // remote images load under the iframe's own CSP, not the strict app CSP.
-            const clean = await this._sanitizeHtml(html, true);
-            this.frameSandbox = 'allow-popups allow-popups-to-escape-sandbox';
-            this.bodyFrame = this._buildFrame(clean, true, false);
-        } else {
-            this.bodyHtml = await this._sanitizeHtml(html, false);
-        }
-    },
-
-    // Load remote content for the currently open mail only (does not change the
-    // global setting).
-    get canLoadRemote() {
-        return !!(this.open && this.msg?.htmlBody && !mailRemote() && !this._forceRemote);
-    },
-    async loadRemoteOnce() {
-        this._forceRemote = true;
-        await this._renderBody();
+    async _renderBody(message) {
+        if (!message.htmlBody) return '';
+        const purifier = (await import('dompurify')).default;
+        const html = this._resolveCidImages(message.htmlBody, message.attachments);
+        const clean = privateHtml(purifier, html);
+        return clean ? mailFrame(clean) : '';
     },
 
     // Vault-sealed PGP private keys for decryption ([] if none / locked).
@@ -641,7 +625,8 @@ export default (config) => ({
         for (const u of this._urls) URL.revokeObjectURL(u);
         this._urls = [];
         this.open = null;
-        this.bodyHtml = this.bodyFrame = this.rawHead = '';
+        this.bodyFrame = this.rawHead = this.pgp = this.openError = '';
+        this.openLoading = this.spam = this.showHeaders = false;
         this.auth = {};
         this.msg = null;
         this._raw = null;

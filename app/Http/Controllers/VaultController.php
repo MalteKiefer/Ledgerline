@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Models\Vault;
+use App\Support\KeyMaterial;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -44,7 +46,7 @@ class VaultController extends Controller
             // recovery code can open it.
             'wrapped_vault_key_recovery' => $vault->wrapped_vault_key_recovery,
             'recovery_nonce' => $vault->recovery_nonce,
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     /**
@@ -60,7 +62,11 @@ class VaultController extends Controller
 
         $vault = new Vault($this->rules($request, withRecovery: true));
         $vault->user_id = (int) $this->requireUser($request)->id; // stamped server-side, unfakeable
-        $vault->save();
+        try {
+            $vault->save();
+        } catch (UniqueConstraintViolationException) {
+            return response()->json(['message' => __('vault.already_configured')], 409);
+        }
 
         return response()->json(['configured' => true], 201);
     }
@@ -89,32 +95,21 @@ class VaultController extends Controller
             unset($data['wrapped_vault_key_recovery'], $data['recovery_nonce']);
         }
 
-        // Optimistic concurrency (store merge-safety spec §6.3): if the client sends
-        // expected_version, reject a stale rotate (409) rather than clobbering a
-        // concurrent passphrase change on another device. Older clients omit it and
-        // keep today's blind-but-version-bumping behaviour.
-        if ($request->has('expected_version')) {
-            $expected = $request->integer('expected_version');
-            $next = DB::transaction(function () use ($vault, $data, $expected): ?int {
-                $row = Vault::query()->whereKey($vault->getKey())->lockForUpdate()->first();
-                $current = (int) ($row?->version ?? 0);
-                if ($row === null || $current !== $expected) {
-                    return null;
-                }
-                $row->forceFill($data + ['version' => $current + 1])->save();
-
-                return $current + 1;
-            });
-            if ($next === null) {
-                return response()->json(['error' => 'version_conflict', 'version' => (int) ($vault->fresh()?->version ?? 0)], 409);
+        $expected = $request->integer('expected_version');
+        $next = DB::transaction(function () use ($vault, $data, $expected): ?int {
+            $row = Vault::query()->whereKey($vault->getKey())->lockForUpdate()->first();
+            if ($row === null || (int) $row->version !== $expected) {
+                return null;
             }
+            $row->forceFill($data + ['version' => $expected + 1])->save();
 
-            return response()->json(['configured' => true, 'version' => $next]);
+            return $expected + 1;
+        });
+        if ($next === null) {
+            return response()->json(['error' => 'version_conflict', 'version' => (int) ($vault->fresh()?->version ?? 0)], 409);
         }
 
-        $vault->forceFill($data + ['version' => (int) $vault->version + 1])->save();
-
-        return response()->json(['configured' => true, 'version' => (int) $vault->version]);
+        return response()->json(['configured' => true, 'version' => $next]);
     }
 
     /**
@@ -122,19 +117,23 @@ class VaultController extends Controller
      */
     private function rules(Request $request, bool $withRecovery): array
     {
-        $request->validate([
-            'salt' => ['required', 'string', 'max:255'],
-            // Enforce a real Argon2id cost floor so a tampered/downgraded row can't
-            // leave the passphrase near-unstretched for an offline attacker. The
-            // legit client uses OPSLIMIT_SENSITIVE (4) + MEMLIMIT_MODERATE (256 MiB),
-            // so this floor (3 ops, 64 MiB) never rejects a genuine setup.
-            'kdf_ops' => ['required', 'integer', 'min:3'],
-            'kdf_mem' => ['required', 'integer', 'min:67108864'],
-            'wrapped_vault_key' => ['required', 'string', 'max:1024'],
-            'wrap_nonce' => ['required', 'string', 'max:255'],
-            'wrapped_vault_key_recovery' => [$withRecovery ? 'required' : 'nullable', 'string', 'max:1024'],
-            'recovery_nonce' => [$withRecovery ? 'required' : 'nullable', 'string', 'max:255'],
-        ]);
+        $fields = ['salt' => 16, 'wrapped_vault_key' => 48, 'wrap_nonce' => 24];
+        if ($withRecovery || $request->filled('recovery_nonce')) {
+            $fields += ['wrapped_vault_key_recovery' => 48, 'recovery_nonce' => 24];
+        }
+        foreach ($fields as $field => $bytes) {
+            abort_if(KeyMaterial::decode($request->input($field), $bytes) === null, 422);
+        }
+
+        $allowed = ['salt', 'wrapped_vault_key', 'wrap_nonce', 'kdf_ops', 'kdf_mem', 'wrapped_vault_key_recovery', 'recovery_nonce', 'expected_version'];
+        abort_if(array_diff(array_keys($request->all()), $allowed) !== [], 422);
+        $ops = $request->input('kdf_ops');
+        $mem = $request->input('kdf_mem');
+        abort_unless(is_int($ops) && $ops >= 3 && $ops <= 4 && is_int($mem) && $mem >= 67108864 && $mem <= 268435456, 422);
+        if ($request->isMethod('put')) {
+            $version = $request->input('expected_version');
+            abort_unless(is_int($version) && $version >= 0, 422);
+        }
 
         // The rules above guarantee runtime types; read each field through a typed
         // accessor. Recovery fields are nullable when $withRecovery is false, so

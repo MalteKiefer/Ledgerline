@@ -19,7 +19,6 @@ use Cron\CronExpression;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Number;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -115,7 +114,7 @@ class BackupController extends Controller
         } catch (\Throwable $e) {
             return response()->json([
                 'ok' => false,
-                'detail' => $this->describeChain($e),
+                'detail' => class_basename($e),
             ]);
         }
 
@@ -469,7 +468,7 @@ class BackupController extends Controller
             $this->factory->test($driver, $config);
         } catch (\Throwable $e) {
             throw ValidationException::withMessages([
-                'name' => Str::limit($e->getMessage(), 200),
+                'name' => class_basename($e),
             ]);
         }
     }
@@ -535,17 +534,6 @@ class BackupController extends Controller
         }
 
         return $data;
-    }
-
-    /** Full exception chain, newest → root cause. */
-    private function describeChain(\Throwable $e): string
-    {
-        $lines = [];
-        for ($cur = $e; $cur !== null; $cur = $cur->getPrevious()) {
-            $lines[] = class_basename($cur).': '.$cur->getMessage();
-        }
-
-        return implode("\n", array_unique($lines));
     }
 
     /**

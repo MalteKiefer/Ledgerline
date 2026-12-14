@@ -68,8 +68,9 @@ code somewhere safe, separate from the server and its backups.
   list is sent to the notification service.
 - **Calendar** stores events and calendars in the vault. Import a local
   `.ics` file and repeat the import to refresh the data. Remote subscription
-  URLs are disabled. Generic scheduled reminders expose event identifiers
-  and delivery times to the scheduler.
+  URLs are disabled. Import school holidays from a local calendar file.
+  Reminders are local by default. Opting into notifications while the app is
+  closed shares distinct UTC delivery minutes for the next 60 days.
 - **Explore** combines photos with recorded or imported GPS tracks. Explore
   and Gallery use a coordinate grid drawn in the browser. Enter coordinates
   directly. There are no external map tiles, address lookups or routing calls.
@@ -84,8 +85,8 @@ code somewhere safe, separate from the server and its backups.
 - **Mail archive** accepts local `.eml` files up to 32 MiB each. The browser
   encrypts messages before upload and handles OpenPGP and S/MIME locally.
   Archive actions leave the original mailbox unchanged. There is no server
-  IMAP synchronization. Enabling remote images may reveal your IP address
-  and when you opened the message to senders.
+  IMAP synchronization. The sandboxed message view blocks scripts and remote images.
+  Read and unread flags live in the encrypted mailstate store.
 - **Health** tracks measurements including weight, blood pressure, pulse and
   glucose with charts and local export.
 - **Profile** stores the profile picture in the encrypted `profile` store.
@@ -488,7 +489,7 @@ stack will not function without it; everything else has a working default.
 > **Note — not everything is an env var.** A few security-relevant settings are
 > **admin-configurable in the database** (workspace Settings UI), *not* through
 > the environment: trusted-device vault-remember days (default **7**),
-> public-computer idle-lock minutes (default **10**), and the maximum connected
+> vault idle-lock minutes (default **10**), and the maximum connected
 > devices per user (overrides `PAIRING_MAX_DEVICES` at runtime; default falls back
 > to `PAIRING_MAX_DEVICES`). They are listed here for completeness but are set in
 > the UI, not `.env`.
@@ -688,6 +689,20 @@ exports and other downloaded documents may contain plaintext. Protect local
 copies and check recipients before sharing. Disabling an integration cannot
 erase information already held by another service or an older backup.
 
+### Client compatibility and operations
+
+Deploy matching web and extension builds together on a fresh instance. No
+migration or fallback reads unscoped roots. Earlier clients must implement
+the scoped root contract in `openapi.yaml` before connecting. Old mail read
+flags are ignored. The server validates envelope structure and public frame
+lengths. Only a client holding the key can authenticate the content.
+
+The anomaly scan now reports shrinking ciphertext as `store.size_regression`.
+Padding can conceal small losses. Restore checks remain necessary. Use Bearer
+authorization for metrics. Apply the updated Caddy configuration on the host,
+enable encrypted sessions and review upstream logs separately. These changes
+do not erase existing logs, backups or browser exports.
+
 ## The key model (how keys are made and used)
 
 Everything hangs off one secret you know — the **vault passphrase** — which never
@@ -722,8 +737,10 @@ Step by step:
 5. **Trusted-device persistence.** On a device you mark "trusted", the VK is
    wrapped with a **non-extractable AES-256-GCM key** held in IndexedDB (WebCrypto,
    fresh IV per wrap, bound to your user id) and kept for `VAULT_REMEMBER_DAYS`.
-   On a "public computer" the VK is session-only with a short idle lock. Logout
-   clears both.
+   The default is a session-only encrypted wrap. Both modes lock on idle.
+   Locking clears cached access across tabs. Recovery requires setting a new
+   passphrase and saving the replacement recovery code. A passphrase change
+   updates the wraps and retains the underlying VK. It cannot revoke a copied VK.
 6. **Identity keypair (for sharing).** Separately, each user has an asymmetric
    **hybrid identity keypair** (X25519 + ML-KEM-768) used for sharing and mail.
    Its secret halves are sealed under the VK; the public halves are published.
@@ -854,10 +871,11 @@ no `eval`). It **reuses the exact same crypto** as the web client (shared
 canonical JSON, suite envelope, Padmé, and the hybrid-KEM unwrap) — not a second
 implementation — and is gated by the same conformance fixtures.
 
-- The VK is derived **in the extension**, kept only in `chrome.storage.session`,
-  and never written to `chrome.storage.local` in plaintext (that holds only
-  ciphertext + non-secret state). The MV3 service worker is non-persistent, so no
-  plaintext or VK survives a restart — it is re-derived behind unlock.
+- The extension wraps the device token and session vault key with a
+  non-extractable device key. The encrypted session key expires on lock or
+  browser restart. Previously paired installations must pair again.
+  The encrypted offline password cache is scoped separately.
+  Use HTTPS for pairing. Plain HTTP is restricted to loopback.
 - Server/data access is exclusively via `/api/v1` (Sanctum device token). Broad
   host permissions exist only for autofill DOM access on login pages, not for data.
 - Shared vaults are **read-only** in the extension (it unwraps with the hybrid
@@ -873,8 +891,7 @@ implementation — and is gated by the same conformance fixtures.
   non-fillable privilege boundary) drives the workspace-admin gate — fail-closed,
   no owner/admin bypass on vault policies. Self-registration is off by default.
 - **Vault unlock** is separate from sign-in (Proton-style): signing in never
-  yields the vault keys — you enter your vault passphrase once (trusted-device
-  persistence vs. public-computer idle lock as above). Login and the ZK vault are
+  yields the vault keys — the idle lock applies even on trusted devices. Login and the ZK vault are
   independent secrets.
 - **Mobile / CLI / extension pairing.** A signed-in owner authorises a new device
   by approving a QR (app) or a short-lived code (CLI/extension); the device
@@ -963,9 +980,8 @@ erasure procedure.
 - The server can observe request IP addresses, timing, module names, object
   identifiers, version changes, ciphertext sizes, quotas and access patterns.
   Padding and coarse timestamps only reduce some of these signals.
-- Calendar reminders expose event and recurrence identifiers and scheduled
-  times. Mail archive records reveal message counts, sizes, timestamps,
-  folder and read or trash state. Deduplication tags reveal repeat imports.
+- Opt-in server reminders expose delivery times. Mail archive records reveal
+  message counts, sizes, timestamps, folder and trash state. Deduplication tags reveal repeat imports.
 - Logs, infrastructure and backups can retain metadata beyond a session.
   A notification or storage provider can also observe requests to its service.
 

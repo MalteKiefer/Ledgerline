@@ -30,7 +30,7 @@ class BackupNotifier
         }
 
         $settings = AppSettings::current();
-        $title = sprintf('[Ledgerline] Backup %s: %s', $success ? 'OK' : 'FAILED', $job->name);
+        $title = sprintf('[Ledgerline] Backup %s: #%d', $success ? 'OK' : 'FAILED', $job->id);
 
         foreach ($channels as $channel) {
             try {
@@ -42,7 +42,7 @@ class BackupNotifier
                     ]),
                     'webhook' => $this->channels->webhook($settings, [
                         'event' => 'backup',
-                        'job' => $job->name,
+                        'job' => $job->id,
                         'source' => $job->source,
                         'status' => $success ? 'success' : 'failed',
                         'message' => $summary,
@@ -51,7 +51,7 @@ class BackupNotifier
                     default => null,
                 };
             } catch (\Throwable $e) {
-                Log::warning('Backup notification failed', ['job' => $job->id, 'channel' => $channel, 'error' => $e->getMessage()]);
+                Log::warning('Backup notification failed', ['job' => $job->id, 'channel' => $channel, 'error' => $e::class]);
             }
         }
     }
@@ -91,7 +91,7 @@ class BackupNotifier
             })
             ->values();
         $success
-            ? AppNotification::recordFor($admins, 'success', __('notifications.backup_ok', ['name' => $job->name]), $summary, 'backup')
-            : AppNotification::recordFor($admins, 'error', __('notifications.backup_failed', ['name' => $job->name]), $summary, 'backup');
+            ? AppNotification::recordFor($admins, 'success', __('notifications.backup_ok', ['name' => $job->id]), $summary, 'backup')
+            : AppNotification::recordFor($admins, 'error', __('notifications.backup_failed', ['name' => $job->id]), $summary, 'backup');
     }
 }

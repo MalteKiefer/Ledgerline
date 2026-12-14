@@ -7,7 +7,6 @@ namespace Tests\Feature;
 use App\Models\ContactBlob;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -25,7 +24,7 @@ class ContactBlobStoreTest extends TestCase
     public function test_upload_stores_bytes_and_records_ownership(): void
     {
         $user = $this->signIn();
-        $id = $this->post(route('contacts.upload'), ['file' => UploadedFile::fake()->create('enc.bin', 8)])
+        $id = $this->post(route('contacts.upload'), ['file' => self::sealedUpload(8)])
             ->assertCreated()->json('id');
 
         Storage::disk(config('files.disk'))->assertExists('contacts/'.$id);

@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Concerns;
 
 use App\Models\AuditLog;
 use App\Models\PublicShare;
+use App\Rules\SealedPayload;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -27,7 +28,7 @@ trait ManagesPublicShares
         $maxBlobs = config('gallery.share_max_blobs');
 
         return [
-            'sealed_manifest' => ['required', 'string', 'max:'.(is_numeric($maxManifest) ? (int) $maxManifest : 0)],
+            'sealed_manifest' => ['bail', 'required', 'string', 'max:'.(is_numeric($maxManifest) ? (int) $maxManifest : 0), SealedPayload::PublicShare],
             'blob_refs' => ['required', 'array', 'max:'.(is_numeric($maxBlobs) ? (int) $maxBlobs : 0)],
             'blob_refs.*' => ['string', 'uuid'],
             'allow_download' => ['boolean'],
@@ -53,7 +54,6 @@ trait ManagesPublicShares
         // NEVER log the full token — it grants access. Log the row id + kind only.
         AuditLog::record('share.public.created', $share, [
             'kind' => $kind,
-            'has_password' => $share->password_hash !== null,
         ]);
 
         return response()->json(['token' => $token, 'version' => (int) $share->version]);

@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Request as RequestFacade;
+use Illuminate\Support\Str;
 
 /**
  * Canonical, secret-free forensic recorder for blob/shard lifecycle events. EVERY
@@ -38,6 +39,12 @@ final class BlobAudit
         try {
             $uid = $opts['user_id'] ?? Auth::id();
 
+            $meta = array_intersect_key($opts['meta'] ?? [], array_flip([
+                'version', 'expected_version', 'bytes', 'shard_count', 'shard_set_sha256', 'missing',
+            ]));
+            if (isset($meta['missing']) && is_array($meta['missing'])) {
+                $meta['missing'] = array_values(array_filter($meta['missing'], static fn ($ref): bool => is_string($ref) && Str::isUuid($ref)));
+            }
             BlobAuditLog::create([
                 'user_id' => is_numeric($uid) ? (int) $uid : null,
                 'module' => $module,
@@ -48,7 +55,7 @@ final class BlobAudit
                 'source' => $opts['source'] ?? self::source(),
                 'reason' => $opts['reason'] ?? null,
                 'result' => $opts['result'] ?? 'ok',
-                'meta' => self::withIp($opts['meta'] ?? null),
+                'meta' => self::withIp($meta ?: null),
                 'created_at' => Carbon::now(),
             ]);
         } catch (\Throwable) {

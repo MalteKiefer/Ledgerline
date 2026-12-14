@@ -21,7 +21,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Number;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -81,27 +80,14 @@ class BackupController extends Controller
         try {
             $this->factory->test($data['driver'], $data['config']);
         } catch (\Throwable $e) {
-            // Surface the full exception chain (root cause) so the operator can
-            // see why the connection failed — auth, host, port, TLS, permissions.
             return response()->json([
                 'ok' => false,
                 'message' => __('flash.backup_test_failed', ['error' => '']),
-                'detail' => $this->describeChain($e),
+                'detail' => class_basename($e),
             ]);
         }
 
         return response()->json(['ok' => true, 'message' => __('flash.backup_test_ok')]);
-    }
-
-    /** Full exception chain, newest → root cause, one line each. */
-    private function describeChain(\Throwable $e): string
-    {
-        $lines = [];
-        for ($cur = $e; $cur !== null; $cur = $cur->getPrevious()) {
-            $lines[] = class_basename($cur).': '.$cur->getMessage();
-        }
-
-        return implode("\n", array_unique($lines));
     }
 
     public function destroyDestination(BackupDestination $destination): RedirectResponse
@@ -397,7 +383,7 @@ class BackupController extends Controller
             $this->factory->test($driver, $config);
         } catch (\Throwable $e) {
             throw ValidationException::withMessages([
-                'name' => __('flash.backup_test_failed', ['error' => Str::limit($e->getMessage(), 200)]),
+                'name' => __('flash.backup_test_failed', ['error' => class_basename($e)]),
             ]);
         }
     }

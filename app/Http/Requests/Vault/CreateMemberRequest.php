@@ -8,6 +8,7 @@ use App\Enums\VaultRole;
 use App\Models\SharedVault;
 use App\Models\SharedVaultMember;
 use App\Models\User;
+use App\Rules\SealedPayload;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -59,7 +60,7 @@ class CreateMemberRequest extends FormRequest
                     ->where('vault_id', $vault->id),
             ],
             'role' => ['required', 'string', Rule::in(VaultRole::values())],
-            'wrapped_vault_key' => ['required', 'string'],
+            'wrapped_vault_key' => ['bail', 'required', 'string', 'max:2048', SealedPayload::MemberKey],
             'recipient_fingerprint' => ['nullable', 'string'],
         ];
     }

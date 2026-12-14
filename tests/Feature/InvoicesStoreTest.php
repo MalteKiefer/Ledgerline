@@ -28,24 +28,24 @@ class InvoicesStoreTest extends TestCase
     public function test_save_then_read_bumps_version(): void
     {
         $this->actingAs(User::factory()->create());
-        $this->putJson(route('invoices.store.save'), ['ciphertext' => 'sealed-a', 'version' => 0])->assertOk()->assertJson(['version' => 1]);
-        $this->getJson(route('invoices.store.show'))->assertOk()->assertJson(['ciphertext' => 'sealed-a', 'version' => 1]);
+        $this->putJson(route('invoices.store.save'), ['ciphertext' => self::sealed('sealed-a'), 'version' => 0])->assertOk()->assertJson(['version' => 1]);
+        $this->getJson(route('invoices.store.show'))->assertOk()->assertJson(['ciphertext' => self::sealed('sealed-a'), 'version' => 1]);
     }
 
     public function test_stale_version_is_a_conflict(): void
     {
         $this->actingAs(User::factory()->create());
-        $this->putJson(route('invoices.store.save'), ['ciphertext' => 'a', 'version' => 0])->assertOk();
-        $this->putJson(route('invoices.store.save'), ['ciphertext' => 'b', 'version' => 0])->assertStatus(409);
+        $this->putJson(route('invoices.store.save'), ['ciphertext' => self::sealed('a'), 'version' => 0])->assertOk();
+        $this->putJson(route('invoices.store.save'), ['ciphertext' => self::sealed('b'), 'version' => 0])->assertStatus(409);
     }
 
     public function test_store_is_private_to_its_owner(): void
     {
         $alice = User::factory()->create();
         $bob = User::factory()->create();
-        $this->actingAs($alice)->putJson(route('invoices.store.save'), ['ciphertext' => 'alice', 'version' => 0])->assertOk();
+        $this->actingAs($alice)->putJson(route('invoices.store.save'), ['ciphertext' => self::sealed('alice'), 'version' => 0])->assertOk();
         $this->actingAs($bob)->getJson(route('invoices.store.show'))->assertOk()->assertJson(['ciphertext' => null, 'version' => 0]);
-        $this->assertSame($alice->id, InvoicesStore::query()->where('ciphertext', 'alice')->value('user_id'));
+        $this->assertSame($alice->id, InvoicesStore::query()->where('ciphertext', self::sealed('alice'))->value('user_id'));
     }
 
     public function test_save_with_present_shard_refs_is_accepted(): void
@@ -55,7 +55,7 @@ class InvoicesStoreTest extends TestCase
         InvoiceBlob::query()->create(['blob' => $blob, 'user_id' => $user->id, 'size' => 10]);
 
         $this->actingAs($user)
-            ->putJson(route('invoices.store.save'), ['ciphertext' => 'a', 'version' => 0, 'shards' => [$blob]])
+            ->putJson(route('invoices.store.save'), ['ciphertext' => self::sealed('a'), 'version' => 0, 'shards' => [$blob]])
             ->assertOk()->assertJson(['version' => 1]);
     }
 
@@ -64,7 +64,7 @@ class InvoicesStoreTest extends TestCase
         $user = User::factory()->create();
         $ghost = (string) Str::uuid();
         $this->actingAs($user)
-            ->putJson(route('invoices.store.save'), ['ciphertext' => 'a', 'version' => 0, 'shards' => [$ghost]])
+            ->putJson(route('invoices.store.save'), ['ciphertext' => self::sealed('a'), 'version' => 0, 'shards' => [$ghost]])
             ->assertStatus(422)->assertJson(['error' => 'missing_shard']);
         $this->assertNull(InvoicesStore::query()->where('user_id', $user->id)->value('ciphertext'));
     }
@@ -72,6 +72,6 @@ class InvoicesStoreTest extends TestCase
     public function test_save_without_shard_refs_still_works(): void
     {
         $this->actingAs(User::factory()->create());
-        $this->putJson(route('invoices.store.save'), ['ciphertext' => 'a', 'version' => 0])->assertOk()->assertJson(['version' => 1]);
+        $this->putJson(route('invoices.store.save'), ['ciphertext' => self::sealed('a'), 'version' => 0])->assertOk()->assertJson(['version' => 1]);
     }
 }

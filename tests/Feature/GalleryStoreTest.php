@@ -30,17 +30,17 @@ class GalleryStoreTest extends TestCase
     public function test_save_then_read_bumps_version(): void
     {
         $this->actingAs(User::factory()->create());
-        $this->putJson(route('gallery.store.save'), ['ciphertext' => 'sealed-a', 'version' => 0])
+        $this->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('sealed-a'), 'version' => 0])
             ->assertOk()->assertJson(['version' => 1]);
         $this->getJson(route('gallery.store.show'))->assertOk()
-            ->assertJson(['ciphertext' => 'sealed-a', 'version' => 1]);
+            ->assertJson(['ciphertext' => self::sealed('sealed-a'), 'version' => 1]);
     }
 
     public function test_stale_version_is_a_conflict(): void
     {
         $this->actingAs(User::factory()->create());
-        $this->putJson(route('gallery.store.save'), ['ciphertext' => 'a', 'version' => 0])->assertOk();
-        $this->putJson(route('gallery.store.save'), ['ciphertext' => 'b', 'version' => 0])
+        $this->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('a'), 'version' => 0])->assertOk();
+        $this->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('b'), 'version' => 0])
             ->assertStatus(409);
     }
 
@@ -48,10 +48,10 @@ class GalleryStoreTest extends TestCase
     {
         $alice = User::factory()->create();
         $bob = User::factory()->create();
-        $this->actingAs($alice)->putJson(route('gallery.store.save'), ['ciphertext' => 'alice', 'version' => 0])->assertOk();
+        $this->actingAs($alice)->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('alice'), 'version' => 0])->assertOk();
         $this->actingAs($bob)->getJson(route('gallery.store.show'))->assertOk()
             ->assertJson(['ciphertext' => null, 'version' => 0]);
-        $this->assertSame($alice->id, GalleryStore::query()->where('ciphertext', 'alice')->value('user_id'));
+        $this->assertSame($alice->id, GalleryStore::query()->where('ciphertext', self::sealed('alice'))->value('user_id'));
     }
 
     public function test_save_with_present_shard_refs_is_accepted(): void
@@ -61,7 +61,7 @@ class GalleryStoreTest extends TestCase
         GalleryBlob::query()->create(['blob' => $blob, 'user_id' => $user->id, 'size' => 10]);
 
         $this->actingAs($user)
-            ->putJson(route('gallery.store.save'), ['ciphertext' => 'a', 'version' => 0, 'shards' => [$blob]])
+            ->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('a'), 'version' => 0, 'shards' => [$blob]])
             ->assertOk()->assertJson(['version' => 1]);
     }
 
@@ -71,7 +71,7 @@ class GalleryStoreTest extends TestCase
         $ghost = (string) Str::uuid(); // never inserted into the ledger
 
         $this->actingAs($user)
-            ->putJson(route('gallery.store.save'), ['ciphertext' => 'a', 'version' => 0, 'shards' => [$ghost]])
+            ->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('a'), 'version' => 0, 'shards' => [$ghost]])
             ->assertStatus(422)->assertJson(['error' => 'missing_shard']);
 
         // The dangling root must NOT have been persisted.
@@ -87,7 +87,7 @@ class GalleryStoreTest extends TestCase
 
         // Alice references Bob's blob — not in her ledger scope → rejected.
         $this->actingAs($alice)
-            ->putJson(route('gallery.store.save'), ['ciphertext' => 'a', 'version' => 0, 'shards' => [$blob]])
+            ->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('a'), 'version' => 0, 'shards' => [$blob]])
             ->assertStatus(422)->assertJson(['error' => 'missing_shard']);
     }
 
@@ -96,7 +96,7 @@ class GalleryStoreTest extends TestCase
         // Backward compatible: a client that omits `shards` (e.g. an older mobile
         // build) is not blocked by the guard.
         $this->actingAs(User::factory()->create());
-        $this->putJson(route('gallery.store.save'), ['ciphertext' => 'a', 'version' => 0])
+        $this->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('a'), 'version' => 0])
             ->assertOk()->assertJson(['version' => 1]);
     }
 }

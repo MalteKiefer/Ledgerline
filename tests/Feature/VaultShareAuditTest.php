@@ -29,7 +29,7 @@ class VaultShareAuditTest extends TestCase
 
         SharedVaultStore::create([
             'vault_id' => $vault->id,
-            'sealed_manifest' => 'SEALED',
+            'sealed_manifest' => self::sealed('SEALED'),
             'version' => 1,
         ]);
 
@@ -42,7 +42,7 @@ class VaultShareAuditTest extends TestCase
             'vault_id' => $vault->id,
             'user_id' => $user->id,
             'role' => $role,
-            'wrapped_vault_key' => 'WRAPPED-SECRET-'.$user->id,
+            'wrapped_vault_key' => self::memberKey('WRAPPED-SECRET-').$user->id,
             'recipient_fingerprint' => 'FP-'.$user->id,
             'status' => $status,
         ]);
@@ -64,7 +64,7 @@ class VaultShareAuditTest extends TestCase
 
         $this->actingAs($owner)
             ->postJson(route('vaults.store'), [
-                'wrapped_vault_key' => 'WRAPPED-SECRET-MATERIAL',
+                'wrapped_vault_key' => self::memberKey('WRAPPED-SECRET-MATERIAL'),
                 'kind' => 'folder',
             ])
             ->assertCreated();
@@ -87,11 +87,11 @@ class VaultShareAuditTest extends TestCase
 
         $this->actingAs($manager)
             ->postJson(route('vaults.rotate', $vault), [
-                'sealed_manifest' => 'NEW-SEALED-MANIFEST',
+                'sealed_manifest' => self::sealed('NEW-SEALED-MANIFEST'),
                 'expected_version' => 1,
                 'members' => [
-                    ['user_id' => $manager->id, 'wrapped_vault_key' => 'REWRAPPED-MGR'],
-                    ['user_id' => $memberA->id, 'wrapped_vault_key' => 'REWRAPPED-A'],
+                    ['user_id' => $manager->id, 'wrapped_vault_key' => self::memberKey('REWRAPPED-MGR')],
+                    ['user_id' => $memberA->id, 'wrapped_vault_key' => self::memberKey('REWRAPPED-A')],
                 ],
                 'remove_member_id' => $mB->id,
             ])
@@ -116,9 +116,9 @@ class VaultShareAuditTest extends TestCase
         // Stale version → 409, action must NOT be logged.
         $this->actingAs($manager)
             ->postJson(route('vaults.rotate', $vault), [
-                'sealed_manifest' => 'NEW',
+                'sealed_manifest' => self::sealed('NEW'),
                 'expected_version' => 999,
-                'members' => [['user_id' => $manager->id, 'wrapped_vault_key' => 'W']],
+                'members' => [['user_id' => $manager->id, 'wrapped_vault_key' => self::memberKey('W')]],
                 'remove_member_id' => $otherM->id,
             ])
             ->assertStatus(409);

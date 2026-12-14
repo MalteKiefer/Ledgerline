@@ -7,6 +7,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use RuntimeException;
@@ -59,13 +60,32 @@ class AuditLog extends Model
     {
         try {
             $request = request();
+            // Only operational metadata is allowed. Free-form labels, request
+            // bodies, headers and client-supplied key material stay out.
+            $meta = Arr::only($meta, $action === 'store.size_regression' ? [
+                'module', 'from_version', 'to_version', 'from_bytes', 'to_bytes',
+            ] : [
+                'public_computer', 'forced', 'group', 'user_id', 'ttl_hours', 'emailed',
+                'invited_user_id', 'role', 'member_id', 'new_role', 'kind', 'has_password',
+                'removed_member_id', 'remaining_members', 'vault_id', 'id', 'token_id',
+                'last_used_at', 'install_hash', 'reason', 'route_group', 'status', 'via',
+                'cap', 'idle_days', 'grace_minutes', 'wipe_requested_at', 'enforced_by',
+                'old_ip', 'new_ip', 'changes',
+            ]);
+            if (isset($meta['token_id']) && ! is_numeric($meta['token_id'])) {
+                unset($meta['token_id']);
+            }
+            if (isset($meta['changes'])) {
+                $meta['changes'] = is_array($meta['changes'])
+                    ? Arr::only($meta['changes'], ['vault_remember_days', 'vault_public_idle_minutes', 'max_connected_devices'])
+                    : [];
+            }
             static::create([
                 'user_id' => $userId ?? Auth::id(),
                 'action' => $action,
                 'subject_type' => $subject?->getMorphClass(),
                 'subject_id' => is_scalar($subject?->getKey()) ? (string) $subject->getKey() : null,
                 'ip' => $request->ip(),
-                'user_agent' => mb_substr((string) $request->userAgent(), 0, 255) ?: null,
                 'meta' => $meta !== [] ? $meta : null,
                 'created_at' => now(),
             ]);

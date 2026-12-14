@@ -1,3 +1,5 @@
+import { unwrapDevice, wrapDevice } from '../../resources/js/shared/device-wrap.js';
+import { readRoot } from '../../resources/js/shared/store-scope.js';
 // Background service worker: the only place the vault key and plaintext secrets
 // live (in memory / chrome.storage.session — never written to disk). The popup
 // and content scripts hold no secrets; they message this worker.
@@ -15,23 +17,70 @@ let SECRETS = null;
 let FOLDERS = [];
 
 const local = {
-    get: (k) => new Promise((r) => chrome.storage.local.get(k, (v) => r(v))),
-    set: (o) => new Promise((r) => chrome.storage.local.set(o, r)),
-    clear: () => new Promise((r) => chrome.storage.local.remove(['serverUrl', 'token', 'storeCipher', 'vaultMeta', 'tfaEntries', 'tfaAt'], r)),
+    get: k => chrome.storage.local.get(k),
+    set: values => chrome.storage.local.set(values),
+    clear: () => chrome.storage.local.remove(['serverUrl', 'token', 'tokenBox', 'storeCipher', 'vaultMeta', 'tfaEntries', 'tfaAt']),
 };
-const session = {
-    get: (k) => new Promise((r) => chrome.storage.session.get(k, (v) => r(v))),
-    set: (o) => new Promise((r) => chrome.storage.session.set(o, r)),
-    clear: () => new Promise((r) => chrome.storage.session.remove(['vk'], r)),
-};
+let generation = 0;
+const lifetime = 15 * 60 * 1000;
+let expirationTimer;
 
-async function creds() { return local.get(['serverUrl', 'token']); }
+async function lockSession() {
+    generation++;
+    clearTimeout(expirationTimer);
+    SECRETS = null;
+    FOLDERS = [];
+    _pkAvailCache = null;
+    await chrome.storage.session.remove(['vk', 'sessionBox']);
+    for (const tab of await chrome.tabs.query({})) {
+        if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'vault.locked' }).catch(() => {});
+    }
+}
+
+async function sessionKey() {
+    const ticket = generation;
+    const { sessionBox } = await chrome.storage.session.get('sessionBox');
+    if (!sessionBox) return null;
+    const { expires } = sessionBox;
+    if (!Number.isSafeInteger(expires) || expires <= Date.now()) {
+        await lockSession();
+        return null;
+    }
+    const key = await unwrapDevice(sessionBox, 'session:' + expires);
+    try { return ticket === generation && expires > Date.now() ? await b64(key) : null; }
+    finally { key.fill(0); }
+}
+
+async function saveToken(serverUrl, token) {
+    const bytes = new TextEncoder().encode(token);
+    try {
+        const tokenBox = await wrapDevice(bytes, 'token:' + serverUrl);
+        await local.set({ serverUrl, tokenBox });
+    } finally { bytes.fill(0); }
+}
+
+const initialized = (async () => {
+    await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    await chrome.storage.session.remove('vk');
+    // Older versions persisted an unwrapped token. Require fresh pairing.
+    await chrome.storage.local.remove('token');
+})();
+
+async function creds() {
+    await initialized;
+    const { serverUrl, tokenBox } = await local.get(['serverUrl', 'tokenBox']);
+    if (!serverUrl || !tokenBox) return {};
+    const bytes = await unwrapDevice(tokenBox, 'token:' + serverUrl);
+    try { return { serverUrl, token: new TextDecoder().decode(bytes) }; }
+    finally { bytes.fill(0); }
+}
 
 // Ensure SECRETS is loaded: fetch the sealed store, decrypt with the session VK.
 async function ensureSecrets() {
-    if (SECRETS) return SECRETS;
-    const vkB64 = (await session.get('vk')).vk;
+    const ticket = generation;
+    const vkB64 = await sessionKey();
     if (! vkB64) throw new Error('locked');
+    if (SECRETS) return SECRETS;
     const { serverUrl, token } = await creds();
     if (! serverUrl || ! token) throw new Error('unpaired');
     // Fetch the sealed manifest; cache the ciphertext locally so an offline
@@ -44,19 +93,20 @@ async function ensureSecrets() {
     let personalReachable = true;
     try {
         manifest = await loadSharded(serverUrl, token, PASSWORDS.prefix, PASSWORDS.recordKey, PASSWORDS.collections, vkBytes);
-        try { await local.set({ storeCipher: await sealManifest({ v: 3, secrets: manifest.secrets || [], secretFolders: manifest.secretFolders || [] }, vkBytes) }); } catch (e) { /* offline cache best-effort */ }
+        try { await local.set({ storeCipher: await sealManifest({ scope: 'cache/passwords', data: { v: 3, secrets: manifest.secrets || [], secretFolders: manifest.secretFolders || [] } }, vkBytes) }); } catch (e) { /* offline cache best-effort */ }
     } catch (e) {
         personalReachable = false;
         const cipher = (await local.get('storeCipher')).storeCipher || '';
-        if (cipher) manifest = await openManifest(cipher, vkBytes);
+        if (cipher) manifest = readRoot('cache/passwords', await openManifest(cipher, vkBytes));
     }
+    if (ticket !== generation) throw new Error('locked');
     SECRETS = manifest ? (manifest.secrets || []).filter((s) => ! s.trashed) : [];
     FOLDERS = manifest ? (manifest.secretFolders || []).map((f) => ({ id: f.id, name: f.name || '' })) : [];
     const cipher = manifest; // for the reachability check below (non-null when we have data)
     // Also surface entries from shared Tresore the user is an active member of.
     // These live in per-vault sealed stores the web app writes; the extension
     // reads them for autofill (writes still target the personal manifest).
-    const sharedOk = await loadSharedVaults(serverUrl, token, vkBytes);
+    const sharedOk = await loadSharedVaults(serverUrl, token, vkBytes, SECRETS);
     // Only hard-fail if we could reach neither the personal store (no cache)
     // nor the shared vaults — i.e. we are effectively offline with nothing.
     if (! cipher && ! personalReachable && ! sharedOk) throw new Error('store fetch failed');
@@ -67,7 +117,7 @@ async function ensureSecrets() {
 // append its (non-trashed) items to SECRETS. Best-effort: any failure for a
 // single vault (or the whole set) is swallowed so personal autofill still works.
 // Returns true if the shared-vault endpoints were reachable at all.
-async function loadSharedVaults(serverUrl, token, vkBytes) {
+async function loadSharedVaults(serverUrl, token, vkBytes, target) {
     let keys;
     try { keys = await api.getUserKeys(serverUrl, token); } catch (e) { return false; }
     // Store v3 hybrid identity: need BOTH the X25519 sk and the ML-KEM dk to
@@ -89,7 +139,7 @@ async function loadSharedVaults(serverUrl, token, vkBytes) {
             const manifest = await openManifest(store.sealed_manifest, vk);
             for (const s of (manifest.items || [])) {
                 if (s.trashed) continue;
-                SECRETS.push({ ...s, shared: true, vaultId: v.vault_id });
+                target.push({ ...s, shared: true, vaultId: v.vault_id });
             }
         } catch (e) { /* skip this vault; others still load */ }
     }
@@ -214,7 +264,8 @@ async function tfaEntries() {
 // write back with optimistic concurrency — retrying on a version conflict. The
 // single write path for create / trash / update from the extension.
 async function mutateManifest(module, fn) {
-    const vkB64 = (await session.get('vk')).vk;
+    const ticket = generation;
+    const vkB64 = await sessionKey();
     if (! vkB64) throw new Error('locked');
     const { serverUrl, token } = await creds();
     if (! serverUrl || ! token) throw new Error('unpaired');
@@ -228,18 +279,19 @@ async function mutateManifest(module, fn) {
             if (! Array.isArray(m.secretFolders)) m.secretFolders = [];
             return fn(m);
         });
+        if (ticket !== generation) throw new Error('locked');
         SECRETS = (data.secrets || []).filter((s) => ! s.trashed);
         FOLDERS = (data.secretFolders || []).map((f) => ({ id: f.id, name: f.name || '' }));
-        try { await local.set({ storeCipher: await sealManifest({ v: 3, secrets: data.secrets || [], secretFolders: data.secretFolders || [] }, vk) }); } catch (e) { /* offline cache best-effort */ }
+        try { await local.set({ storeCipher: await sealManifest({ scope: 'cache/passwords', data: { v: 3, secrets: data.secrets || [], secretFolders: data.secretFolders || [] } }, vk) }); } catch (e) { /* offline cache best-effort */ }
         return result;
     }
 
     for (let attempt = 0; attempt < 4; attempt++) {
         const store = await api.getStore(serverUrl, token, module); // { ciphertext, version }
-        const manifest = store.ciphertext ? await openManifest(store.ciphertext, vk) : {};
+        const manifest = store.ciphertext ? readRoot('module/' + module, await openManifest(store.ciphertext, vk)) : {};
         if (module === 'passwords' && ! Array.isArray(manifest.secrets)) manifest.secrets = [];
         const result = fn(manifest);
-        const ciphertext = await sealManifest(manifest, vk);
+        const ciphertext = await sealManifest({ scope: 'module/' + module, data: manifest }, vk);
         const res = await api.saveStore(serverUrl, token, module, ciphertext, store.version || 0);
         if (res.ok) {
             if (module === 'passwords') {
@@ -258,13 +310,13 @@ async function mutateManifest(module, fn) {
 // Read-only module-store fetch: derive the session VK, pull the sealed store, and
 // open it — without writing anything back. Used by bookmark read handlers.
 async function readManifest(module) {
-    const vkB64 = (await session.get('vk')).vk;
+    const vkB64 = await sessionKey();
     if (! vkB64) throw new Error('locked');
     const { serverUrl, token } = await creds();
     if (! serverUrl || ! token) throw new Error('unpaired');
     const vk = await fromB64(vkB64);
     const store = await api.getStore(serverUrl, token, module);
-    return store.ciphertext ? await openManifest(store.ciphertext, vk) : {};
+    return store.ciphertext ? readRoot('module/' + module, await openManifest(store.ciphertext, vk)) : {};
 }
 
 // A new login record, mirroring the web item shape.
@@ -287,12 +339,19 @@ function createLogin(rec) {
 
 // Poll the pairing until the owner approves it (or time out).
 async function runPairing(serverUrl, code) {
+    const url = new URL(serverUrl);
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if ((url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) ||
+        url.username || url.password || url.search || url.hash) throw new Error('Invalid server URL');
+    await initialized;
     await api.pair(serverUrl, code, 'Browser Extension');
     const deadline = Date.now() + 120000;
     for (;;) {
         const r = await api.collect(serverUrl, code);
         if (r.status === 'approved') {
-            await local.set({ serverUrl, token: r.token });
+            await lockSession();
+            await local.clear();
+            await saveToken(serverUrl, r.token);
             return { ok: true, user: r.user };
         }
         if (Date.now() > deadline) return { ok: false, error: 'timeout' };
@@ -348,13 +407,14 @@ let _pkAvailCache = null; // { origin, rpId, at, result }
 const handlers = {
     async getState() {
         const { serverUrl, token } = await creds();
-        const vk = await session.get('vk');
-        return { paired: ! ! token, unlocked: ! ! vk.vk, serverUrl: serverUrl || '' };
+        const vk = await sessionKey();
+        return { paired: ! ! token, unlocked: !!vk, serverUrl: serverUrl || '' };
     },
     async pair({ serverUrl, code }) {
         return runPairing(serverUrl, code);
     },
     async unlock({ passphrase }) {
+        const ticket = generation;
         if (typeof passphrase !== 'string' || passphrase.length === 0 || passphrase.length > 4096) throw new Error('invalid passphrase');
         const { serverUrl, token } = await creds();
         if (! serverUrl || ! token) throw new Error('unpaired');
@@ -362,20 +422,40 @@ const handlers = {
         // passphrase is still required) so unlock works offline too.
         let vault;
         try { vault = await api.getVault(serverUrl, token); await local.set({ vaultMeta: vault }); }
-        catch (e) { vault = (await local.get('vaultMeta')).vaultMeta; if (! vault) throw e; }
+        catch (e) {
+            if (!(e instanceof TypeError)) throw e;
+            vault = (await local.get('vaultMeta')).vaultMeta;
+            if (!vault) throw e;
+        }
         if (! vault.configured) throw new Error('no vault');
         const vk = await deriveVaultKey(passphrase, vault); // throws on wrong passphrase
-        await session.set({ vk: await b64(vk) });
-        SECRETS = null;
-        await ensureSecrets();
-        return { ok: true };
+        try {
+            const expires = Date.now() + lifetime;
+            const wrapped = await wrapDevice(vk, 'session:' + expires);
+            if (ticket !== generation) throw new Error('locked');
+            await chrome.storage.session.set({ sessionBox: { ...wrapped, expires } });
+            clearTimeout(expirationTimer);
+            expirationTimer = setTimeout(() => { void lockSession(); }, lifetime);
+            SECRETS = null;
+            await ensureSecrets();
+            return { ok: true };
+        } catch (error) {
+            if (ticket === generation) await lockSession();
+            throw error;
+        } finally { vk.fill(0); }
     },
-    async lock() { SECRETS = null; await session.clear(); return { ok: true }; },
+    async webLock(_msg, sender) {
+        const { serverUrl } = await local.get('serverUrl');
+        if (serverUrl && new URL(serverUrl).origin === new URL(sender.url).origin) await lockSession();
+        return {};
+    },
+    async lock() { await lockSession(); return { ok: true }; },
     async refresh() { SECRETS = null; await ensureSecrets(); return { count: SECRETS.length }; },
     async unpair() {
         const { serverUrl, token } = await creds();
+        await lockSession();
+        await local.clear();
         if (serverUrl && token) await api.logout(serverUrl, token);
-        SECRETS = null; await session.clear(); await local.clear();
         return { ok: true };
     },
     async match({ hostname }) { return { logins: await matchFor(hostname) }; },
@@ -402,7 +482,7 @@ const handlers = {
         if (! sender?.tab?.id) return { ok: false, error: 'no tab' };
 
         // Require vault unlocked.
-        const vkB64 = (await session.get('vk')).vk;
+        const vkB64 = await sessionKey();
         if (! vkB64) return { ok: false, error: 'locked' };
 
         request = des(request);
@@ -468,9 +548,8 @@ const handlers = {
             .filter((s) => (s.fields?.urls || []).some((u) => hostsMatch(hostOf(u), rpId) || hostsMatch(rpId, hostOf(u))))
             .map((s) => ({ id: s.id, title: s.title || '', username: s.fields?.username || '' }));
 
-        // Ask the active tab's content script to show a save-target prompt.
-        const [activeTab] = await new Promise((r) => chrome.tabs.query({ active: true, currentWindow: true }, r));
-        const tabId = (activeTab && activeTab.id != null) ? activeTab.id : sender.tab.id;
+        // The requesting tab may have lost focus during key generation.
+        const tabId = sender.tab.id;
         const saveRes = await new Promise((resolve) => {
             chrome.tabs.sendMessage(tabId, { type: 'passkey.savePrompt', rpId, userName, logins }, (r) => resolve(r || null));
         });
@@ -544,7 +623,7 @@ const handlers = {
         if (! sender?.tab?.id) return { ok: false, error: 'no tab' };
 
         // Require vault unlocked.
-        const vkB64 = (await session.get('vk')).vk;
+        const vkB64 = await sessionKey();
         if (! vkB64) return { ok: false, error: 'locked' };
 
         request = des(request);
@@ -624,7 +703,7 @@ const handlers = {
     // Uses a 3-second TTL cache keyed by origin+rpId to avoid decrypt on every focus event.
     async 'passkey.conditional.available'({ rpId, origin }, sender) {
         if (! origin || ! pk.rpIdAllowed(hostOf(origin), rpId)) return { ok: true, unlocked: false, count: 0, candidates: [] };
-        const vkB64 = (await session.get('vk')).vk;
+        const vkB64 = await sessionKey();
         if (! vkB64) return { ok: true, unlocked: false, count: 0, candidates: [] };
         if (_pkAvailCache && _pkAvailCache.origin === origin && _pkAvailCache.rpId === rpId && Date.now() - _pkAvailCache.at < 3000) {
             return _pkAvailCache.result;
@@ -648,7 +727,7 @@ const handlers = {
     // a forged pick from signing an arbitrary stored credential.
     async 'passkey.conditionalSign'({ request, origin, chosenCredentialId }, sender) {
         if (! sender?.tab?.id) return { ok: false, error: 'no tab' };
-        const vkB64 = (await session.get('vk')).vk;
+        const vkB64 = await sessionKey();
         if (! vkB64) return { ok: false, error: 'locked' };
 
         request = des(request);
@@ -798,9 +877,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // pages can't reach a runtime listener without externally_connectable (we
     // don't set it), but this is cheap defence-in-depth.
     if (sender.id !== chrome.runtime.id) return false;
-    const fn = handlers[msg?.type];
-    if (! fn) return false;
-    Promise.resolve(fn(msg, sender)).then((r) => sendResponse({ ok: true, ...r })).catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+    if (!sender.url || !Object.hasOwn(handlers, msg?.type)) return false;
+    const type = msg.type;
+    const page = !sender.url?.startsWith(chrome.runtime.getURL('/'));
+    if (page) {
+        if (!sender.tab || sender.frameId !== 0 ||
+            !['webLock', 'match', 'cards', 'identities', 'totp', 'createLogin', 'updateItem', 'passkey.create',
+                'passkey.get', 'passkey.conditional.available', 'passkey.conditionalSign'].includes(type)) return false;
+        const origin = new URL(sender.url);
+        if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' &&
+            ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))) return false;
+        if (type === 'match') msg.hostname = origin.hostname;
+        if (type.startsWith('passkey.') && msg.origin !== origin.origin) return false;
+    }
+    const ticket = generation;
+    handlers[type](msg, sender).then(r => {
+        if (ticket !== generation && !['webLock', 'lock', 'unpair', 'pair', 'getState'].includes(type)) throw new Error('locked');
+        sendResponse({ ok: true, ...r });
+    }).catch(e => sendResponse({ ok: false, error: String(e?.message || e) }));
     return true; // async
 });
 
@@ -809,6 +903,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 try {
     chrome.idle.setDetectionInterval(900); // 15 min idle
     chrome.idle.onStateChanged.addListener((state) => {
-        if (state === 'locked' || state === 'idle') { SECRETS = null; chrome.storage.session.remove(['vk']); }
+        if (state === 'locked' || state === 'idle') void lockSession();
     });
 } catch (e) { /* chrome.idle unavailable */ }

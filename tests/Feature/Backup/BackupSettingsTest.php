@@ -191,13 +191,14 @@ class BackupSettingsTest extends TestCase
     {
         $this->signInAdmin();
         $this->mock(BackupDestinationFactory::class, function ($mock): void {
-            $mock->shouldReceive('test')->andThrow(new \RuntimeException('connection refused'));
+            $mock->shouldReceive('test')->andThrow(new \RuntimeException('DriverCanary739'));
         });
 
         $this->post(route('settings.backup.destinations.store'), [
             'name' => 'Broken', 'driver' => 'sftp', 'host' => 'nope.test', 'port' => 22,
             'username' => 'u', 'password' => 'p', 'path' => '/',
-        ])->assertSessionHasErrors('name');
+        ])->assertSessionHasErrors('name')->assertSessionMissing('_old_input');
+        $this->assertStringNotContainsString('DriverCanary739', serialize(session()->all()));
 
         $this->assertDatabaseCount('backup_destinations', 0);
     }
@@ -218,11 +219,11 @@ class BackupSettingsTest extends TestCase
     {
         $this->signInAdmin();
         $this->mock(BackupDestinationFactory::class, function ($mock): void {
-            $mock->shouldReceive('test')->andThrow(new \RuntimeException('connection refused'));
+            $mock->shouldReceive('test')->andThrow(new \RuntimeException('DriverCanary739'));
         });
 
         $this->postJson(route('settings.backup.destinations.test'), [
             'name' => 'X', 'driver' => 'sftp', 'host' => 'nope.test', 'port' => 22, 'username' => 'u', 'password' => 'p',
-        ])->assertOk()->assertJson(['ok' => false]);
+        ])->assertOk()->assertJson(['ok' => false])->assertDontSee('DriverCanary739');
     }
 }

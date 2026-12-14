@@ -9,6 +9,7 @@ use App\Models\SharedVaultMember;
 use App\Models\SharedVaultStore;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CreatesIdentityPayload;
 use Tests\TestCase;
 
 /**
@@ -25,6 +26,7 @@ use Tests\TestCase;
  */
 class VaultApiTokenTest extends TestCase
 {
+    use CreatesIdentityPayload;
     use RefreshDatabase;
 
     // -------------------------------------------------------------------------
@@ -64,7 +66,7 @@ class VaultApiTokenTest extends TestCase
             'vault_id' => $vault->id,
             'user_id' => $user->id,
             'role' => $role,
-            'wrapped_vault_key' => 'WRAPPED',
+            'wrapped_vault_key' => self::memberKey('WRAPPED'),
             'recipient_fingerprint' => null,
             'status' => $status,
         ]);
@@ -78,23 +80,14 @@ class VaultApiTokenTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $response = $this->putJson('/api/v1/vaults/keys', [
-            'public_key' => 'x25519-pubkey-abc',
-            'wrapped_secret_key' => 'wrapped-sk-abc',
-            'fingerprint' => 'fp-abc',
-            'mlkem_public_key' => 'mlkem-ek-abc',
-            'wrapped_mlkem_secret_key' => 'wrapped-mlkem-abc',
-        ], $this->bearer($user));
-
-        $response->assertOk();
-        $response->assertJson(['ok' => true]);
-
+        $identity = $this->identityPayload();
+        $this->putJson('/api/v1/vaults/keys', $identity, $this->bearer($user))->assertOk()->assertJson(['ok' => true]);
         $user->refresh();
-        $this->assertSame('x25519-pubkey-abc', $user->x25519_public_key);
-        $this->assertSame('wrapped-sk-abc', $user->wrapped_x25519_secret_key);
-        $this->assertSame('fp-abc', $user->public_key_fingerprint);
-        $this->assertSame('mlkem-ek-abc', $user->mlkem_public_key);
-        $this->assertSame('wrapped-mlkem-abc', $user->wrapped_mlkem_secret_key);
+        $this->assertSame($identity['public_key'], $user->x25519_public_key);
+        $this->assertSame($identity['wrapped_secret_key'], $user->wrapped_x25519_secret_key);
+        $this->assertSame($identity['fingerprint'], $user->public_key_fingerprint);
+        $this->assertSame($identity['mlkem_public_key'], $user->mlkem_public_key);
+        $this->assertSame($identity['wrapped_mlkem_secret_key'], $user->wrapped_mlkem_secret_key);
     }
 
     public function test_publish_keys_conflicts_when_different_key_already_stored(): void
@@ -106,13 +99,7 @@ class VaultApiTokenTest extends TestCase
             'public_key_fingerprint' => 'original-fp',
         ])->save();
 
-        $response = $this->putJson('/api/v1/vaults/keys', [
-            'public_key' => 'different-key',
-            'wrapped_secret_key' => 'different-sk',
-            'fingerprint' => 'different-fp',
-            'mlkem_public_key' => 'mlkem-ek-different',
-            'wrapped_mlkem_secret_key' => 'wrapped-mlkem-different',
-        ], $this->bearer($user));
+        $response = $this->putJson('/api/v1/vaults/keys', $this->identityPayload(), $this->bearer($user));
 
         $response->assertStatus(409);
         $response->assertJson(['error' => 'key_conflict']);
@@ -127,7 +114,7 @@ class VaultApiTokenTest extends TestCase
         $owner = User::factory()->create();
 
         $response = $this->postJson('/api/v1/vaults', [
-            'wrapped_vault_key' => 'WRAPPED-VK',
+            'wrapped_vault_key' => self::memberKey('WRAPPED-VK'),
         ], $this->bearer($owner));
 
         $response->assertCreated();
@@ -142,7 +129,7 @@ class VaultApiTokenTest extends TestCase
         $this->assertNotNull($member);
         $this->assertSame('manager', $member->role->value);
         $this->assertSame('active', $member->status);
-        $this->assertSame('WRAPPED-VK', $member->wrapped_vault_key);
+        $this->assertSame(self::memberKey('WRAPPED-VK'), $member->wrapped_vault_key);
     }
 
     // -------------------------------------------------------------------------
@@ -154,9 +141,9 @@ class VaultApiTokenTest extends TestCase
         $owner = User::factory()->create();
         $h = $this->bearer($owner);
 
-        $this->postJson('/api/v1/vaults', ['wrapped_vault_key' => 'WRAPPED-1'], $h)->assertCreated();
+        $this->postJson('/api/v1/vaults', ['wrapped_vault_key' => self::memberKey('WRAPPED-1')], $h)->assertCreated();
         $this->app['auth']->forgetGuards();
-        $this->postJson('/api/v1/vaults', ['wrapped_vault_key' => 'WRAPPED-2'], $h)->assertCreated();
+        $this->postJson('/api/v1/vaults', ['wrapped_vault_key' => self::memberKey('WRAPPED-2')], $h)->assertCreated();
         $this->app['auth']->forgetGuards();
 
         $response = $this->getJson('/api/v1/vaults', $h);
@@ -185,19 +172,19 @@ class VaultApiTokenTest extends TestCase
         $this->addMember($vault, $owner, 'manager');
 
         SharedVaultStore::where('vault_id', $vault->id)->update([
-            'sealed_manifest' => 'current-ciphertext',
+            'sealed_manifest' => self::sealed('current-ciphertext'),
             'version' => 5,
         ]);
 
         $response = $this->putJson("/api/v1/vaults/{$vault->id}/store", [
-            'sealed_manifest' => 'stale-write',
+            'sealed_manifest' => self::sealed('stale-write'),
             'expected_version' => 3, // stale
         ], $this->bearer($owner));
 
         $response->assertStatus(409);
         $data = $response->json();
         $this->assertSame(5, $data['version']);
-        $this->assertSame('current-ciphertext', $data['sealed_manifest']);
+        $this->assertSame(self::sealed('current-ciphertext'), $data['sealed_manifest']);
     }
 
     // -------------------------------------------------------------------------
@@ -256,7 +243,7 @@ class VaultApiTokenTest extends TestCase
         $createResponse = $this->postJson("/api/v1/vaults/{$vault->id}/members", [
             'user_id' => $invitee->id,
             'role' => 'viewer',
-            'wrapped_vault_key' => 'WRAPPED-FOR-INVITEE',
+            'wrapped_vault_key' => self::memberKey('WRAPPED-FOR-INVITEE'),
             'recipient_fingerprint' => 'fp-invitee',
         ], $this->bearer($manager));
 

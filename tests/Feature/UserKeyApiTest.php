@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CreatesIdentityPayload;
 use Tests\TestCase;
 
 /**
@@ -16,6 +17,7 @@ use Tests\TestCase;
  */
 class UserKeyApiTest extends TestCase
 {
+    use CreatesIdentityPayload;
     use RefreshDatabase;
 
     // -------------------------------------------------------------------------
@@ -25,95 +27,54 @@ class UserKeyApiTest extends TestCase
     public function test_user_can_publish_their_x25519_keypair(): void
     {
         $user = $this->signIn();
-
-        $response = $this->putJson(route('user.keys.store'), [
-            'public_key' => 'pubkey-abc',
-            'wrapped_secret_key' => 'wrapped-sk-abc',
-            'fingerprint' => 'fp-abc',
-            'mlkem_public_key' => 'mlkem-ek-abc',
-            'wrapped_mlkem_secret_key' => 'wrapped-mlkem-abc',
-        ]);
-
-        $response->assertOk();
-
-        $fresh = $user->fresh();
-        $this->assertSame('pubkey-abc', $fresh->x25519_public_key);
-        $this->assertSame('wrapped-sk-abc', $fresh->wrapped_x25519_secret_key);
-        $this->assertSame('fp-abc', $fresh->public_key_fingerprint);
-        $this->assertSame('mlkem-ek-abc', $fresh->mlkem_public_key);
-        $this->assertSame('wrapped-mlkem-abc', $fresh->wrapped_mlkem_secret_key);
+        $identity = $this->identityPayload();
+        $this->putJson(route('user.keys.store'), $identity)->assertOk();
+        $this->actingAs($user->refresh())->getJson(route('user.keys.show'))->assertExactJson($identity);
     }
 
     public function test_republishing_same_public_key_is_idempotent(): void
     {
         $user = $this->signIn();
-
-        $user->forceFill([
-            'x25519_public_key' => 'pubkey-abc',
-            'wrapped_x25519_secret_key' => 'wrapped-sk-abc',
-            'public_key_fingerprint' => 'fp-abc',
-        ])->save();
-
-        $response = $this->putJson(route('user.keys.store'), [
-            'public_key' => 'pubkey-abc',
-            'wrapped_secret_key' => 'wrapped-sk-abc-new',  // wrapped key may differ on re-wrap
-            'fingerprint' => 'fp-abc',
-            'mlkem_public_key' => 'mlkem-ek-abc',
-            'wrapped_mlkem_secret_key' => 'wrapped-mlkem-abc',
-        ]);
-
-        // Same public_key → idempotent OK.
-        $response->assertOk();
+        $identity = $this->identityPayload();
+        $this->putJson(route('user.keys.store'), $identity)->assertOk();
+        $this->putJson(route('user.keys.store'), $identity)->assertOk();
+        $otherWrap = $this->identityPayload()['wrapped_secret_key'];
+        $this->putJson(route('user.keys.store'), ['wrapped_secret_key' => $otherWrap] + $identity)->assertConflict();
+        $this->actingAs($user->refresh())->getJson(route('user.keys.show'))->assertExactJson($identity);
     }
 
     public function test_publishing_different_public_key_returns_409(): void
     {
         $user = $this->signIn();
-
-        $user->forceFill([
-            'x25519_public_key' => 'pubkey-original',
-            'wrapped_x25519_secret_key' => 'wrapped-sk',
-            'public_key_fingerprint' => 'fp-original',
-        ])->save();
-
-        $response = $this->putJson(route('user.keys.store'), [
-            'public_key' => 'pubkey-different',
-            'wrapped_secret_key' => 'wrapped-sk-different',
-            'fingerprint' => 'fp-different',
-            'mlkem_public_key' => 'mlkem-ek-different',
-            'wrapped_mlkem_secret_key' => 'wrapped-mlkem-different',
-        ]);
-
-        $response->assertStatus(409);
-
-        // Original key must not be overwritten.
-        $fresh = $user->fresh();
-        $this->assertSame('pubkey-original', $fresh->x25519_public_key);
+        $identity = $this->identityPayload();
+        $this->putJson(route('user.keys.store'), $identity)->assertOk();
+        $this->putJson(route('user.keys.store'), $this->identityPayload())->assertConflict();
+        $this->actingAs($user->refresh())->getJson(route('user.keys.show'))->assertExactJson($identity);
     }
 
     public function test_rotating_only_the_mlkem_key_returns_409(): void
     {
         $user = $this->signIn();
+        $ec = random_bytes(32);
+        $identity = $this->identityPayload($ec);
+        $this->putJson(route('user.keys.store'), $identity)->assertOk();
+        $this->putJson(route('user.keys.store'), $this->identityPayload($ec))->assertConflict();
+        $this->actingAs($user->refresh())->getJson(route('user.keys.show'))->assertExactJson($identity);
+    }
 
-        $user->forceFill([
-            'x25519_public_key' => 'pubkey-original',
-            'wrapped_x25519_secret_key' => 'wrapped-sk',
-            'public_key_fingerprint' => 'fp-original',
-            'mlkem_public_key' => 'mlkem-original',
-            'wrapped_mlkem_secret_key' => 'wrapped-mlkem',
-        ])->save();
-
-        // Same X25519 key but a DIFFERENT ML-KEM key must still conflict — a rotated
-        // ML-KEM public key would orphan every hybrid-wrapped vault key just the same.
-        $this->putJson(route('user.keys.store'), [
-            'public_key' => 'pubkey-original',
-            'wrapped_secret_key' => 'wrapped-sk',
-            'fingerprint' => 'fp-original',
-            'mlkem_public_key' => 'mlkem-DIFFERENT',
-            'wrapped_mlkem_secret_key' => 'wrapped-mlkem-2',
-        ])->assertStatus(409);
-
-        $this->assertSame('mlkem-original', $user->fresh()->mlkem_public_key);
+    public function test_identity_requires_valid_wraps_and_the_combined_fingerprint(): void
+    {
+        $this->signIn();
+        $identity = $this->identityPayload();
+        foreach (['fingerprint' => str_repeat('0', 32), 'wrapped_secret_key' => 'raw', 'public_key' => 'bad', 'private_key' => 'raw'] as $name => $bad) {
+            $this->putJson(route('user.keys.store'), [$name => $bad] + $identity)->assertUnprocessable();
+        }
+        $box = $identity['wrapped_secret_key'];
+        foreach (['{"c":"raw",', '{"extra":"raw",'] as $prefix) {
+            $this->putJson(route('user.keys.store'), ['wrapped_secret_key' => $prefix.substr($box, 1)] + $identity)
+                ->assertUnprocessable();
+        }
+        $this->getJson(route('user.keys.show'))->assertJsonPath('public_key', null);
     }
 
     public function test_publishing_key_requires_authentication(): void
@@ -135,12 +96,7 @@ class UserKeyApiTest extends TestCase
     {
         $this->signIn();
 
-        // Web routes use shouldRenderJsonWhen(api/*) so validation failures on
-        // web routes redirect back (302) rather than returning 422. Assert
-        // redirect specifically to lock down the rejection behaviour.
-        $response = $this->put(route('user.keys.store'), []);
-
-        $response->assertRedirect();
+        $this->put(route('user.keys.store'), [])->assertUnprocessable();
     }
 
     // -------------------------------------------------------------------------
@@ -197,6 +153,7 @@ class UserKeyApiTest extends TestCase
 
         // Other user's key material must not appear anywhere in the response.
         $body = $response->getContent();
+        $this->assertIsString($body);
         $this->assertStringNotContainsString('pubkey-other', $body);
         $this->assertStringNotContainsString('wrapped-sk-other', $body);
         $this->assertStringNotContainsString('fp-other', $body);
@@ -226,6 +183,7 @@ class UserKeyApiTest extends TestCase
 
         // Other user's key material must not appear.
         $body = $response->getContent();
+        $this->assertIsString($body);
         $this->assertStringNotContainsString('pubkey-other', $body);
         $this->assertStringNotContainsString('wrapped-sk-other', $body);
     }

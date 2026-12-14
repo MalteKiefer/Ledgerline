@@ -55,7 +55,15 @@ return {
         await this.load();
         this.$watch('$store.vault.unlocked', (on) => {
             if (on && this.state !== 'ready') this.load();
-            if (! on) { this.state = 'locked'; this._revokeThumbs(); window.LLGalleryStore.reset(); }
+            if (! on) {
+                this.state = 'locked';
+                this.closeViewer();
+                this._revokeThumbs();
+                this._memo = {};
+                this.index = { v: 1, photos: [], albums: [], people: [] };
+                this.clearSearch();
+                window.LLGalleryStore.reset();
+            }
         });
         // Leaving the library clears the selection + any active search.
         this.$watch('view', (v) => {
@@ -84,11 +92,11 @@ return {
         };
         this.renderLimit = this._renderStep; // start with a small render window
         this.state = 'ready';
-        // Deep link from a linked contact (?person=<id>) → open that person.
-        const params = new URLSearchParams(location.search);
+        // Deep link from a linked contact (#person=<id>) → open that person.
+        const params = new URLSearchParams(location.hash.slice(1));
         const pid = params.get('person');
         if (pid && (this.index.people || []).some((pp) => pp.id === pid)) { this.activePerson = pid; this.view = 'person'; }
-        // Deep link to a single photo (?photo=<id>, e.g. from the dashboard
+        // Deep link to a single photo (#photo=<id>, e.g. from the dashboard
         // "on this day" widget) → open it directly in the viewer.
         const photoId = params.get('photo');
         if (photoId) {
@@ -717,6 +725,8 @@ return {
         for (const k in this.thumbs) URL.revokeObjectURL(this.thumbs[k]);
         for (const k in this.faceThumbs) URL.revokeObjectURL(this.faceThumbs[k]);
         for (const k in this.motionUrls) URL.revokeObjectURL(this.motionUrls[k]);
+        for (const url of Object.values(this._contactAvatars)) URL.revokeObjectURL(url);
+        this._contactAvatars = {};
         this.thumbs = {}; this.faceThumbs = {}; this.motionUrls = {}; this.dupGroups = null;
         for (const k in metaCache) delete metaCache[k];
     },

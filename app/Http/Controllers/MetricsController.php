@@ -12,8 +12,8 @@ use Illuminate\Http\Response;
 /**
  * Prometheus text-exposition endpoint for external scraping (Grafana/Prometheus).
  *
- * Disabled unless METRICS_TOKEN is set; when set, a caller must present it as a
- * Bearer token or ?token=. Exposes only aggregate operational gauges — no
+ * Disabled unless OPS_METRICS_TOKEN is set; when set, a caller must present it as a
+ * Bearer token. Exposes only aggregate operational gauges — no
  * user content, in keeping with the zero-knowledge posture.
  */
 class MetricsController extends Controller
@@ -23,7 +23,7 @@ class MetricsController extends Controller
         $rawToken = config('ops.metrics_token');
         $token = is_string($rawToken) ? $rawToken : '';
         abort_if($token === '', 404);
-        abort_unless(hash_equals($token, $this->presentedToken($request)), 403);
+        abort_unless(hash_equals($token, $request->bearerToken() ?? ''), 403);
 
         $s = $status->snapshot();
 
@@ -73,12 +73,5 @@ class MetricsController extends Controller
             'Content-Type' => 'text/plain; version=0.0.4; charset=utf-8',
             'Cache-Control' => 'no-store',
         ]);
-    }
-
-    private function presentedToken(Request $request): string
-    {
-        $bearer = $request->bearerToken();
-
-        return $bearer !== null && $bearer !== '' ? $bearer : (string) $request->query('token', '');
     }
 }

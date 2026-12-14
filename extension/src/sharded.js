@@ -1,3 +1,4 @@
+import { readRoot } from '../../resources/js/shared/store-scope.js';
 // Sharded sealed-store client for the extension (merge-safety spec §3b). A faithful
 // port of the web resources/js/shared/sharded-store.js write path, used for the
 // passwords store so the extension and the web app read/write the SAME sharded layout
@@ -44,7 +45,7 @@ async function fetchState(base, token, prefix, recordKey, collections, vk) {
     for (const c of collections) blank[c.key] = [];
     const state = { version: d.version ?? 0, data: blank, shards: [], shardBits: 0, collDesc: {} };
     if (! d.ciphertext) return state;
-    const root = await openManifest(d.ciphertext, vk);
+    const root = readRoot('shard/' + prefix, await openManifest(d.ciphertext, vk));
     if (root.v !== 3 || !Array.isArray(root.shards)) throw new Error('Invalid sealed root');
     state.shardBits = root.shardBits ?? 0;
     const parts = await Promise.all(root.shards.map(async (s) => {
@@ -131,7 +132,7 @@ export async function mutateSharded(base, token, prefix, recordKey, collections,
     for (let attempt = 0; attempt < 8; attempt++) {
         const built = await buildRoot(base, token, prefix, recordKey, collections, state.data,
             { list: state.shards, _bits: state.shardBits }, state.collDesc, vk);
-        const ciphertext = await sealManifest(built.root, vk);
+        const ciphertext = await sealManifest({ scope: 'shard/' + prefix, data: built.root }, vk);
         const res = await api.saveShardedRoot(base, token, prefix, ciphertext, state.version, built.refs);
         if (res.ok) {
             const body = await res.json().catch(() => ({}));

@@ -1,10 +1,6 @@
-// School-holiday (Ferien) quick-subscribe helper. Builds an OpenHolidays API iCal
-// URL for a region; the calendar subscribes to it through the SSRF-guarded proxy
-// (which sends Accept: text/calendar). Pure + Vitest. Data is public (school terms),
-// so this is the same class of user-initiated outbound fetch as public holidays.
 export const SCHOOL_COUNTRIES = ['DE', 'AT'];
 
-// Subdivision codes + display names per country (OpenHolidays `subdivisionCode`).
+// Subdivision codes + display names per country.
 export const SCHOOL_REGIONS = {
     DE: [
         { code: 'DE-BW', name: 'Baden-Württemberg' },
@@ -36,19 +32,6 @@ export const SCHOOL_REGIONS = {
         { code: 'AT-9', name: 'Wien' },
     ],
 };
-
-// OpenHolidays iCal URL for a region, covering [fromYear, toYear] inclusive.
-export function buildSchoolHolidayUrl(country, subdivisionCode, fromYear, toYear) {
-    const lang = 'DE';
-    const params = new URLSearchParams({
-        countryIsoCode: country,
-        languageIsoCode: lang,
-        validFrom: `${fromYear}-01-01`,
-        validTo: `${toYear}-12-31`,
-        subdivisionCode: subdivisionCode,
-    });
-    return `https://openholidaysapi.org/SchoolHolidays?${params.toString()}`;
-}
 
 export function regionName(country, code) {
     return (SCHOOL_REGIONS[country] || []).find((r) => r.code === code)?.name || code;

@@ -94,7 +94,10 @@ function renderUnlock() {
     const go = document.getElementById('go');
     const submit = async () => {
         go.disabled = true; go.textContent = t('unlock.loading');
-        const r = await send({ type: 'unlock', passphrase: document.getElementById('pass').value });
+        const input = document.getElementById('pass');
+        const pending = send({ type: 'unlock', passphrase: input.value });
+        input.value = '';
+        const r = await pending;
         if (r.ok) render(); else { document.getElementById('err').textContent = t('unlock.wrong'); go.disabled = false; go.textContent = t('unlock.action'); }
     };
     go.onclick = submit;
@@ -880,3 +883,8 @@ async function fill(login, tab) {
 }
 
 render();
+
+// Discard any decrypted view when the worker or another popup locks.
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'session' && changes.sessionBox?.oldValue && !changes.sessionBox.newValue) location.reload();
+});

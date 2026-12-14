@@ -5,8 +5,7 @@
  * vault.js — same KDF, same secretbox scheme, same padding algorithm. Any drift
  * would silently break cross-client reads.
  *
- * All tests use fast KDF parameters (OPSLIMIT_MIN / MEMLIMIT_MIN) so the suite
- * runs in milliseconds. The deterministic-fixture test uses pre-computed values
+ * Tests use the minimum permitted KDF cost. The deterministic fixture uses values
  * that were produced with the same params and can be reproduced by anyone running
  * the commented node command at the top of each describe block.
  */
@@ -66,14 +65,14 @@ describe('deriveVaultKey', () => {
     // Deterministic fixture computed with:
     //   passphrase = 'test-passphrase'
     //   salt       = 16 zero bytes
-    //   ops/mem    = OPSLIMIT_MIN (1) / MEMLIMIT_MIN (8192)
+    //   ops/mem    = 3 passes / 64 MiB
     //   VK         = 32 bytes of 0xAB
     //
     //   node -e "
     //     const s = require('libsodium-wrappers-sumo');
     //     s.ready.then(() => {
     //       const kek = s.crypto_pwhash(32, 'test-passphrase',
-    //         new Uint8Array(16), 1, 8192, s.crypto_pwhash_ALG_ARGON2ID13);
+    //         new Uint8Array(16), 3, 67108864, s.crypto_pwhash_ALG_ARGON2ID13);
     //       const nonce = new Uint8Array(s.crypto_secretbox_NONCEBYTES); // zeros
     //       const vk = new Uint8Array(32).fill(0xAB);
     //       const cipher = s.crypto_secretbox_easy(vk, nonce, kek);
@@ -86,9 +85,9 @@ describe('deriveVaultKey', () => {
     //     });"
     const FIXTURE_VAULT = {
         salt: 'AAAAAAAAAAAAAAAAAAAAAA==',
-        kdf_ops: 1,   // OPSLIMIT_MIN — fast, not production strength
-        kdf_mem: 8192, // MEMLIMIT_MIN — fast, not production strength
-        wrapped_vault_key: 'OjQxjKcEkjwVWyXIs6M+jZG1MomI0bZpwIy9jk5FSGMJSLFHM6zXnX8/yuK/ZxUi',
+        kdf_ops: 3,
+        kdf_mem: 67108864,
+        wrapped_vault_key: 'EQCdc3eraL2itac6Oz44aBRCkuw4MX8SfhKIZLgW0I9ZwYHbj8BtV+oo5T5kjJdm',
         wrap_nonce: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
     };
     const EXPECTED_VK_HEX = 'abababababababababababababababababababababababababababababababab';
@@ -104,6 +103,12 @@ describe('deriveVaultKey', () => {
         expect(vkBytes.length).toBe(32);
     });
 
+    it('rejects unsafe or excessive KDF costs before deriving keys', async () => {
+        for (const [kdf_ops, kdf_mem] of [[1, 8192], [5, 67108864], [3, 268435457]]) {
+            await expect(deriveVaultKey('test-passphrase', { ...FIXTURE_VAULT, kdf_ops, kdf_mem })).rejects.toThrow(/KDF/);
+        }
+    });
+
     it('throws on a wrong passphrase (auth-tag mismatch)', async () => {
         await expect(deriveVaultKey('wrong-passphrase', FIXTURE_VAULT)).rejects.toThrow();
     });
@@ -115,8 +120,8 @@ describe('deriveVaultKey', () => {
         const vault = buildVaultObject(
             'round-trip-passphrase',
             saltBytes,
-            s.crypto_pwhash_OPSLIMIT_MIN,
-            s.crypto_pwhash_MEMLIMIT_MIN,
+            3,
+            67108864,
             vkBytes,
         );
 
@@ -130,8 +135,8 @@ describe('deriveVaultKey', () => {
         const vault = buildVaultObject(
             'pass-a',
             saltBytes,
-            s.crypto_pwhash_OPSLIMIT_MIN,
-            s.crypto_pwhash_MEMLIMIT_MIN,
+            3,
+            67108864,
             vkBytes,
         );
 

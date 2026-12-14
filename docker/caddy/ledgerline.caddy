@@ -31,11 +31,26 @@ erp.example.com {
 		header_up Host {host}
 	}
 
+	# Handle upstream failures here so the unfiltered default error logger
+	# cannot copy the request and its headers to stderr.
+	handle_errors {
+		respond "{err.status_text}" {err.status_code}
+	}
+
 	log {
 		output file /var/log/caddy/ledgerline_access.log {
 			roll_size 100MiB
 			roll_keep 10
 		}
-		format json
+		# Keep status, duration and byte counts without request URLs,
+		# headers or redirects containing credentials.
+		format filter {
+			wrap json
+			fields {
+				request delete
+				resp_headers delete
+				user_id delete
+			}
+		}
 	}
 }

@@ -113,6 +113,18 @@ class BackupApiTest extends TestCase
     /*  Destinations — credential hygiene */
     /* ------------------------------------------------------------------ */
 
+    public function test_a_driver_error_never_echoes_destination_secrets(): void
+    {
+        $data = $this->destPayload();
+        $this->mock(BackupDestinationFactory::class)->shouldReceive('test')->twice()
+            ->andThrow(new \RuntimeException($data['secret']));
+        $headers = ['Authorization' => 'Bearer '.$this->adminToken()];
+        $this->postJson('/api/v1/backup/destinations/test', $data, $headers)
+            ->assertOk()->assertJson(['ok' => false])->assertDontSee($data['secret']);
+        $this->postJson('/api/v1/backup/destinations', $data, $headers)
+            ->assertUnprocessable()->assertDontSee($data['secret']);
+    }
+
     public function test_destinations_list_never_includes_config(): void
     {
         BackupDestination::create([

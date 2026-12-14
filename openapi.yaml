@@ -41,6 +41,17 @@ tags:
       live in these stores.
 
 
+      Personal roots contain a compact JSON secretbox envelope {suite:1,c,n}.
+      Encode ciphertext c and the 24-byte nonce n in standard padded base64.
+      Encrypt UTF-8 canonical JSON {scope,data} padded with spaces to a Padmé
+      bucket of at least 4096 bytes. The authenticated scope is module/<module>
+      for /store/{module} and shard/<module> for /{module}/store. Reject absent
+      or mismatched scopes. The decrypted shapes below describe data.
+      Shared vaults use a distinct per-vault key and seal their manifest directly.
+      Upload secretstream blobs as blob.enc, shard.enc or blob, with 4 MiB
+      plaintext chunks, little-endian uint32 frame lengths and optional Padmé
+      padding. Use chunk for multipart parts.
+
       DECRYPTED shapes (schemas) per module — a native client builds these from the
       decrypted object; the server never sees them. Preserve unknown keys on write.
         • notes → {v:3, notes:[NoteRecord]} (sharded /notes/store)
@@ -54,6 +65,7 @@ tags:
         • health → {healthProfile:HealthProfile, healthEntries:[HealthEntry], healthFasts:[HealthFast]}
         • explore → ExploreStoreModel {tracks:[ExploreTrack], couplings:{photoId→ExploreCoupling}(OBJECT MAP, not an array — remove a coupling by DELETING its key, never by nulling it), settings:ExploreSettings}
         • sharing → SharingStoreModel {knownFingerprints:{userId→hex}} (TOFU, shared by passwords+files)
+        • mailstate → {v:3, read:[{id:message UUID}]} (sealed, absent messages are unread)
         • mailkeys → MailKeysStoreModel {keys:[MailKey]} (sealed PGP/S-MIME private+public keys for the mail archive; single-blob /store/mailkeys)
         • calendar → CalendarStoreModel {calendars:[Calendar], events:[CalendarEvent]} (single-blob /store/calendar)
         • files → {v:3, files:[FileRecord], fileFolders:[FileFolder]} (sharded /files/store)
@@ -273,9 +285,6 @@ components:
             suite:1) wrapping the random per-message secretstream key to the
             OWNER's public identity keys. Opaque to the server; unwrap with
             hybridUnwrap using the caller's own identity secret keys.
-        seen:
-          type: boolean
-          description: Read/unread flag maintained via POST /mail/messages/seen. Metadata only.
         trashed:
           type: boolean
           description: >
@@ -314,8 +323,6 @@ components:
         temp: { type: string, enum: [c, f] }
         glucose: { type: string, enum: [mgdl, mmoll] }
         time_format: { type: string, enum: [24h, 12h] }
-        mail_remote: { type: boolean, description: "Load remote content (external images/resources) in archived mail. Default false (blocks tracking pixels)." }
-        mail_scripts: { type: boolean, description: "Run scripts in archived mail (in an isolated sandbox iframe, no app-origin access). Default false." }
         cal_week_numbers: { type: boolean, description: "Show ISO week numbers in the calendar. Default false." }
         cal_week_start: { type: string, enum: [mon, sun], description: "First day of the week. Default mon." }
         cal_default_view: { type: string, enum: [month, week, day], description: "Calendar view shown on open. Default month." }
@@ -1677,8 +1684,8 @@ components:
       required: [salt, kdf_ops, kdf_mem, wrapped_vault_key, wrap_nonce]
       properties:
         salt: { type: string, maxLength: 255, description: "Argon2id salt (base64)." }
-        kdf_ops: { type: integer, minimum: 3, description: "Argon2id ops (client uses 4 = SENSITIVE)." }
-        kdf_mem: { type: integer, minimum: 67108864, description: "Argon2id memory bytes (client uses 268435456)." }
+        kdf_ops: { type: integer, minimum: 3, maximum: 4, description: "Argon2id ops (client uses 4 = SENSITIVE)." }
+        kdf_mem: { type: integer, minimum: 67108864, maximum: 268435456, description: "Argon2id memory bytes (client uses 268435456)." }
         wrapped_vault_key: { type: string, maxLength: 1024, description: "VK wrapped under the passphrase-KEK (base64). Opaque." }
         wrap_nonce: { type: string, maxLength: 255 }
         wrapped_vault_key_recovery: { type: string, maxLength: 1024, nullable: true, description: "Recovery wrap of the same VK (required on provision)." }
@@ -2149,10 +2156,8 @@ paths:
         send a fresh wrap of the SAME (unchanged) vault key. Never send an empty/blank
         string expecting deletion.
 
-        CONCURRENCY: send `expected_version` (from GET /vault). OMITTING it performs a
-        BLIND last-writer-wins rotate that can silently overwrite a concurrent passphrase
-        change from another device — leaving that device's new passphrase non-functional
-        with no error. Native clients SHOULD always echo the version and handle the 409.
+        Send the required expected_version from GET /vault. A stale version
+        returns 409. Fetch the latest vault before attempting another change.
         Throttle 10/min.
       requestBody:
         required: true
@@ -2162,6 +2167,7 @@ paths:
               allOf:
                 - $ref: "#/components/schemas/VaultWrite"
                 - type: object
+                  required: [expected_version]
                   properties:
                     expected_version: { type: integer, minimum: 0, description: "Optimistic-concurrency guard (from GET /vault)." }
       responses:
@@ -2183,11 +2189,11 @@ paths:
         required: true
         description: >
           Module key. One of: notes, todos, bookmarks, contacts, invoices,
-          passwords, health, sharing, explore, mailkeys, calendar, company, profile. Any other value is a 404.
+          passwords, health, sharing, explore, mailkeys, mailstate, calendar, company, profile. Any other value is a 404.
           (mailkeys holds the sealed PGP private/public keys for the mail archive.)
         schema:
           type: string
-          enum: [notes, todos, bookmarks, contacts, invoices, passwords, health, sharing, explore, mailkeys, calendar, company, profile]
+          enum: [notes, todos, bookmarks, contacts, invoices, passwords, health, sharing, explore, mailkeys, mailstate, calendar, company, profile]
     get:
       tags: [Store]
       operationId: moduleStoreShow
@@ -2245,14 +2251,6 @@ paths:
                   type: integer
                   minimum: 0
                   description: Version the client last read (optimistic concurrency token).
-                counts:
-                  type: object
-                  additionalProperties: { type: integer, minimum: 0 }
-                  description: >
-                    Optional non-secret per-slice record counts (cardinality only,
-                    never content) recorded in the root_write forensic trail so
-                    store:anomaly-scan can flag a version where a record count
-                    regressed — the primary silent-data-loss signal.
                 shards:
                   type: array
                   maxItems: 200000
@@ -2334,14 +2332,6 @@ paths:
                   type: integer
                   minimum: 0
                   description: Version the client last read (optimistic concurrency token).
-                counts:
-                  type: object
-                  additionalProperties: { type: integer, minimum: 0 }
-                  description: >
-                    Optional non-secret per-slice record counts (cardinality only,
-                    never content) recorded in the root_write forensic trail so
-                    store:anomaly-scan can flag a version where a record count
-                    regressed — the primary silent-data-loss signal.
                 shards:
                   type: array
                   maxItems: 200000
@@ -3261,14 +3251,6 @@ paths:
                 version:
                   type: integer
                   minimum: 0
-                counts:
-                  type: object
-                  additionalProperties: { type: integer, minimum: 0 }
-                  description: >
-                    Optional non-secret per-slice record counts (cardinality only,
-                    never content) recorded in the root_write forensic trail so
-                    store:anomaly-scan can flag a version where a record count
-                    regressed — the primary silent-data-loss signal.
                 shards:
                   type: array
                   maxItems: 200000
@@ -3956,7 +3938,7 @@ paths:
                   fingerprint:
                     type: string
                     nullable: true
-                    description: BLAKE2b-16 hex fingerprint of the public key.
+                    description: BLAKE2b-16 hex fingerprint of the concatenated raw X25519 and ML-KEM public keys.
                   mlkem_public_key:
                     type: string
                     nullable: true
@@ -3983,8 +3965,8 @@ paths:
       summary: Publish the caller's X25519 identity keypair
       description: >
         Write-once: publishes the X25519 public key, wrapped secret key, and
-        fingerprint. A re-publish of the same public key is idempotent. Attempting
-        to change the public key returns 409 (would orphan existing vault
+        fingerprint. An identical publication is idempotent. Changing
+        any published key or wrap returns 409 (would orphan existing vault
         invitations). Throttle: 30 requests/minute.
       requestBody:
         required: true
@@ -4003,7 +3985,7 @@ paths:
                     X25519 secret key sealed under the caller's VK. Opaque to the server.
                 fingerprint:
                   type: string
-                  description: BLAKE2b-16 hex fingerprint of the public key.
+                  description: BLAKE2b-16 hex fingerprint of the concatenated raw X25519 and ML-KEM public keys.
                 mlkem_public_key:
                   type: string
                   description: >
@@ -5249,8 +5231,6 @@ paths:
                 time_format:
                   type: string
                   enum: [24h, 12h]
-                mail_remote: { type: boolean }
-                mail_scripts: { type: boolean }
                 cal_week_numbers: { type: boolean }
                 cal_week_start: { type: string, enum: [mon, sun] }
                 cal_default_view: { type: string, enum: [month, week, day] }
@@ -5449,14 +5429,6 @@ paths:
               properties:
                 ciphertext: { type: string }
                 version: { type: integer, minimum: 0 }
-                counts:
-                  type: object
-                  additionalProperties: { type: integer, minimum: 0 }
-                  description: >
-                    Optional non-secret per-slice record counts (cardinality only,
-                    never content) recorded in the root_write forensic trail so
-                    store:anomaly-scan can flag a version where a record count
-                    regressed — the primary silent-data-loss signal.
                 shards:
                   type: array
                   maxItems: 200000
@@ -5527,14 +5499,6 @@ paths:
               properties:
                 ciphertext: { type: string }
                 version: { type: integer, minimum: 0 }
-                counts:
-                  type: object
-                  additionalProperties: { type: integer, minimum: 0 }
-                  description: >
-                    Optional non-secret per-slice record counts (cardinality only,
-                    never content) recorded in the root_write forensic trail so
-                    store:anomaly-scan can flag a version where a record count
-                    regressed — the primary silent-data-loss signal.
                 shards:
                   type: array
                   maxItems: 200000
@@ -5719,14 +5683,6 @@ paths:
               properties:
                 ciphertext: { type: string }
                 version: { type: integer, minimum: 0 }
-                counts:
-                  type: object
-                  additionalProperties: { type: integer, minimum: 0 }
-                  description: >
-                    Optional non-secret per-slice record counts (cardinality only,
-                    never content) recorded in the root_write forensic trail so
-                    store:anomaly-scan can flag a version where a record count
-                    regressed — the primary silent-data-loss signal.
                 shards:
                   type: array
                   maxItems: 200000
@@ -5981,47 +5937,17 @@ paths:
         "403": { description: Module disabled. }
         "429": { description: Rate limit exceeded. }
 
-  /mail/messages/seen:
-    post:
-      tags: [Mail]
-      operationId: mailMessagesSeen
-      summary: Mark archived messages read/unread
-      description: >
-        Sets the `seen` flag on the given owned messages (true = read,
-        false = unread). Bulk + owner-scoped (ignores ids the caller does not
-        own). Metadata only — never touches content or the origin mailbox.
-        The Web client also fires this automatically (seen=true) when a message
-        is opened. Throttle 120/min. Max 1000 ids.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [ids, seen]
-              properties:
-                ids: { type: array, items: { type: string, format: uuid } }
-                seen: { type: boolean }
-      responses:
-        "200":
-          description: Number of messages updated.
-          content:
-            application/json:
-              schema: { type: object, properties: { updated: { type: integer } } }
-        "403": { description: Module disabled. }
-        "429": { description: Rate limit exceeded. }
-
   /calendar/reminders:
     put:
       tags: [Calendar]
       operationId: calendarRemindersReplace
-      summary: Register the upcoming calendar reminder fire-times (opaque)
+      summary: Register the upcoming calendar reminder fire-times (opt-in)
       description: >
         Zero-knowledge reminder queue. The calendar records themselves live in the
         sealed `/store/calendar` module store; only the REMINDER fire-times need a
         server row so a notification can be pushed when the app is closed. The client
         expands recurrences LOCALLY and PUTs the FULL upcoming set of absolute UTC
-        timestamps (plus the opaque event/occurrence ids) — NEVER the event title or
+        timestamps after explicit opt-in — NEVER the event title or
         content. This REPLACES the caller's future, undelivered reminders (delivered
         rows are history and left untouched). The scheduler pushes a GENERIC
         notification at each time (the server never learns what the reminder is for).
@@ -6032,24 +5958,25 @@ paths:
           application/json:
             schema:
               type: object
-              required: [reminders]
+              required: [version, reminders]
               properties:
+                version: { type: integer, minimum: 1, description: 'Committed calendar store version.' }
                 reminders:
                   type: array
                   maxItems: 2000
                   items:
                     type: object
-                    required: [event_id, remind_at]
+                    additionalProperties: false
+                    required: [remind_at]
                     properties:
-                      event_id: { type: string, maxLength: 64, description: 'Opaque client event id.' }
-                      recurrence_id: { type: string, nullable: true, maxLength: 32, description: 'Opaque occurrence date (recurring events).' }
-                      remind_at: { type: string, format: date-time, description: 'Absolute UTC instant to fire.' }
+                      remind_at: { type: string, format: date-time, description: 'UTC minute in YYYY-MM-DDTHH:mm:00.000Z form.' }
       responses:
         "200":
           description: Number of future, undelivered reminders now registered.
           content:
             application/json:
               schema: { type: object, properties: { count: { type: integer } } }
+        "409": { description: Stale calendar version. }
         "403": { description: Module disabled. }
         "429": { description: Rate limit exceeded. }
 
@@ -6156,14 +6083,6 @@ paths:
               properties:
                 ciphertext: { type: string }
                 version: { type: integer, minimum: 0 }
-                counts:
-                  type: object
-                  additionalProperties: { type: integer, minimum: 0 }
-                  description: >
-                    Optional non-secret per-slice record counts (cardinality only,
-                    never content) recorded in the root_write forensic trail so
-                    store:anomaly-scan can flag a version where a record count
-                    regressed — the primary silent-data-loss signal.
                 shards:
                   type: array
                   maxItems: 200000

@@ -8,7 +8,6 @@ use App\Models\FileBlob;
 use App\Models\ModuleStore;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -24,15 +23,15 @@ class UserIsolationTest extends TestCase
 
         // Alice seals her notes module in her own per-module store.
         $this->actingAs($alice)
-            ->putJson(route('module-store.save', 'notes'), ['ciphertext' => 'alice-sealed-blob', 'version' => 0])
+            ->putJson(route('module-store.save', 'notes'), ['ciphertext' => self::sealed('alice-sealed-blob'), 'version' => 0])
             ->assertOk();
         $this->actingAs($alice)->getJson(route('module-store.show', 'notes'))
-            ->assertOk()->assertJson(['ciphertext' => 'alice-sealed-blob', 'version' => 1]);
+            ->assertOk()->assertJson(['ciphertext' => self::sealed('alice-sealed-blob'), 'version' => 1]);
 
         // Bob has his own empty manifest and never sees Alice's ciphertext.
         $this->actingAs($bob)->getJson(route('module-store.show', 'notes'))
             ->assertOk()->assertJson(['ciphertext' => null, 'version' => 0]);
-        $this->assertSame($alice->id, ModuleStore::query()->where('ciphertext', 'alice-sealed-blob')->value('user_id'));
+        $this->assertSame($alice->id, ModuleStore::query()->where('ciphertext', self::sealed('alice-sealed-blob'))->value('user_id'));
     }
 
     public function test_files_are_private_and_raw_download_is_owner_only(): void
@@ -61,7 +60,7 @@ class UserIsolationTest extends TestCase
         $this->actingAs($alice);
 
         $blob = $this->post(route('files.upload'), [
-            'file' => UploadedFile::fake()->create('doc.pdf', 12, 'application/pdf'),
+            'file' => self::sealedUpload(12),
         ])->assertCreated()->json('id');
 
         $this->assertSame($alice->id, (int) FileBlob::find($blob)->user_id);

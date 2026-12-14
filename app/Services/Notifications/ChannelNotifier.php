@@ -50,7 +50,7 @@ class ChannelNotifier
                     default => null,
                 };
             } catch (\Throwable $e) {
-                Log::warning('Channel notification failed', ['channel' => $channel, 'error' => $e->getMessage()]);
+                Log::warning('Channel notification failed', ['channel' => $channel, 'error' => $e::class]);
             }
         }
     }

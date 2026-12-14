@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Backup\Sources;
 
 use App\Services\Backup\BackupArtifact;
+use App\Services\Backup\BackupFailure;
 use RuntimeException;
 use Spatie\DbDumper\Compressors\GzipCompressor;
 use Spatie\DbDumper\Databases\MySql;
@@ -16,10 +17,8 @@ use Spatie\DbDumper\Databases\PostgreSql;
  * zero-knowledge manifest rows are ciphertext, but the non-ZK rows
  * (blob-ownership ledgers, user + workspace settings) and — critically — the
  * wrapped-vault-key material are present in plaintext (the latter is an offline
- * passphrase-cracking oracle). The dump artifact is therefore NOT ciphertext and
- * MUST be encrypted before it leaves the host —
- * enforcement lives in BackupManager::run() and Settings\BackupController; do
- * not remove those gates.
+ * passphrase-cracking oracle). An operator opting out of encryption must
+ * protect the destination as carefully as the live database.
  */
 final class DatabaseSource implements BackupSource
 {
@@ -50,12 +49,11 @@ final class DatabaseSource implements BackupSource
         $path = $workDir.'/database.sql.gz';
         try {
             $dumper->useCompressor(new GzipCompressor)->dumpToFile($path);
-        } catch (\Throwable $e) {
+        } catch (\Throwable) {
             // The dumper shells out to pg_dump/mysqldump (+ gzip). Turn the raw
             // "command not found" into an actionable message.
-            throw new RuntimeException(
-                'Database dump failed. Ensure the client tools (pg_dump/mysqldump and gzip) are installed on the server. Detail: '.$e->getMessage(),
-                previous: $e,
+            throw new BackupFailure(
+                'Database dump failed. Ensure the client tools (pg_dump/mysqldump and gzip) are installed on the server.',
             );
         }
 

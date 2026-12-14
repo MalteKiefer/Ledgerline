@@ -17,7 +17,7 @@ import { loadCodeMirror, cmModule } from '../shared/lazy-loaders';
 const FOLDER_ICON_PATH = 'M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z';
 
 // Files-only module state (fulltext search cache + reconcile dedupe).
-const fileText = {};
+let fileText = Object.create(null);
 let _filesReconAt = 0;
 
 export default (config = {}, labels = {}) => ({
@@ -119,7 +119,18 @@ export default (config = {}, labels = {}) => ({
         await this.load();
         this.$watch('$store.vault.unlocked', (on) => {
             if (on && this.state !== 'ready') this.load();
-            if (! on) { this.state = 'locked'; window.LLFilesStore.reset(); }
+            if (! on) {
+                this.state = 'locked';
+                this.closeViewer();
+                clearTimeout(this._searchTimer);
+                fileText = Object.create(null);
+                this._contentWarmed = false;
+                this.manifest = { v: 1, folders: [], files: [] };
+                this.query = this._q = this.tagDraft = this.tagsValue = this.renameValue = '';
+                this.deleteRefs = [];
+                this.selected = [];
+                window.LLFilesStore.reset();
+            }
         });
         // Shared folders: watch state transitions to 'ready' (e.g. manual unlock).
         // Also call directly when Trusted-Device auto-unlock sets state before the
@@ -1695,11 +1706,12 @@ export default (config = {}, labels = {}) => ({
         return { ref: id, key: enc.encFileKey };
     },
     async _extractInto(f) {
+        const index = fileText;
         const buf = await fetchDecrypt(config.rawBase, f.blob, f.encFileKey);
         const bytes = new Uint8Array(buf);
         let indexed = false;
         const text = await this._extractText(bytes, f.mime, f.name);
-        if (text && text.trim()) { const s = await this._storeText(text); f.textRef = s.ref; f.textKey = s.key; fileText[f.id] = text.toLowerCase(); indexed = true; }
+        if (text && text.trim()) { const s = await this._storeText(text); f.textRef = s.ref; f.textKey = s.key; index[f.id] = text.toLowerCase(); indexed = true; }
         if (! indexed) f.textSkip = true; // nothing extractable — don't retry
         return indexed;
     },
@@ -1774,16 +1786,19 @@ export default (config = {}, labels = {}) => ({
     async _ensureContentIndex() {
         if (this._warming || this._contentWarmed) return;
         this._warming = true;
+        const index = fileText;
         try {
             let n = 0;
             for (const f of (this.manifest.files || [])) {
                 if (f.trashed) continue;
-                if (f.textRef && fileText[f.id] == null) {
-                    try { const buf = await fetchDecrypt(config.rawBase, f.textRef, f.textKey); fileText[f.id] = new TextDecoder().decode(buf).toLowerCase(); }
+                if (index !== fileText) return;
+                if (f.textRef && index[f.id] == null) {
+                    try { const buf = await fetchDecrypt(config.rawBase, f.textRef, f.textKey); index[f.id] = new TextDecoder().decode(buf).toLowerCase(); }
                     catch (e) { /* skip */ }
                 }
                 if (f.textRef && ++n % 10 === 0) { this._contentReady++; await new Promise((r) => setTimeout(r, 150)); }
             }
+            if (index !== fileText) return;
             this._contentWarmed = true;
             this._contentReady++;
         } finally { this._warming = false; }
@@ -2029,10 +2044,18 @@ export default (config = {}, labels = {}) => ({
             let started = false;
             let msgLen = -1; // -1 = expecting the 4-byte length prefix
             let done = false;
+            let received = 0;
+            let framed = dec.headerLen;
             const readU32 = (b) => b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24);
 
             for (;;) {
                 const { value, done: streamDone } = await reader.read();
+                received += value?.length ?? 0;
+                if (done) {
+                    if (received > padmeSize(framed)) throw new Error('Invalid stream padding');
+                    if (streamDone) break;
+                    continue;
+                }
                 if (value && value.length) {
                     const merged = new Uint8Array(buf.length + value.length);
                     merged.set(buf); merged.set(value, buf.length); buf = merged;
@@ -2048,6 +2071,8 @@ export default (config = {}, labels = {}) => ({
                     if (msgLen < 0) {
                         if (buf.length < 4) { break; }
                         msgLen = readU32(buf); buf = buf.subarray(4);
+                        if (msgLen < 17 || msgLen > 4 * 1024 ** 2 + 17) throw new Error('Invalid frame length');
+                        framed += 4 + msgLen;
                         continue;
                     }
                     if (buf.length < msgLen) { break; }
@@ -2056,9 +2081,9 @@ export default (config = {}, labels = {}) => ({
                     if (message.length) { await writable.write(message); this.dl.done += message.length; }
                     if (final) { done = true; break; }
                 }
-                if (done) { break; }
                 if (streamDone) { break; }
             }
+            if (!done || (received !== framed && received !== padmeSize(framed))) throw new Error('Incomplete file');
             await writable.close();
         } catch (e) {
             try { await writable.abort(); } catch (_) { /* ignore */ }
@@ -2102,6 +2127,7 @@ export default (config = {}, labels = {}) => ({
         try {
             const plain = await this.fetchPlain(row);
             this.dl.active = false;
+            if (this.state === 'locked') return;
             const mime = row.mime || 'application/octet-stream';
 
             // SVG is the one "image" type that can carry markup/external refs;

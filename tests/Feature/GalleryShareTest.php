@@ -35,7 +35,7 @@ class GalleryShareTest extends TestCase
     private function createShare(User $owner, array $refs, array $extra = []): string
     {
         return $this->actingAs($owner)->postJson(route('gallery.shares.store'), array_merge([
-            'sealed_manifest' => 'SEALED',
+            'sealed_manifest' => self::sealed('SEALED', true),
             'blob_refs' => $refs,
             'allow_download' => false,
         ], $extra))->assertOk()->json('token');
@@ -51,15 +51,15 @@ class GalleryShareTest extends TestCase
 
         // Update with the correct version → bumps to 1.
         $this->actingAs($owner)->putJson(route('gallery.shares.update', $token), [
-            'sealed_manifest' => 'S2', 'blob_refs' => [$ref], 'allow_download' => false, 'expected_version' => 0,
+            'sealed_manifest' => self::sealed('S2', true), 'blob_refs' => [$ref], 'allow_download' => false, 'expected_version' => 0,
         ])->assertOk()->assertJson(['version' => 1]);
 
         // A stale editor still on version 0 is refused — no clobber.
         $this->actingAs($owner)->putJson(route('gallery.shares.update', $token), [
-            'sealed_manifest' => 'S3', 'blob_refs' => [$ref], 'allow_download' => false, 'expected_version' => 0,
+            'sealed_manifest' => self::sealed('S3', true), 'blob_refs' => [$ref], 'allow_download' => false, 'expected_version' => 0,
         ])->assertStatus(409)->assertJson(['error' => 'version_conflict', 'version' => 1]);
 
-        $this->assertSame('S2', PublicShare::where('token', $token)->first()->sealed_manifest);
+        $this->assertSame(self::sealed('S2', true), PublicShare::where('token', $token)->first()->sealed_manifest);
     }
 
     public function test_owner_creates_a_share_and_public_can_read_it(): void
@@ -76,7 +76,7 @@ class GalleryShareTest extends TestCase
         $this->getJson(route('public.share.meta', $token))
             ->assertOk()->assertJson(['found' => true, 'needsPassword' => false, 'unlocked' => true]);
         $this->getJson(route('public.share.manifest', $token))
-            ->assertOk()->assertJson(['sealed' => 'SEALED']);
+            ->assertOk()->assertJson(['sealed' => self::sealed('SEALED', true)]);
         $this->get(route('public.share.blob', ['token' => $token, 'ref' => $ref]))->assertOk();
 
         $this->assertSame(1, (int) $share->fresh()->views);
@@ -112,9 +112,9 @@ class GalleryShareTest extends TestCase
         $this->get(route('public.share.blob', ['token' => $token, 'ref' => $ref]))->assertForbidden();
 
         $this->actingAs($owner)->putJson(route('gallery.shares.update', $token), [
-            'sealed_manifest' => 'argon2id-v1:SEALED', 'blob_refs' => [$ref], 'clear_password' => true,
+            'sealed_manifest' => 'argon2id-v1:'.self::sealed('SEALED', true), 'blob_refs' => [$ref], 'clear_password' => true,
         ])->assertOk();
-        $this->getJson(route('public.share.manifest', $token))->assertOk()->assertJson(['sealed' => 'argon2id-v1:SEALED']);
+        $this->getJson(route('public.share.manifest', $token))->assertOk()->assertJson(['sealed' => 'argon2id-v1:'.self::sealed('SEALED', true)]);
         $this->get(route('public.share.blob', ['token' => $token, 'ref' => $ref]))->assertOk();
     }
 
@@ -122,7 +122,7 @@ class GalleryShareTest extends TestCase
     {
         $owner = User::factory()->create();
         $ref = $this->makeBlob($owner);
-        $data = ['sealed_manifest' => 'SEALED', 'blob_refs' => [$ref], 'password' => 'secret'];
+        $data = ['sealed_manifest' => self::sealed('SEALED', true), 'blob_refs' => [$ref], 'password' => 'secret'];
         $this->actingAs($owner)->postJson(route('gallery.shares.store'), $data)->assertGone();
         $this->assertDatabaseCount('public_shares', 0);
         $token = $this->createShare($owner, [$ref]);
@@ -155,7 +155,7 @@ class GalleryShareTest extends TestCase
         $other = User::factory()->create();
 
         $this->actingAs($other)->putJson(route('gallery.shares.update', $token), [
-            'sealed_manifest' => 'X', 'blob_refs' => [$ref], 'allow_download' => false,
+            'sealed_manifest' => self::sealed('X', true), 'blob_refs' => [$ref], 'allow_download' => false,
         ])->assertNotFound();
         $this->actingAs($other)->deleteJson(route('gallery.shares.destroy', $token))->assertNotFound();
         $this->assertNotNull(PublicShare::where('token', $token)->first());

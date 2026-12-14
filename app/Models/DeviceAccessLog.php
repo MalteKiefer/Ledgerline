@@ -10,7 +10,7 @@ use RuntimeException;
 
 /**
  * One append-only, throttled device-access entry: when a device token reached
- * the API, from which IP/user-agent, for which route GROUP (coarsened — never a
+ * the API, from which IP, for which route GROUP (coarsened — never a
  * full path with ids), and the response status. Metadata only; no secrets. Kept
  * short-term (device-access-log:prune) as a usage trail for the "connected
  * devices" history, distinct from the long-lived lifecycle audit_logs.

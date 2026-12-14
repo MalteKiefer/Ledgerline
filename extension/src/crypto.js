@@ -1,3 +1,4 @@
+import { checkKdf, openSealedManifest, padManifest } from '../../resources/js/shared/vault-format.js';
 // Vault crypto for the extension — a faithful subset of the web app's vault.js,
 // so a passphrase derives the exact same vault key and the sealed manifest opens
 // identically. libsodium runs only here (in the background service worker).
@@ -41,8 +42,13 @@ function open(cipherB64, nonceB64, key) {
  */
 export async function deriveVaultKey(passphrase, vault) {
     await ready();
+    checkKdf(vault);
     const kek = deriveKek(passphrase, unb64(vault.salt), vault.kdf_ops, vault.kdf_mem);
-    return open(vault.wrapped_vault_key, vault.wrap_nonce, kek); // throws => wrong passphrase
+    try {
+        const key = open(vault.wrapped_vault_key, vault.wrap_nonce, kek);
+        if (key.length !== 32) throw new Error('Invalid vault key');
+        return key;
+    } finally { kek.fill(0); }
 }
 
 /** Open a sealed module store (a /store/<module> ciphertext) with the VK.
@@ -50,13 +56,7 @@ export async function deriveVaultKey(passphrase, vault) {
  *  sealManifest), so the same opener works with a per-vault key. */
 export async function openManifest(ciphertext, vkBytes) {
     await ready();
-    const { suite, c, n } = JSON.parse(ciphertext);
-    // Fail-closed on an unknown suite (never guess the crypto stack). A missing
-    // suite (undefined) stays acceptable for forward-safety, exactly like vault.js.
-    if (suite !== undefined && suite !== SUITE) {
-        throw new Error(`unknown sealed-manifest suite: ${suite}`);
-    }
-    return JSON.parse(sodium.to_string(open(c, n, vkBytes)));
+    return openSealedManifest(sodium, ciphertext, vkBytes);
 }
 
 /** Recover our X25519 identity secret key: it is stored as a VK-sealed
@@ -86,27 +86,16 @@ export async function unwrapVaultKey(wrappedStr, ownSkBytes, ownMlkemSeed, conte
     return hybridUnwrap(env, sodium.to_base64(ownSkBytes, sodium.base64_variants.ORIGINAL), ownMlkemSeed, context);
 }
 
-/** Padmé (Nikitin et al.) — mirrors vault.js so manifests we write match. */
-function padme(n) {
-    if (n < 2) return n;
-    const e = Math.floor(Math.log2(n));
-    const s = Math.floor(Math.log2(e)) + 1;
-    const step = Math.pow(2, e - s);
-    return Math.ceil(n / step) * step;
-}
-
 /**
  * Seal a module store object back into a {suite,c,n} JSON string, identical
  * to vault.js sealManifest: canonical JSON (§5.2) payload, Padmé-padded (4 KiB
- * floor), XChaCha20 secretbox, suite-tagged envelope (§6.1).
+ * floor), XSalsa20 secretbox, suite-tagged envelope (§6.1).
  */
 export async function sealManifest(obj, vkBytes) {
     await ready();
-    let json = canonicalJSON(obj);
-    const target = Math.max(4096, padme(json.length + 1));
-    json += ' '.repeat(target - json.length);
+    const raw = padManifest(canonicalJSON(obj));
     const nonce = sodium.randombytes_buf(sodium.crypto_secretbox_NONCEBYTES);
-    const cipher = sodium.crypto_secretbox_easy(sodium.from_string(json), nonce, vkBytes);
+    const cipher = sodium.crypto_secretbox_easy(raw, nonce, vkBytes);
     return JSON.stringify({
         suite: SUITE,
         c: sodium.to_base64(cipher, sodium.base64_variants.ORIGINAL),

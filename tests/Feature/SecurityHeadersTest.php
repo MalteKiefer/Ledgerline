@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -17,7 +18,8 @@ final class SecurityHeadersTest extends TestCase
 
         $response->assertHeader('X-Content-Type-Options', 'nosniff');
         $response->assertHeader('X-Frame-Options', 'DENY');
-        $response->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+        $response->assertHeader('Referrer-Policy', 'no-referrer');
+        $response->assertHeader('X-DNS-Prefetch-Control', 'off');
     }
 
     public function test_csp_is_sent_outside_local_and_locks_down_the_shell(): void
@@ -29,7 +31,7 @@ final class SecurityHeadersTest extends TestCase
         $this->assertStringContainsString("default-src 'self'", $csp);
         $this->assertStringContainsString("frame-ancestors 'none'", $csp);
         // object-src allows blob: (in-app PDF viewer) but no remote plugins.
-        $this->assertStringContainsString("object-src 'self' blob:", $csp);
+        $this->assertStringContainsString('object-src blob:', $csp);
         // Alpine needs 'unsafe-eval'; there are no inline scripts so
         // 'unsafe-inline' is gone from script-src. Cross-origin scripts stay
         // forbidden ('self' only).
@@ -37,6 +39,14 @@ final class SecurityHeadersTest extends TestCase
         $scriptSrc = collect(explode('; ', $csp))->first(fn ($d) => str_starts_with($d, 'script-src'));
         $this->assertStringNotContainsString("'unsafe-inline'", (string) $scriptSrc);
         $this->assertStringNotContainsString('script-src https:', $csp);
+    }
+
+    public function test_stricter_blob_sandbox_is_not_replaced_by_the_app_policy(): void
+    {
+        $policy = "default-src 'none'; sandbox";
+        $result = (new SecurityHeaders)->handle(request(), fn () => response('', 200, ['Content-Security-Policy' => $policy]));
+
+        $this->assertSame($policy, $result->headers->get('Content-Security-Policy'));
     }
 
     public function test_hsts_is_sent_only_when_secure_cookies_are_configured(): void

@@ -6,7 +6,7 @@
 // --- Minimal browser shims so vault.js loads + runs under Node ---
 let vaultRow = null; // the "server" row captured from setup()
 globalThis.document = { querySelector: () => null };
-globalThis.sessionStorage = { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+Object.defineProperty(globalThis, 'sessionStorage', { value: { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } } });
 globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
     if (method === 'GET') {
@@ -14,8 +14,9 @@ globalThis.fetch = async (url, opts = {}) => {
     }
     // POST (setup) / PUT (rotate): capture the ciphertext the client would persist.
     const body = JSON.parse(opts.body);
-    vaultRow = { salt: body.salt, kdf_ops: body.kdf_ops, kdf_mem: body.kdf_mem, wrapped_vault_key: body.wrapped_vault_key, wrap_nonce: body.wrap_nonce, wrapped_vault_key_recovery: body.wrapped_vault_key_recovery ?? vaultRow?.wrapped_vault_key_recovery, recovery_nonce: body.recovery_nonce ?? vaultRow?.recovery_nonce };
-    return { ok: true, status: 201, json: async () => ({ configured: true }) };
+    if (method === 'PUT' && body.expected_version !== vaultRow.version) return { ok: false, status: 409 };
+    vaultRow = { version: method === 'POST' ? 0 : vaultRow.version + 1, salt: body.salt, kdf_ops: body.kdf_ops, kdf_mem: body.kdf_mem, wrapped_vault_key: body.wrapped_vault_key, wrap_nonce: body.wrap_nonce, wrapped_vault_key_recovery: body.wrapped_vault_key_recovery ?? vaultRow?.wrapped_vault_key_recovery, recovery_nonce: body.recovery_nonce ?? vaultRow?.recovery_nonce };
+    return { ok: true, status: 201, json: async () => ({ configured: true, version: vaultRow.version }) };
 };
 
 const { Vault } = await import('../../resources/js/vault.js');
@@ -128,11 +129,13 @@ ok(wrongThrew && !Vault.unlocked(), 'a wrong passphrase fails and leaves the vau
 
 // --- Recovery code path reconstructs the SAME key ---
 await Vault.recover(recoveryCode);
+ok(!Vault.unlocked(), 'recovery does not grant access before rewrap');
+await Vault.setPassphrase(PASS);
 ok(Vault.unlocked() && Buffer.from(Vault.vk).toString('hex') === vkHex, 'recover(code) recovers the exact same vault key');
 
 // --- Files encrypted before a passphrase change stay decryptable after it ---
 const encBefore = Vault.encryptContent(new Uint8Array([9, 8, 7, 6]), { name: 'keep', mime: 'x' });
-await Vault.changePassphrase(PASS, 'a brand new passphrase!!');
+const secondRecovery = await Vault.changePassphrase(PASS, 'a brand new passphrase!!');
 const cipherBefore = await blobBytes(encBefore.blob);
 ok(eqBytes(Vault.decryptFile(cipherBefore, encBefore.encFileKey), new Uint8Array([9, 8, 7, 6])), 'files stay decryptable after a passphrase change (VK unchanged)');
 Vault.lock();
@@ -140,6 +143,8 @@ await Vault.unlock('a brand new passphrase!!');
 ok(Vault.unlocked(), 'unlock works with the new passphrase after rotation');
 
 // --- Recovery re-wrap: setPassphrase mints a FRESH recovery code; the old one dies ---
+Vault.lock();
+await Vault.recover(secondRecovery);
 const newRecovery = await Vault.setPassphrase('third passphrase here');
 ok(typeof newRecovery === 'string' && newRecovery.replace(/\s/g, '').length === 64, 'setPassphrase returns a fresh 32-byte recovery code');
 ok(newRecovery.replace(/\s/g, '') !== recoveryCode.replace(/\s/g, ''), 'the new recovery code differs from the old one');
@@ -148,6 +153,7 @@ let oldRecFailed = false;
 try { await Vault.recover(recoveryCode); } catch (e) { oldRecFailed = true; }
 ok(oldRecFailed && ! Vault.unlocked(), 'the OLD recovery code no longer opens the vault after a re-wrap');
 await Vault.recover(newRecovery);
+await Vault.setPassphrase('fourth passphrase here');
 ok(Vault.unlocked() && Buffer.from(Vault.vk).toString('hex') === vkHex, 'the NEW recovery code opens the vault (same VK, files intact)');
 
 console.log(`\nvault-crypto: ${passed} passed, ${failed} failed`);

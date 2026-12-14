@@ -8,6 +8,8 @@ async function call(base, path, { method = 'GET', token = null, body = null } = 
     if (body) headers['Content-Type'] = 'application/json';
     const res = await fetch(base.replace(/\/+$/, '') + '/api/v1' + path, {
         method,
+        cache: 'no-store',
+        redirect: 'error',
         headers,
         body: body ? JSON.stringify(body) : undefined,
     });
@@ -73,6 +75,7 @@ export async function uploadShardBlob(base, token, prefix, bytes) {
     form.append('file', new Blob([bytes], { type: 'application/octet-stream' }), 'shard.enc');
     const res = await fetch(base.replace(/\/+$/, '') + '/api/v1/' + prefix + '/upload', {
         method: 'POST',
+        redirect: 'error',
         headers: { Accept: 'application/json', Authorization: 'Bearer ' + token },
         body: form,
     });
@@ -83,6 +86,8 @@ export async function uploadShardBlob(base, token, prefix, bytes) {
 /** Download one shard blob's opaque ciphertext bytes → Uint8Array. */
 export async function rawShardBlob(base, token, prefix, ref) {
     const res = await fetch(base.replace(/\/+$/, '') + '/api/v1/' + prefix + '/raw/' + encodeURIComponent(ref), {
+        cache: 'no-store',
+        redirect: 'error',
         headers: { Authorization: 'Bearer ' + token },
     });
     if (! res.ok) { const e = new Error('shard fetch failed'); e.status = res.status; throw e; }

@@ -21,7 +21,7 @@ class StoreHistoryTest extends TestCase
 
     private function save(User $user, string $ct, int $version): void
     {
-        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => $ct, 'version' => $version])->assertOk();
+        $this->actingAs($user)->putJson(route('module-store.save', 'notes'), ['ciphertext' => self::sealed($ct), 'version' => $version])->assertOk();
     }
 
     public function test_each_save_retains_the_previous_root_and_history_lists_them(): void
@@ -44,7 +44,7 @@ class StoreHistoryTest extends TestCase
 
         $this->actingAs($user)->getJson(route('module-store.history.version', ['module' => 'notes', 'version' => 1]))
             ->assertOk()
-            ->assertJson(['version' => 1, 'ciphertext' => 'original']);
+            ->assertJson(['version' => 1, 'ciphertext' => self::sealed('original')]);
     }
 
     public function test_every_persisted_version_has_an_atomic_history_snapshot(): void

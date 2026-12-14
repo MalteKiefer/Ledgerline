@@ -29,12 +29,12 @@ class VaultLifecycleApiTest extends TestCase
     private function vaultBody(): array
     {
         return [
-            'salt' => str_repeat('a', 24),
+            'salt' => base64_encode(random_bytes(16)),
             'kdf_ops' => 4,
             'kdf_mem' => 268435456,
-            'wrapped_vault_key' => str_repeat('b', 80),
+            'wrapped_vault_key' => str_repeat('b', 64),
             'wrap_nonce' => str_repeat('c', 32),
-            'wrapped_vault_key_recovery' => str_repeat('d', 80),
+            'wrapped_vault_key_recovery' => str_repeat('d', 64),
             'recovery_nonce' => str_repeat('e', 32),
         ];
     }
@@ -53,6 +53,7 @@ class VaultLifecycleApiTest extends TestCase
         $this->postJson('/api/v1/vault', $this->vaultBody(), $h)->assertStatus(409);
 
         $version = $this->getJson('/api/v1/vault', $h)->assertOk()->json('version');
+        $this->assertIsInt($version);
 
         // Rotate with the current version → new version.
         $this->putJson('/api/v1/vault', $this->vaultBody() + ['expected_version' => $version], $h)
@@ -106,6 +107,7 @@ class VaultLifecycleApiTest extends TestCase
 
         $id = $this->postJson('/api/v1/device-pairings', [], $h)
             ->assertOk()->assertJsonStructure(['id', 'qr', 'expires_at'])->json('id');
+        $this->assertTrue(is_int($id) || is_string($id));
 
         $this->getJson('/api/v1/device-pairings/'.$id, $h)->assertOk()->assertJsonStructure(['status']);
         // (Owner-scoping — a foreign user gets 404 — is covered by

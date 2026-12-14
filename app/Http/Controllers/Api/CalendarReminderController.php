@@ -6,10 +6,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CalendarReminder;
+use App\Models\ModuleStore;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Opaque reminder registration for the zero-knowledge calendar. The client expands
@@ -29,17 +31,23 @@ class CalendarReminderController extends Controller
     {
         $user = $this->requireUser($request);
         $request->validate([
-            'reminders' => ['present', 'array', 'max:'.self::MAX],
-            'reminders.*.event_id' => ['required', 'string', 'max:64'],
-            'reminders.*.recurrence_id' => ['nullable', 'string', 'max:32'],
-            'reminders.*.remind_at' => ['required', 'date'],
+            'version' => ['required', 'integer', 'min:1'],
+            'reminders' => ['present', 'array', 'list', 'max:'.self::MAX],
+            'reminders.*' => ['array:remind_at'],
+            'reminders.*.remind_at' => ['required', 'date_format:Y-m-d\TH:i:00.000\Z', 'distinct'],
         ]);
 
         $now = Carbon::now();
         /** @var array<int, array<string, mixed>> $incoming */
         $incoming = (array) $request->input('reminders');
 
-        DB::transaction(function () use ($user, $incoming, $now): void {
+        $version = $request->integer('version');
+        DB::transaction(function () use ($user, $incoming, $now, $version): void {
+            // A stale tab must not restore a schedule after the owner opted out.
+            $calendar = ModuleStore::query()->where('user_id', $user->id)
+                ->where('module', 'calendar')->lockForUpdate()->first();
+            abort_if(! $calendar || (int) $calendar->version !== $version, 409);
+
             // Only future, undelivered rows are the client's to replace.
             CalendarReminder::query()
                 ->where('user_id', $user->id)
@@ -52,9 +60,8 @@ class CalendarReminderController extends Controller
                 if (! is_array($r)) {
                     continue;
                 }
-                $eid = $r['event_id'] ?? null;
                 $ra = $r['remind_at'] ?? null;
-                if (! is_string($eid) || ! is_string($ra)) {
+                if (! is_string($ra)) {
                     continue;
                 }
                 try {
@@ -65,11 +72,10 @@ class CalendarReminderController extends Controller
                 if ($at->lessThanOrEqualTo($now)) {
                     continue; // never register a fire time in the past
                 }
-                $rid = $r['recurrence_id'] ?? null;
                 $rows[] = [
                     'user_id' => $user->id,
-                    'event_id' => mb_substr($eid, 0, 64),
-                    'recurrence_id' => is_string($rid) ? mb_substr($rid, 0, 32) : null,
+                    'event_id' => (string) Str::uuid(),
+                    'recurrence_id' => null,
                     'remind_at' => $at,
                     'created_at' => $now,
                     'updated_at' => $now,

@@ -9,7 +9,7 @@ import { zkModule, bootStore } from '../shared/zk-module';
 import { newId } from '../shared/sealed-store';
 import { birthdayEvents, holidayEvents, yearsInRange, FEED_COLORS, FEED_ICONS } from '../shared/calendar-feeds';
 import { HOLIDAY_COUNTRIES } from '../shared/holidays';
-import { SCHOOL_COUNTRIES, SCHOOL_REGIONS, buildSchoolHolidayUrl } from '../shared/school-holidays';
+import { SCHOOL_COUNTRIES, SCHOOL_REGIONS, regionName } from '../shared/school-holidays';
 import { formatDate, saveBlobAs } from '../shared/dom';
 import { parseIcs, buildIcs } from '../shared/ical';
 import { postForm, apiRequest, jsonHeaders } from '../shared/api';
@@ -56,8 +56,10 @@ export default (labels = {}) => ({
         map: { calendars: 'calendars', events: 'events', settings: 'settings' },
         afterLoad: (self, ms) => self._ensureDefault(ms),
         onLock: (self) => {
+            self.schoolForm = { country: 'DE', region: '' };
+            self._subForm = { name: '', color: '#3b9fd6' };
             self._subRaw = []; self._contacts = []; self.editorOpen = false;
-            self.editing = null;
+            self.editing = null; self._form = BLANK_FORM(); self._calForm = null;
             self.selectedDay = null;
             self.calMgrOpen = false;
             self.bdayDetail = null;
@@ -133,7 +135,7 @@ export default (labels = {}) => ({
         this.view = calDefaultView();
         await this._initZk();
         if (this.state === 'ready') { this._startRemClock(); if (this.settings?.birthdays) this._loadContacts(); if (this.settings?.subscriptions?.length) this._loadSubscriptions(); this._loadSharedCalendars(); }
-        this.$watch('state', (s) => { if (s === 'ready') { this._startRemClock(); this._loadSharedCalendars(); } else this._stopRemClock(); });
+        this.$watch('state', (s) => { if (s === 'ready') { this._startRemClock(); if (this.settings?.birthdays) this._loadContacts(); this._loadSubscriptions(); this._loadSharedCalendars(); } else this._stopRemClock(); });
     },
 
     // ---- virtual feeds (birthdays + holidays) ----
@@ -185,13 +187,13 @@ export default (labels = {}) => ({
     // Each feed is an encrypted local snapshot. Refresh replaces only this feed.
     get subscriptions() { void this._mut; return this.settings?.subscriptions || []; },
     _loadSubscriptions() {
-        this._subRaw = this.subscriptions.flatMap(s => s.events.map(e => ({
+        this._subRaw = this.subscriptions.flatMap(s => (s.events || []).map(e => ({
             ...e, id: `sub-${s.id}-${e.uid || e.start}-${(e.title || '').slice(0, 20)}`,
             calendarId: s.id, virtual: true, feed: 'subscription', reminders: [],
         })));
         this._mut++;
     },
-    async addSubscription(file, existing = null) {
+    async addSubscription(file, existing = null, form = this._subForm) {
         if (!file || this._subBusy) return;
         this._subBusy = true;
         const settings = this.settings;
@@ -205,8 +207,8 @@ export default (labels = {}) => ({
             if (existing) existing.events = events;
             else {
                 settings.subscriptions ||= [];
-                settings.subscriptions.push({ id: newId(), name: this._subForm.name.trim() || file.name, color: this._subForm.color, events });
-                this._subForm = { name: '', color: '#3b9fd6' };
+                settings.subscriptions.push({ id: newId(), name: form.name.trim() || file.name, color: form.color, events });
+                if (form === this._subForm) this._subForm = { name: '', color: '#3b9fd6' };
             }
             this._loadSubscriptions();
             this._save();
@@ -224,12 +226,13 @@ export default (labels = {}) => ({
         if (s) { s.color = color; this._mut++; this._save(); }
     },
     schoolRegions() { void this._mut; return SCHOOL_REGIONS[this.schoolForm.country] || []; },
-    addSchoolHolidays() {
-        const f = this.schoolForm;
-        if (!f.region) return;
-        const y = new Date().getFullYear();
-        const url = buildSchoolHolidayUrl(f.country, f.region, y, y + 2);
-        window.open(url, '_blank', 'noopener,noreferrer');
+    addSchoolHolidays(file) {
+        const { country, region } = this.schoolForm;
+        if (!region) return;
+        return this.addSubscription(file, null, {
+            name: this.labels.schoolLabel + ' ' + regionName(country, region),
+            color: '#e2915a',
+        });
     },
     renameSubscription(id, name) {
         const s = (this.settings.subscriptions || []).find((x) => x.id === id);
@@ -670,18 +673,46 @@ export default (labels = {}) => ({
         clearTimeout(this._remSyncTimer);
         this._remSyncTimer = setTimeout(() => this._syncReminders(), 1_500);
     },
-    async _syncReminders() {
+    pushBusy: false,
+    pushSaveFailed: false,
+    retryPush() {
+        return this.pushSaveFailed ? this.togglePushReminders() : this._syncReminders(true);
+    },
+    pushError: false,
+    async togglePushReminders() {
+        if (this.pushBusy || this.state !== 'ready') return;
+        this.pushBusy = true;
+        this.pushSaveFailed = false;
+        clearTimeout(this._remSyncTimer);
+        const previous = !!this.settings.pushReminders;
         try {
-            const now = Date.now();
-            const horizon = now + 60 * 86_400_000; // 60 days
-            const list = collectReminders(this.events, now, horizon).map((r) => ({
-                event_id: crypto.randomUUID(),
-                remind_at: new Date(r.fireMs).toISOString(),
-            }));
-            await postForm(this.labels.remindersUrl || '/calendar/reminders', { reminders: list }, 'PUT');
-        } catch { /* best-effort; local scheduler still covers the open tab */ }
+            this.settings.pushReminders = !previous;
+            this._mut++;
+            if (!await this._store().flush()) {
+                this.settings.pushReminders = previous;
+                this.pushSaveFailed = true;
+                this.pushError = true;
+                return;
+            }
+            await this._syncReminders(true);
+        } finally { this.pushBusy = false; }
+    },
+    async _syncReminders(clearIfDisabled = false) {
+        if (this.state !== 'ready') return;
+        const store = this._store();
+        if (store._chain && !await store._chain) { this.pushError = true; return; }
+        if (this.state !== 'ready' || (!this.settings?.pushReminders && !clearIfDisabled)) return;
+        const now = Date.now();
+        const times = new Set(collectReminders(this.settings.pushReminders ? this.events : [], now, now + 60 * 86_400_000)
+            .map(r => new Date(Math.ceil(r.fireMs / 60000) * 60000).toISOString()));
+        const reminders = [...times].sort().slice(0, 2000).map(remind_at => ({ remind_at }));
+        try {
+            await postForm(this.labels.remindersUrl || '/calendar/reminders', { version: store.version, reminders }, 'PUT');
+            this.pushError = false;
+        } catch { this.pushError = true; }
     },
     _stopRemClock() {
+        clearTimeout(this._remSyncTimer);
         if (this._remClock) { clearInterval(this._remClock); this._remClock = null; }
     },
     _scanReminders() {
@@ -693,10 +724,7 @@ export default (labels = {}) => ({
             if (this._firedReminders.has(r.key)) continue;
             this._firedReminders.add(r.key);
             try {
-                new Notification(r.title || (this.labels.untitled || 'Event'), {
-                    body: this.fmtDay(r.start.slice(0, 10)),
-                    tag: r.key,
-                });
+                new Notification(this.labels.reminders || 'Calendar reminder');
             } catch { /* notifications unavailable */ }
         }
     },
@@ -749,7 +777,7 @@ export default (labels = {}) => ({
 
     closeBdayDetail() { this.bdayDetail = null; },
     openContact(contactId) {
-        if (contactId && this.labels.contactsUrl) window.location = `${this.labels.contactsUrl}?c=${encodeURIComponent(contactId)}`;
+        if (contactId && this.labels.contactsUrl) window.location = `${this.labels.contactsUrl}#c=${encodeURIComponent(contactId)}`;
     },
     bdayKindText(ev) { return ev ? ((this.labels.kind || {})[ev.kind] || '') : ''; },
     // Age line: "Turns X" for a birthday, "X years" for an anniversary.

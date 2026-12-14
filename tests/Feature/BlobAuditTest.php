@@ -8,7 +8,6 @@ use App\Models\BlobAuditLog;
 use App\Models\GalleryBlob;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -31,7 +30,7 @@ class BlobAuditTest extends TestCase
     {
         $user = User::factory()->create();
         $this->actingAs($user)
-            ->post(route('gallery.upload'), ['file' => UploadedFile::fake()->create('enc.bin', 8)])
+            ->post(route('gallery.upload'), ['file' => self::sealedUpload(8)])
             ->assertCreated();
 
         $row = BlobAuditLog::where('action', 'create')->where('module', 'gallery')->first();
@@ -89,7 +88,7 @@ class BlobAuditTest extends TestCase
         GalleryBlob::create(['blob' => $blob, 'user_id' => $user->id, 'size' => 10, 'created_at' => now()]);
 
         $this->actingAs($user)
-            ->putJson(route('gallery.store.save'), ['ciphertext' => 'sealed-root', 'version' => 0, 'shards' => [$blob]])
+            ->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('sealed-root'), 'version' => 0, 'shards' => [$blob]])
             ->assertOk();
 
         $row = BlobAuditLog::where('action', 'root_write')->where('module', 'gallery')->first();
@@ -107,7 +106,7 @@ class BlobAuditTest extends TestCase
         $ghost = (string) Str::uuid();
 
         $this->actingAs($user)
-            ->putJson(route('gallery.store.save'), ['ciphertext' => 'x', 'version' => 0, 'shards' => [$ghost]])
+            ->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('x'), 'version' => 0, 'shards' => [$ghost]])
             ->assertStatus(422);
 
         $row = BlobAuditLog::where('action', 'root_reject')->where('module', 'gallery')->first();
@@ -121,7 +120,7 @@ class BlobAuditTest extends TestCase
     {
         $user = User::factory()->create();
         $this->actingAs($user)
-            ->post(route('gallery.upload'), ['file' => UploadedFile::fake()->create('enc.bin', 8)])
+            ->post(route('gallery.upload'), ['file' => self::sealedUpload(8)])
             ->assertCreated();
 
         // The only content-derived field is a hex sha256 — never the bytes themselves.

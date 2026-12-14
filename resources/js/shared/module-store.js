@@ -1,3 +1,4 @@
+import { readRoot } from './store-scope.js';
 // Per-module sealed store (Store v3 split). Each module (notes/todos/bookmarks/
 // contacts/invoices/passwords/health/sharing) gets its own opaque sealed row at
 // GET/PUT /store/<module>, so a mutation in one module never re-seals the others.
@@ -75,8 +76,8 @@ export function makeStore(module, blankFn) {
                 if (!r.ok) throw new Error('module store unavailable: ' + module);
                 return r.json();
             });
-            if (!d || !Number.isInteger(d.version) || (!d.ciphertext && d.version !== 0)) throw new Error('Invalid sealed module response');
-            const data = d.ciphertext ? window.Vault.openManifest(d.ciphertext) : this._blank();
+            if (!d || !Number.isSafeInteger(d.version) || d.version < 0 || (!d.ciphertext && d.version !== 0)) throw new Error('Invalid sealed module response');
+            const data = d.ciphertext ? readRoot('module/' + module, window.Vault.openManifest(d.ciphertext)) : this._blank();
             return { version: d.version ?? 0, data: this._ensureShape(data) };
         },
 
@@ -103,9 +104,11 @@ export function makeStore(module, blankFn) {
         // before acting (e.g. invoice numbering must see invoices issued elsewhere to
         // avoid a duplicate number). Best-effort: offline keeps the in-memory copy.
         async refresh() {
+            const generation = this._generation;
             if (! this.loaded) return;
             try {
                 const server = await this._fetchManifest();
+                if (generation !== this._generation) return false;
                 const merged = mergeManifest(this._base ?? server.data, this.data, server.data);
                 applyInPlace(this.data, merged);
                 if (this._afterRebase) this._afterRebase();
@@ -154,16 +157,19 @@ export function makeStore(module, blankFn) {
                     // in the body). Advancing _base past what we actually sent would hide
                     // those mid-flight records from the next 409 delta and drop them.
                     const sent = jsonClone(this.data);
-                    const body = JSON.stringify({ ciphertext: window.Vault.sealManifest(sent), version: this.version });
+                    const body = JSON.stringify({ ciphertext: window.Vault.sealManifest({ scope: 'module/' + module, data: sent }), version: this.version });
                     const res = await fetch('/store/' + module, { method: 'PUT', headers: jsonHeaders(), body });
                     if (generation !== this._generation) return false;
                     if (res.ok) {
-                        this.version = (await res.json()).version ?? this.version + 1;
+                        const result = await res.json();
+                        if (generation !== this._generation) return false;
+                        this.version = result.version ?? this.version + 1;
                         this._base = sent;
                         ok = true;
                     } else if (res.status === 409) {
                         conflicts++;
                         const server = await this._fetchManifest();
+                        if (generation !== this._generation) return false;
                         // Rebase our delta onto the winning manifest, then retry at
                         // the winning version. Apply in place so bound refs stay live.
                         const merged = mergeManifest(this._base ?? server.data, this.data, server.data);
@@ -182,7 +188,7 @@ export function makeStore(module, blankFn) {
                 return true;
             } catch (e) {
                 // Never swallow silently — a failed flush means an unpersisted change.
-                console.error('[store] flush failed for module:', module, e);
+                console.error('[store] flush failed for module:', module);
                 if (this._onError) this._onError();
                 return false;
             }
@@ -204,6 +210,7 @@ export const MODULE_BLANKS = {
     sharing: () => ({ v: 3, knownFingerprints: {} }),
     explore: () => ({ v: 3, tracks: [], couplings: {}, settings: { couplingTimeToleranceS: 3600, couplingDistanceToleranceM: 100 } }),
     mailkeys: () => ({ v: 3, keys: [] }),
+    mailstate: () => ({ v: 3, read: [] }),
     calendar: () => ({ v: 3, calendars: [], events: [], settings: { birthdays: false, holidays: false } }),
 };
 

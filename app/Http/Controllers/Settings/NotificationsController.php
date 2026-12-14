@@ -14,7 +14,6 @@ use App\Support\KeepBlankSecrets;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 /**
@@ -92,7 +91,7 @@ class NotificationsController extends Controller
         try {
             $notifier->test($channel);
         } catch (\Throwable $e) {
-            return back()->with('error', __('flash.notify_test_failed', ['error' => Str::limit($e->getMessage(), 200)]));
+            return back()->with('error', __('flash.notify_test_failed', ['error' => class_basename($e)]));
         }
 
         return back()->with('status', __('flash.notify_test_sent'));

@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use App\Support\BlobAudit;
 use App\Support\BlobStore;
+use App\Support\SealedStream;
 use Aws\S3\S3Client;
 use Carbon\Carbon;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -310,6 +311,10 @@ abstract class BlobStoreController extends Controller
         $incoming = (int) $request->file('file')->getSize();
         abort_if($this->quotaExceeded($uid, $incoming), 413, __('files.quota_exceeded'));
 
+        $file = $request->file('file');
+        abort_unless(in_array($file->getClientOriginalName(), ['blob.enc', 'shard.enc', 'blob'], true)
+            && SealedStream::valid($file), 422);
+
         $id = (string) Str::uuid();
         $prefix = $this->module();
         // Fail loudly on a failed/short storage write instead of recording a
@@ -381,7 +386,10 @@ abstract class BlobStoreController extends Controller
         ]);
         $s = $this->chunkSession($request);
         $part = $request->integer('part');
-        $body = fopen($request->file('chunk')->getRealPath(), 'rb');
+        $chunk = $request->file('chunk');
+        abort_unless($chunk->getClientOriginalName() === 'chunk'
+            && ($part !== 1 || SealedStream::valid($chunk, true)), 422);
+        $body = fopen($chunk->getRealPath(), 'rb');
         abort_if($body === false, 500, __('files.upload_failed'));
         try {
             $res = $this->s3()->uploadPart([
@@ -422,6 +430,7 @@ abstract class BlobStoreController extends Controller
             ->map(fn (array $p): array => ['PartNumber' => (int) $p['part'], 'ETag' => $p['etag']])
             ->sortBy('PartNumber')->all();
 
+        abort_unless(array_column($parts, 'PartNumber') === range(1, count($parts)), 422);
         $this->s3()->completeMultipartUpload([
             'Bucket' => $this->bucket(), 'Key' => $s['key'], 'UploadId' => $s['uploadId'],
             'MultipartUpload' => ['Parts' => array_values($parts)],

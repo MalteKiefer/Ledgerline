@@ -30,7 +30,6 @@ use App\Http\Controllers\LocaleController;
 use App\Http\Controllers\MailBlobController;
 use App\Http\Controllers\MailEnvelopeController;
 use App\Http\Controllers\MailMessageController;
-use App\Http\Controllers\MailSeenController;
 use App\Http\Controllers\MailTrashController;
 use App\Http\Controllers\ModuleStoreController;
 use App\Http\Controllers\NoteBlobController;
@@ -150,7 +149,6 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/mail/messages', [MailMessageController::class, 'index'])->middleware(['throttle:1200,1', 'module:mail'])->name('api.mail.messages.index');
         Route::post('/mail/messages/trash', [MailTrashController::class, 'trash'])->middleware(['throttle:60,1', 'module:mail'])->name('api.mail.messages.trash');
         Route::post('/mail/messages/restore', [MailTrashController::class, 'restore'])->middleware(['throttle:60,1', 'module:mail'])->name('api.mail.messages.restore');
-        Route::post('/mail/messages/seen', [MailSeenController::class, 'update'])->middleware(['throttle:120,1', 'module:mail'])->name('api.mail.messages.seen');
         Route::post('/mail/messages/{message}/envelope', MailEnvelopeController::class)->middleware(['throttle:6000,1', 'module:mail'])->name('api.mail.messages.envelope');
         Route::get('/mail/raw/{blob}', [MailBlobController::class, 'raw'])->middleware(['throttle:600,1', 'module:mail'])->name('api.mail.raw');
 

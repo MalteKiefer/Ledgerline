@@ -9,7 +9,6 @@ use App\Models\ErrorEvent;
 use App\Services\Notifications\ChannelNotifier;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Str;
 
 /**
  * Notifies the configured channels when new server errors have been recorded
@@ -51,7 +50,7 @@ class AlertErrors extends Command
         $channels = $this->channels();
         if ($channels !== []) {
             $top = $fresh->take(5)
-                ->map(fn (ErrorEvent $e): string => '• '.class_basename($e->exception).': '.Str::limit($e->message, 120))
+                ->map(fn (ErrorEvent $e): string => '• '.class_basename($e->exception).' (#'.$e->id.')')
                 ->implode("\n");
             // send() swallows per-channel failures internally; only mark the
             // signatures alerted once we have attempted delivery to a channel.
