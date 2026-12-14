@@ -14,6 +14,8 @@ use Illuminate\Support\Str;
 
 final class ExpireAccountTransfers extends Command
 {
+    private const BATCH_SIZE = 100;
+
     protected $signature = 'account-transfer:expire';
 
     protected $description = 'Reclaim expired encrypted staging objects and transfer receipts';
@@ -37,28 +39,55 @@ final class ExpireAccountTransfers extends Command
 
     private function expire(string $id): void
     {
-        DB::transaction(function () use ($id): void {
+        while ($this->reclaimBatch($id)) {
+            // Commit each batch before locking the next one.
+        }
+    }
+
+    private function reclaimBatch(string $id): bool
+    {
+        return DB::transaction(function () use ($id): bool {
             $run = AccountTransferRun::query()->whereKey($id)->where('expires_at', '<', now())->lockForUpdate()->first();
             if ($run === null) {
-                return;
+                return false;
             }
-            if ($run->completed_at === null) {
-                $disk = BlobStore::disk();
-                foreach (AccountTransferObject::query()->where('run_id', $id)->get() as $object) {
-                    if (! Str::isUuid($object->blob)) {
+
+            $objects = AccountTransferObject::query()->where('run_id', $id);
+            if ($run->completed_at !== null) {
+                $run->delete();
+
+                return false;
+            }
+
+            $batch = (clone $objects)->orderBy('blob')->limit(self::BATCH_SIZE)->get();
+            if ($batch->isEmpty()) {
+                $run->delete();
+
+                return false;
+            }
+
+            $paths = [];
+            foreach ($batch->groupBy('module') as $module => $group) {
+                $blobs = $group->pluck('blob')->all();
+                $ledger = BlobRegistry::model($module);
+                if ($ledger::query()->whereIn('blob', $blobs)->exists()) {
+                    throw new \RuntimeException('An expired transfer object has an ownership record.');
+                }
+                foreach ($blobs as $blob) {
+                    if (! Str::isUuid($blob)) {
                         throw new \RuntimeException('Invalid transfer object id.');
                     }
-                    $ledger = BlobRegistry::model($object->module);
-                    if ($ledger::query()->where('blob', $object->blob)->exists()) {
-                        throw new \RuntimeException('An expired transfer object has an ownership record.');
-                    }
-                    $path = BlobRegistry::prefix($object->module).'/'.$object->blob;
-                    if ($disk->exists($path) && ! $disk->delete($path)) {
-                        throw new \RuntimeException('The staging object could not be reclaimed.');
-                    }
+                    $paths[] = BlobRegistry::prefix($module).'/'.$blob;
                 }
             }
-            $run->delete();
+            if (! BlobStore::disk()->delete($paths)) {
+                throw new \RuntimeException('The staging objects could not be reclaimed.');
+            }
+            // Delete is idempotent on a missing object. A failed storage batch
+            // keeps its reservations and can retry even after a partial unlink.
+            $objects->whereIn('blob', $batch->pluck('blob'))->delete();
+
+            return true;
         });
     }
 }

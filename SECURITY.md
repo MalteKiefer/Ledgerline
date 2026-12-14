@@ -137,7 +137,9 @@ confirms publication of those roots, ownership records and archived mail in one
 transaction in an empty destination. Unpublished ciphertext is inaccessible
 through normal object routes. Only one physical staging allocation per account
 is permitted. The expiry command reclaims abandoned objects before another
-run can start. Finished receipts expire separately from their owned objects.
+run can start. Each cleanup batch checks that its objects are still unowned
+and commits separately, so a failed batch keeps its reservations for retry.
+Finished receipts expire separately from their owned objects.
 Secret fields in the transfer forms stay out of native browser submissions.
 After account deletion, the general orphan sweeps reclaim any remaining
 unowned staging bytes after their configured grace period. Source data stays

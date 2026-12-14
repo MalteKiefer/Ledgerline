@@ -3,6 +3,8 @@
 ## Unreleased
 
 * Exclude temporary account transfer leases from database backup artifacts.
+* Reclaim expired transfer objects in bounded batches that can resume after
+  an object storage failure.
 
 * Prepare the 3.0.0 application and extension version. Device clients must
   follow OpenAPI for sensitive account operations and versioned shares.
