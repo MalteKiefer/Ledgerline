@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Load the PHP 8.5 rules once in the Rector quality report.
+
 * Guard gallery cleanup with the committed index version. Older clients must
   refresh before cleanup. Large or incomplete lists never trigger partial cleanup.
 * Verify mirror inventories and retain complete archive generations. Monitor
