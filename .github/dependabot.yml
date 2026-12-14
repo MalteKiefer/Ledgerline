@@ -28,7 +28,7 @@ updates:
     labels: ["docker"]
   - package-ecosystem: composer
     directory: "/"
-    target-branch: "codex/zero-knowledge-v1.539.79"
+    target-branch: "codex/zk-maintenance"
     schedule:
       interval: weekly
     groups:
@@ -37,7 +37,7 @@ updates:
     labels: ["dependencies"]
   - package-ecosystem: npm
     directory: "/"
-    target-branch: "codex/zero-knowledge-v1.539.79"
+    target-branch: "codex/zk-maintenance"
     schedule:
       interval: weekly
     groups:
@@ -46,13 +46,13 @@ updates:
     labels: ["dependencies"]
   - package-ecosystem: github-actions
     directory: "/"
-    target-branch: "codex/zero-knowledge-v1.539.79"
+    target-branch: "codex/zk-maintenance"
     schedule:
       interval: weekly
     labels: ["ci"]
   - package-ecosystem: docker
     directory: "/"
-    target-branch: "codex/zero-knowledge-v1.539.79"
+    target-branch: "codex/zk-maintenance"
     schedule:
       interval: weekly
     labels: ["docker"]

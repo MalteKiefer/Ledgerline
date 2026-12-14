@@ -12,6 +12,7 @@ use App\Modules\Finance\Application\DTOs\Quotes\InvoiceDraftTarget;
 use App\Modules\Finance\Application\DTOs\Quotes\QuoteDraftData;
 use App\Modules\Finance\Application\DTOs\Quotes\QuoteLineData;
 use App\Modules\Finance\Application\DTOs\Quotes\QuoteRevisionRef;
+use App\Modules\Finance\Application\Ports\Clock;
 use App\Modules\Finance\Application\Ports\DocumentRenderer;
 use App\Modules\Finance\Application\Ports\Quotes\QuoteMailer;
 use App\Modules\Finance\Application\Ports\Quotes\QuoteOperationRepository;
@@ -19,6 +20,7 @@ use App\Modules\Finance\Application\Ports\Quotes\QuoteRepository;
 use App\Modules\Finance\Application\Ports\Quotes\QuoteToInvoicePort;
 use App\Modules\Finance\Domain\Quotes\Exception\InvalidQuoteAction;
 use App\Modules\Finance\Infrastructure\Compatibility\LegacyInvoiceDraftAdapter;
+use DateTimeImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -445,8 +447,15 @@ final class QuoteApiTest extends TestCase
         $this->assertSame(1, DB::table('finance_quote_deliveries')->count());
     }
 
+    private function useValidQuoteDate(): void
+    {
+        // Published fixtures are valid from August 28 through September 27.
+        $this->mock(Clock::class)->shouldReceive('now')->andReturn(new DateTimeImmutable('2026-09-01T12:00:00Z'));
+    }
+
     public function test_every_quote_mutation_has_a_successful_http_path(): void
     {
+        $this->useValidQuoteDate();
         [$owner, $token] = $this->ownerAndToken();
 
         $updated = $this->createQuote($owner, 'Update');
@@ -542,6 +551,7 @@ final class QuoteApiTest extends TestCase
 
     public function test_container_bound_legacy_adapter_converts_an_accepted_quote_through_the_api(): void
     {
+        $this->useValidQuoteDate();
         $this->assertInstanceOf(LegacyInvoiceDraftAdapter::class, app(QuoteToInvoicePort::class));
 
         [$owner, $token] = $this->ownerAndToken();

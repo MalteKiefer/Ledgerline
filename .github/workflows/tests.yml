@@ -21,6 +21,17 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
+        env:
+          POSTGRES_DB: finance_tests
+          POSTGRES_PASSWORD: ${{ github.run_id }}
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d finance_tests"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     defaults:
       run:
         working-directory: backend
@@ -34,10 +45,7 @@ jobs:
         with:
           php-version: "8.5"
           coverage: none
-          # Mirrors the runtime image (see Dockerfile) so a test exercises the
-          # same extension set production has. Tests run on sqlite in-memory
-          # (phpunit.xml), so no database service is needed.
-          extensions: bcmath, dom, exif, fileinfo, gd, imagick, intl, mbstring, pdo_sqlite, sodium, sqlite3, zip
+          extensions: bcmath, dom, exif, fileinfo, gd, imagick, intl, mbstring, pdo_pgsql, pdo_sqlite, sodium, sqlite3, zip
 
       # The suite shells out to the same binaries the runtime image ships
       # (see Dockerfile). Without them those tests fail on a bare runner
@@ -53,8 +61,22 @@ jobs:
       - name: Composer install
         run: composer install --no-interaction --no-progress --prefer-dist
 
-      - name: PHPUnit
-        run: vendor/bin/phpunit
+      - name: PHPUnit with isolated PostgreSQL concurrency tests
+        env:
+          FINANCE_TEST_PGSQL_URL: postgresql://postgres:${{ github.run_id }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/finance_tests
+        run: vendor/bin/phpunit --fail-on-skipped --exclude-filter test_postgresql_unique_conflict_path_reloads_the_existing_reservation_when_enabled
+
+      # This test requires PostgreSQL as the default connection, not a second connection.
+      - name: PostgreSQL quote reservation conflict
+        env:
+          FINANCE_QUOTE_PG_CONFLICT_TEST: "1"
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: ${{ job.services.postgres.ports['5432'] }}
+          DB_DATABASE: finance_tests
+          DB_USERNAME: postgres
+          DB_PASSWORD: ${{ github.run_id }}
+        run: vendor/bin/phpunit --fail-on-empty-test-suite --fail-on-skipped --filter test_postgresql_unique_conflict_path_reloads_the_existing_reservation_when_enabled
 
       - name: Pint (code style, blocking)
         run: vendor/bin/pint --test
