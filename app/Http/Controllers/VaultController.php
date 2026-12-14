@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Models\AuditLog;
 use App\Models\Vault;
 use App\Support\KeyMaterial;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -108,6 +109,8 @@ class VaultController extends Controller
         if ($next === null) {
             return response()->json(['error' => 'version_conflict', 'version' => (int) ($vault->fresh()?->version ?? 0)], 409);
         }
+
+        AuditLog::record('vault.wrap_rotated', $vault);
 
         return response()->json(['configured' => true, 'version' => $next]);
     }

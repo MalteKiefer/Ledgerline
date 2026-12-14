@@ -28,8 +28,24 @@
                     @endunless
                 </div>
             @empty
-                <p class="px-4 py-3 text-sm text-gray-500 dark:text-gray-400">{{ __('account.sessions_none') }}</p>
+                <p class="px-4 py-3 text-sm text-gray-500 dark:text-gray-400">{{ __(config('session.driver') === 'database' ? 'account.sessions_none' : 'account.sessions_unlisted') }}</p>
             @endforelse
         </div>
+
+        <form class="ll-card mt-5" method="POST" action="{{ route('account.devices.revoke-others') }}" id="lost-device">
+            @csrf
+            @method('DELETE')
+            <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('account.device_lost') }}</h2>
+            <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ __('account.device_loss_hint') }}</p>
+            <label class="mt-4 block text-sm font-medium" for="current_password">{{ __('account.account_password') }}</label>
+            <div class="mt-2 flex flex-wrap gap-3">
+                <input type="password" id="current_password" name="current_password" autocomplete="current-password" required
+                    class="w-full rounded-xl border-gray-300 text-sm focus:border-accent focus:ring-accent sm:max-w-xs dark:border-gray-600 dark:bg-gray-800">
+                <x-button type="submit" variant="danger">{{ __('account.devices_revoke_others') }}</x-button>
+            </div>
+            @error('current_password')
+                <x-alert variant="warning" class="mt-3">{{ $message }}</x-alert>
+            @enderror
+        </form>
     </div>
 </x-layouts.app>

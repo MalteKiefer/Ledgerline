@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Jobs\CloudHeartbeat;
 use App\Services\Ops\SystemStatus;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -28,27 +29,31 @@ class MetricsController extends Controller
         $s = $status->snapshot();
 
         $lines = [];
-        $gauge = function (string $name, string $help, int|float $value, array $labels = []) use (&$lines): void {
-            $lines[] = "# HELP {$name} {$help}";
-            $lines[] = "# TYPE {$name} gauge";
-            $label = '';
-            if ($labels !== []) {
-                $parts = [];
-                foreach ($labels as $k => $v) {
-                    $value = is_scalar($v) ? (string) $v : '';
-                    $parts[] = $k.'="'.str_replace(['\\', '"'], ['\\\\', '\\"'], $value).'"';
-                }
-                $label = '{'.implode(',', $parts).'}';
+        $declared = [];
+        $gauge = function (string $name, string $help, int|float $value, array $labels = []) use (&$lines, &$declared): void {
+            if (! isset($declared[$name])) {
+                $lines[] = "# HELP {$name} {$help}";
+                $lines[] = "# TYPE {$name} gauge";
+                $declared[$name] = true;
             }
-            $lines[] = "{$name}{$label} {$value}";
+            $parts = [];
+            foreach ($labels as $key => $label) {
+                $text = is_scalar($label) ? (string) $label : '';
+                $parts[] = $key.'="'.strtr($text, ['\\' => '\\\\', '"' => '\\"', "\n" => '\n']).'"';
+            }
+            $suffix = $parts === [] ? '' : '{'.implode(',', $parts).'}';
+            $lines[] = "{$name}{$suffix} {$value}";
         };
 
         $ts = fn (?string $iso): int => $iso ? CarbonImmutable::parse($iso)->getTimestamp() : 0;
 
         $gauge('ledgerline_up', 'Application serving.', 1);
-        $lines[] = '# HELP ledgerline_build_info Build version.';
-        $lines[] = '# TYPE ledgerline_build_info gauge';
-        $lines[] = 'ledgerline_build_info{version="'.$s['version'].'"} 1';
+        $gauge('ledgerline_build_info', 'Build version.', 1, ['version' => $s['version']]);
+        if (laravel_cloud() && app()->isProduction()) {
+            foreach (CloudHeartbeat::status() as $role => $ok) {
+                $gauge('ledgerline_heartbeat_ok', 'Heartbeat received within three minutes.', (int) $ok, ['role' => $role]);
+            }
+        }
 
         foreach ($s['storage'] as $module => $bytes) {
             if ($module === 'total') {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Http\UploadedFile;
 use Tests\Concerns\InteractsWithTeams;
@@ -11,6 +12,19 @@ use Tests\Concerns\InteractsWithTeams;
 abstract class TestCase extends BaseTestCase
 {
     use InteractsWithTeams;
+
+    // actingAs bypasses SessionGuard::login. Stamp the same fingerprint on a
+    // simulated login and avoid carrying Sanctum's guard across test requests.
+    public function be(Authenticatable $user, $guard = null)
+    {
+        $guard ??= 'web';
+        parent::be($user, $guard);
+        if ($guard === 'web' && $user->getAuthPassword()) {
+            $this->withSession(['password_hash_web' => auth('web')->hashPasswordForCookie($user->getAuthPassword())]);
+        }
+
+        return $this;
+    }
 
     protected static function sealed(string $value, bool $public = false): string
     {

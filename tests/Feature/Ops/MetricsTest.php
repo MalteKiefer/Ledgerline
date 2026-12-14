@@ -42,4 +42,16 @@ class MetricsTest extends TestCase
             ->assertSee('ledgerline_up 1', false)
             ->assertSee('ledgerline_storage_bytes', false);
     }
+
+    public function test_labelled_gauges_keep_numeric_values_and_only_declare_each_family_once(): void
+    {
+        config(['ops.metrics_token' => 'secret', 'app.version' => "v1\"\nexample"]);
+        $response = $this->withToken('secret')->get('/metrics')->assertOk();
+        $response->assertSee('ledgerline_storage_bytes{module="files"} 0', false)
+            ->assertSee('ledgerline_storage_bytes{module="gallery"} 0', false)
+            ->assertSee('ledgerline_build_info{version="v1\"\nexample"} 1', false)
+            ->assertDontSee('secret', false);
+        $this->assertSame(1, substr_count($response->getContent(), '# HELP ledgerline_storage_bytes '));
+        $this->assertSame(1, substr_count($response->getContent(), '# TYPE ledgerline_storage_bytes gauge'));
+    }
 }

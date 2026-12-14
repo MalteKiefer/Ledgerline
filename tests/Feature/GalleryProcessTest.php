@@ -20,7 +20,7 @@ class GalleryProcessTest extends TestCase
         $this->post(route('gallery.embed-text'))->assertRedirect(route('login'));
         $this->getJson('/api/v1/gallery/reverse')->assertUnauthorized();
         $this->getJson('/api/v1/maps/route')->assertUnauthorized();
-        $this->getJson('/maps/resolve')->assertRedirect(route('login'));
+        $this->getJson('/maps/resolve')->assertUnauthorized();
     }
 
     public function test_web_does_not_process_media_or_locations(): void

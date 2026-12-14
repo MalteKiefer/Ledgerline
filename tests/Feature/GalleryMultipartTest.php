@@ -65,6 +65,8 @@ class GalleryMultipartTest extends TestCase
             $parts[] = $this->post('/api/v1/gallery/upload/part', ['token' => $token, 'part' => $i + 1, 'chunk' => $chunk],
                 ['Accept' => 'application/json'])->assertOk()->json();
         }
+        // Switch back from the token guard to the original browser session.
+        $this->actingAs($owner, 'web');
         foreach ([[$parts[0]], [$parts[0], $parts[0]]] as $bad) {
             $this->postJson('/gallery/upload/complete', ['token' => $token, 'parts' => $bad])->assertUnprocessable();
         }
@@ -75,7 +77,7 @@ class GalleryMultipartTest extends TestCase
         $owner->forceFill(['gallery_quota_mb' => 9])->save();
         $this->postJson('/gallery/upload/complete', $payload)->assertCreated()->assertJsonPath('id', $id);
         $this->postJson('/api/v1/gallery/upload/complete', $payload)->assertCreated()->assertJsonPath('id', $id);
-        $this->postJson('/gallery/upload/abort', ['token' => $token])->assertOk();
+        $this->actingAs($owner, 'web')->postJson('/gallery/upload/abort', ['token' => $token])->assertOk();
         $this->assertDatabaseHas('gallery_blobs', ['blob' => $id, 'size' => self::SIZE, 'user_id' => $owner->id]);
         $this->assertSame(0, GalleryBlob::findOrFail($id)->created_at->minute);
         if (! $this->mock) {

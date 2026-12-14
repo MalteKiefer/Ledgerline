@@ -64,7 +64,15 @@ async function generate() {
         }
         records[name] = { root, blob, digest: digest(bytes) };
     }
-    return { vault, identity, wrapped, recovery, records };
+    const modules = {};
+    for (const module of input.modules) {
+        const data = { v: 3, marker: input.canary + module, value: randomBytes(64).toString('hex') };
+        modules[module] = {
+            root: Vault.sealManifest({ scope: 'module/' + module, data }),
+            digest: digest(canonicalJSON(data)),
+        };
+    }
+    return { vault, identity, wrapped, recovery, records, modules };
 }
 
 async function restore() {
@@ -98,6 +106,11 @@ async function restore() {
             assert.equal(await shardHash(JSON.parse(new TextDecoder().decode(bytes))), shard.hash);
         }
         results[name] = digest(bytes);
+    }
+    for (const [module, root] of Object.entries(input.modules)) {
+        const envelope = Vault.openManifest(root);
+        assert.throws(() => readRoot('module/explore', envelope));
+        results['module/' + module] = digest(canonicalJSON(readRoot('module/' + module, envelope)));
     }
     return results;
 }

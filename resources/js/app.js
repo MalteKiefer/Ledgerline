@@ -206,11 +206,38 @@ document.addEventListener('alpine:init', () => {
             };
             window.addEventListener('pageshow', check);
             document.addEventListener('visibilitychange', check);
+            // Do not keep idle server sessions alive. Recheck on return and
+            // during actual activity. A connectivity failure is not a revocation.
+            let checking = false, verified = Date.now();
+            const verifyAccess = async () => {
+                if (checking || this.locking || document.hidden || !navigator.onLine || !vault.unlocked()) return;
+                checking = true;
+                verified = Date.now();
+                const key = vault.vk;
+                let revoked = false;
+                try {
+                    const status = await vault.status();
+                    revoked = !status.configured || status.version !== vault.wrapVersion;
+                } catch (error) {
+                    revoked = error.status === 401;
+                } finally { checking = false; }
+                if (revoked && !this.locking && key === vault.vk) {
+                    // A revoked session must never flush to another login.
+                    this.locking = true;
+                    document.documentElement.hidden = true;
+                    vault.lock();
+                    window.location.reload();
+                }
+            };
+            window.addEventListener('online', verifyAccess);
+            window.addEventListener('pageshow', event => { if (event.persisted) void verifyAccess(); });
+            document.addEventListener('visibilitychange', verifyAccess);
             let last = 0;
             const onActivity = event => {
                 check();
                 if (event.isTrusted && !this.locking && !document.hidden && Date.now() - last > 5000) {
                     last = Date.now();
+                    if (last - verified > 60000) void verifyAccess();
                     vault.touch();
                 }
             };

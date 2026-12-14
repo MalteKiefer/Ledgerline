@@ -5,6 +5,7 @@ use App\Http\Middleware\PrivateSession;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\SetLocale;
 use App\Services\Ops\ErrorRecorder;
+use App\Services\Ops\PrivateLogManager;
 use App\Support\ApiAccessTrail;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -14,6 +15,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -32,7 +34,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(
-            append: [SetLocale::class, SecurityHeaders::class],
+            append: [SetLocale::class, SecurityHeaders::class, AuthenticateSession::class],
             replace: [StartSession::class => PrivateSession::class],
         );
 
@@ -60,17 +62,13 @@ $app = Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*'),
+            fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
 
         // The default reporter logs arbitrary messages, SQL bindings and stack arguments.
         $exceptions->report(function (Throwable $e): void {
             app(ErrorRecorder::class)->record($e);
-            Log::error('Server exception', [
-                'type' => $e::class,
-                'file' => basename($e->getFile()),
-                'line' => $e->getLine(),
-            ]);
+            Log::error('Server exception', ErrorRecorder::diagnostics($e));
         })->stop();
 
         // Never flash request bodies to the session. API and JSON requests do
@@ -113,6 +111,13 @@ $app = Application::configure(basePath: dirname(__DIR__))
             }
         });
     })->create();
+
+// Only local development can opt into raw diagnostics and the log mailer.
+$app->beforeBootstrapping(HandleExceptions::class, static function (Application $app): void {
+    if (laravel_cloud() || ! $app->environment('local')) {
+        $app->singleton('log', static fn (Application $app) => new PrivateLogManager($app));
+    }
+});
 
 // Cloud can register a second reporter that serializes exception messages,
 // request context and command input. Only send the sanitized events above.

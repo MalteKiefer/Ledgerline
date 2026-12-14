@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\User;
 use App\Models\Vault;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -107,6 +108,8 @@ class VaultTest extends TestCase
         // A second rotate still on version 0 (stale) is refused — no clobber.
         $this->actingAs($u)->putJson(route('vault.rotate'), $this->payload(false) + ['expected_version' => 0])
             ->assertStatus(409)->assertJson(['error' => 'version_conflict', 'version' => 1]);
+
+        $this->assertSame(1, AuditLog::query()->where('user_id', $u->id)->where('action', 'vault.wrap_rotated')->count());
     }
 
     public function test_a_vault_is_per_user_isolated(): void

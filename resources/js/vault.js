@@ -421,6 +421,7 @@ export const Vault = {
             await ready();
             if (ticket !== generation || epoch !== readLocal(LOCK_EVENT) || idle <= Date.now() ||
                 record.until <= Date.now() || key.length !== 32) { key.fill(0); return status; }
+            this.wrapVersion = status.version;
             this.mode = mode;
             this._epoch = epoch;
             this._until = record.until;
@@ -450,6 +451,7 @@ export const Vault = {
         if (ticket !== generation || epoch !== readLocal(LOCK_EVENT)) { key.fill(0); throw new Error('Vault locked'); }
         this.vk?.fill(0);
         this.vk = key;
+        this.wrapVersion = version;
         this.mode = mode;
         this._epoch = epoch;
         this._until = until;
@@ -504,6 +506,7 @@ export const Vault = {
         this._idKeys?.sk.fill(0);
         this._idKeys?.mlkemSeed.fill(0);
         this.vk = this._idKeys = this._idKeysPromise = null;
+        this.wrapVersion = null;
         this.mode = 'public';
     },
 

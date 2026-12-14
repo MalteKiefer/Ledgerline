@@ -6,7 +6,6 @@ namespace App\Console\Commands;
 
 use App\Models\AppSettings;
 use App\Models\BackupJob;
-use App\Models\BackupRun;
 use App\Services\Backup\BackupVerifier;
 use App\Services\Notifications\ChannelNotifier;
 use Illuminate\Console\Command;
@@ -20,7 +19,7 @@ use Illuminate\Support\Carbon;
  */
 class VerifyLatestBackup extends Command
 {
-    protected $signature = 'backups:verify';
+    protected $signature = 'backups:verify {--require-full : Require a complete encrypted archive batch from an active job}';
 
     protected $description = 'Verify the latest backup restores and alert on failure or staleness';
 
@@ -28,7 +27,12 @@ class VerifyLatestBackup extends Command
     {
         $failures = [];
 
-        foreach (BackupJob::all() as $job) {
+        $jobs = BackupJob::all();
+        $complete = false;
+        foreach ($jobs as $job) {
+            if ($job->enabled && ($stale = $this->stalenessMessage($job)) !== null) {
+                $failures[] = 'Backup #'.$job->id.': '.$stale;
+            }
             $latest = $job->runs()->where('status', '!=', 'running')->latest('id')->first();
             if ($latest === null) {
                 continue;
@@ -47,6 +51,10 @@ class VerifyLatestBackup extends Command
                     $failures[] = 'Backup #'.$job->id.': incomplete backup batch.';
                 }
                 $runs = $batch->all();
+                if ($job->enabled && $job->mode === 'archive' && $job->encrypt && $runs !== []
+                    && $batch->every(static fn ($run): bool => str_ends_with($run->filename ?? '', '.enc'))) {
+                    $complete = true;
+                }
             }
             foreach ($runs as $run) {
                 $result = $verifier->verify($run, $job->effectivePassphrase());
@@ -56,15 +64,21 @@ class VerifyLatestBackup extends Command
             }
         }
 
-        $stale = $this->stalenessMessage();
+        if ($this->option('require-full') && ! $complete) {
+            $failures[] = 'No complete encrypted archive batch from an enabled job.';
+        }
+        if ($jobs->isEmpty() && $failures === []) {
+            $this->warn(__('settings.backup_verify_none'));
 
-        if ($failures === [] && $stale === null) {
+            return self::SUCCESS;
+        }
+        if ($failures === []) {
             $this->info('Backups verified OK.');
 
             return self::SUCCESS;
         }
 
-        $body = trim(($stale ?? '')."\n".implode("\n", array_map(static fn (string $f): string => '• '.$f, $failures)));
+        $body = implode("\n", array_map(static fn (string $f): string => '• '.$f, $failures));
         $this->warn($body);
 
         $channels = $this->channels();
@@ -77,11 +91,11 @@ class VerifyLatestBackup extends Command
             );
         }
 
-        return $failures === [] ? self::SUCCESS : self::FAILURE;
+        return self::FAILURE;
     }
 
     /** A staleness message when the newest successful backup is too old, else null. */
-    private function stalenessMessage(): ?string
+    private function stalenessMessage(BackupJob $job): ?string
     {
         $staleHours = config('ops.backup_stale_hours', 48);
         $hours = is_numeric($staleHours) ? (int) $staleHours : 48;
@@ -89,7 +103,7 @@ class VerifyLatestBackup extends Command
             return null;
         }
 
-        $last = BackupRun::where('status', 'success')->max('finished_at');
+        $last = $job->runs()->where('status', 'success')->max('finished_at');
         if (! is_string($last) && ! $last instanceof \DateTimeInterface) {
             return __('settings.backup_verify_none');
         }

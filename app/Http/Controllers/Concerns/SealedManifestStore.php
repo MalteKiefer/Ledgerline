@@ -154,12 +154,16 @@ trait SealedManifestStore
     {
         $this->guardManifestRequest($request);
 
+        // Refuse unknown metadata without reflecting field names or values.
+        if (array_diff(array_keys($request->all()), ['ciphertext', 'version', 'shards']) !== []) {
+            return response()->json(['error' => 'invalid_manifest_fields'], 422);
+        }
+
         $request->validate([
             'ciphertext' => ['bail', 'required', 'string', 'max:'.$this->manifestMaxBytes(), SealedPayload::Root],
             'version' => ['required', 'integer', 'min:0'],
-            'shards' => ['sometimes', 'array', 'max:200000'],
+            'shards' => ['sometimes', 'array', 'list', 'max:200000'],
             'shards.*' => ['uuid'],
-            'counts' => ['missing'],
         ]);
 
         $auditModule = $this->manifestAuditModule($request);

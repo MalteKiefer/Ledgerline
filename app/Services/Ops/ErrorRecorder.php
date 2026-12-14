@@ -10,7 +10,6 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Session\TokenMismatchException;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
@@ -69,10 +68,10 @@ class ErrorRecorder
 
     private function store(Throwable $e): void
     {
-        $message = class_basename($e).' at '.basename($e->getFile()).':'.$e->getLine();
-        $fingerprint = sha1(implode('|', [$e::class, $e->getFile(), $e->getLine()]));
+        ['type' => $type, 'fingerprint' => $fingerprint] = self::diagnostics($e);
+        $file = $this->relative($e->getFile());
+        $message = class_basename($type).' at '.basename($file).':'.$e->getLine();
         $now = Carbon::now();
-        $context = $this->requestContext();
 
         $existing = ErrorEvent::where('fingerprint', $fingerprint)->first();
         if ($existing !== null) {
@@ -80,7 +79,7 @@ class ErrorRecorder
                 'count' => $existing->count + 1,
                 'last_seen_at' => $now,
                 'message' => $message,
-                'context' => $context,
+                'context' => null,
                 'resolved_at' => null,
             ]);
 
@@ -90,11 +89,11 @@ class ErrorRecorder
         ErrorEvent::create([
             'fingerprint' => $fingerprint,
             'level' => 'error',
-            'exception' => $e::class,
+            'exception' => $type,
             'message' => $message,
-            'file' => $this->relative($e->getFile()),
+            'file' => $file,
             'line' => $e->getLine(),
-            'context' => $context,
+            'context' => null,
             'trace' => null,
             'count' => 1,
             'first_seen_at' => $now,
@@ -102,34 +101,25 @@ class ErrorRecorder
         ]);
     }
 
-    /**
-     * Non-sensitive request context, when recording inside an HTTP request.
-     *
-     * @return array<string, mixed>
-     */
-    private function requestContext(): array
+    /** @return array{type: string, fingerprint: string} */
+    public static function diagnostics(Throwable $e): array
     {
-        if (! app()->bound('request') || app()->runningInConsole()) {
-            return [];
-        }
-
-        try {
-            $request = request();
-
-            return array_filter([
-                'method' => $request->method(),
-                'path' => $request->route()?->uri(),
-                'user_id' => Auth::id(),
-            ], fn ($v) => $v !== null);
-        } catch (Throwable) {
-            return [];
-        }
+        // PHP embeds a full path and a NUL in anonymous class names.
+        return [
+            'type' => str_contains($e::class, "\0") ? 'AnonymousException' : $e::class,
+            'fingerprint' => sha1(implode('|', [$e::class, $e->getFile(), $e->getLine()])),
+        ];
     }
 
     private function relative(string $path): string
     {
         $root = base_path().DIRECTORY_SEPARATOR;
+        if (! str_starts_with($path, $root)) {
+            return '[external]';
+        }
+        $relative = substr($path, strlen($root));
 
-        return str_starts_with($path, $root) ? substr($path, strlen($root)) : basename($path);
+        return preg_match('~\A(?:app|bootstrap|config|routes|vendor|tests)/[a-zA-Z0-9_./-]+\.php\z~', $relative)
+            ? $relative : '[generated]';
     }
 }

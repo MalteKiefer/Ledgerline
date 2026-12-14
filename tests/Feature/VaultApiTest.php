@@ -113,12 +113,11 @@ class VaultApiTest extends TestCase
 
     public function test_create_vault_requires_authentication(): void
     {
-        // Web routes redirect unauthenticated requests to login (302).
         $response = $this->postJson(route('vaults.store'), [
             'wrapped_vault_key' => self::memberKey('WRAPPED-VK'),
         ]);
 
-        $response->assertRedirect();
+        $response->assertUnauthorized();
     }
 
     public function test_create_vault_requires_wrapped_vault_key(): void
@@ -163,10 +162,9 @@ class VaultApiTest extends TestCase
 
     public function test_index_requires_authentication(): void
     {
-        // Web routes redirect unauthenticated requests to login (302).
         $response = $this->getJson(route('vaults.index'));
 
-        $response->assertRedirect();
+        $response->assertUnauthorized();
     }
 
     // -------------------------------------------------------------------------

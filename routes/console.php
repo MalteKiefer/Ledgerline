@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\CloudHeartbeat;
 use App\Jobs\VerifyBackups;
 use App\Models\PublicShare;
 use Illuminate\Foundation\Inspiring;
@@ -9,6 +10,11 @@ use Illuminate\Support\Facades\Schedule;
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+if (laravel_cloud() && app()->isProduction()) {
+    Schedule::call(CloudHeartbeat::dispatchChecks(...))
+        ->name('cloud:heartbeat')->everyMinute()->onOneServer()->withoutOverlapping(3);
+}
 
 // Check every minute which backup jobs are due (per their own cron) and
 // dispatch them. Requires the system scheduler (`php artisan schedule:run`).

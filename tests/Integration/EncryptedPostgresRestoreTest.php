@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use App\Http\Controllers\ModuleStoreController;
 use App\Models\BackupDestination;
 use App\Models\BackupJob;
 use App\Models\ContactsStore;
@@ -57,7 +58,7 @@ final class EncryptedPostgresRestoreTest extends TestCase
         $this->partialMock(BackupDestinationFactory::class)
             ->shouldReceive('make')->andReturn($remote->getDriver());
 
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
         $folder = SharedVault::forceCreate(['owner_id' => $user->id, 'kind' => 'folder']);
         $refs = [];
         foreach (BlobRegistry::modules() as $name) {
@@ -66,7 +67,8 @@ final class EncryptedPostgresRestoreTest extends TestCase
         $this->assertCount(9, $refs);
         $password = bin2hex(random_bytes(20));
         $canary = bin2hex(random_bytes(24));
-        $seed = $this->client('seed', compact('refs', 'password', 'canary'));
+        $modules = array_values(array_diff(ModuleStoreController::MODULES, ['explore']));
+        $seed = $this->client('seed', compact('refs', 'password', 'canary', 'modules'));
         $this->actingAs($user)->postJson('/vault', $seed['vault'])->assertCreated();
         $this->putJson('/vaults/keys', $seed['identity'])->assertOk();
         SharedVaultMember::create([
@@ -95,6 +97,12 @@ final class EncryptedPostgresRestoreTest extends TestCase
                     + ($name === 'explore' ? ['module' => 'explore'] : []));
             }
             $expected[$name] = $record['digest'];
+        }
+        foreach ($modules as $module) {
+            $this->putJson(route('module-store.save', $module), [
+                'version' => 0, 'ciphertext' => $seed['modules'][$module]['root'],
+            ])->assertOk();
+            $expected['module/'.$module] = $seed['modules'][$module]['digest'];
         }
         // Optional high-volume drill. Random data simulates incompressible ciphertext.
         $large = [];
@@ -125,6 +133,7 @@ final class EncryptedPostgresRestoreTest extends TestCase
         }
         $this->assertEqualsCanonicalizing(['database', ...array_keys($refs)], $runs->pluck('source')->all());
         $this->assertCount(1, $runs->pluck('batch_id')->filter()->unique());
+        $this->artisan('backups:verify', ['--require-full' => true])->assertSuccessful();
         DB::disconnect();
         $restored = Storage::fake('restored');
         $archives = Storage::fake('archives');
@@ -177,8 +186,39 @@ final class EncryptedPostgresRestoreTest extends TestCase
             };
             $client['records'][$name] = ['ref' => $ledger->blob, 'root' => $root, 'blob' => base64_encode($bytes)];
         }
+        foreach ($modules as $module) {
+            $client['modules'][$module] = $this->getJson(route('module-store.show', $module))->assertOk()
+                ->assertJsonPath('version', 1)->json('ciphertext');
+        }
+        $this->verifySodiumInterop($client, $password, $recovery, $expected);
         $this->assertSame($expected, $this->client('unlock', $client + compact('password')));
         $this->assertSame($expected, $this->client('recover', $client + compact('recovery')));
+    }
+
+    // Only synthetic drill data enters native PHP sodium. Production never receives vault keys.
+    private function verifySodiumInterop(array $client, string $password, string $recovery, array $expected): void
+    {
+        $vault = $client['vault'];
+        $kek = sodium_crypto_pwhash(32, $password, base64_decode($vault['salt'], true),
+            $vault['kdf_ops'], $vault['kdf_mem'], SODIUM_CRYPTO_PWHASH_ALG_ARGON2ID13);
+        $key = sodium_crypto_secretbox_open(base64_decode($vault['wrapped_vault_key'], true),
+            base64_decode($vault['wrap_nonce'], true), $kek);
+        $backupKey = sodium_crypto_generichash(sodium_hex2bin($recovery, ' '));
+        $recovered = sodium_crypto_secretbox_open(base64_decode($vault['wrapped_vault_key_recovery'], true),
+            base64_decode($vault['recovery_nonce'], true), $backupKey);
+        $this->assertTrue(is_string($key) && is_string($recovered) && hash_equals($key, $recovered));
+        foreach ($client['modules'] as $name => $root) {
+            $box = json_decode($root, true, 4, JSON_THROW_ON_ERROR);
+            $cipher = base64_decode($box['c'], true);
+            $nonce = base64_decode($box['n'], true);
+            $plain = sodium_crypto_secretbox_open($cipher, $nonce, $key);
+            $this->assertTrue(is_string($plain));
+            $payload = json_decode($plain, true, 8, JSON_THROW_ON_ERROR);
+            $this->assertSame('module/'.$name, $payload['scope']);
+            $this->assertSame($expected['module/'.$name], hash('sha256', json_encode($payload['data'], JSON_THROW_ON_ERROR)));
+            $cipher[0] = chr(ord($cipher[0]) ^ 1);
+            $this->assertTrue(sodium_crypto_secretbox_open($cipher, $nonce, $key) === false);
+        }
     }
 
     private function client(string $action, array $input): array

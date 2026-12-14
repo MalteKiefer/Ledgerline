@@ -6,12 +6,16 @@ namespace App\Http\Controllers;
 
 use App\Actions\PurgeUserAccount;
 use App\Models\AuditLog;
+use App\Models\DevicePairing;
+use App\Models\User;
 use App\Support\UserData\UserDataContributor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -60,6 +64,38 @@ class AccountController extends Controller
             readfile($tmp);
             @unlink($tmp);
         }, $filename, ['Content-Type' => 'application/zip']);
+    }
+
+    /** Emergency sign out from the remaining, trusted browser. */
+    public function revokeOtherDevices(Request $request): RedirectResponse
+    {
+        $user = $this->requireUser($request);
+        $request->validate(['current_password' => ['required', 'string', 'current_password:web']]);
+
+        DB::transaction(function () use ($user, $request): void {
+            // Serialize with pairing completion and reject a concurrent password change.
+            $current = User::query()->lockForUpdate()->findOrFail($user->id);
+            abort_unless(hash_equals($current->getAuthPassword(), $user->getAuthPassword()), 409);
+            $user->setRememberToken(Str::random(60));
+            // Rehash the login password. AuthenticateSession rejects the old
+            // fingerprint on the next request, including Redis and file sessions.
+            Auth::logoutOtherDevices($request->string('current_password')->value());
+            DevicePairing::query()->where('user_id', $user->id)
+                ->whereIn('status', [DevicePairing::PENDING_SCAN, DevicePairing::PENDING_APPROVAL, DevicePairing::APPROVED])
+                ->delete();
+            $user->tokens()->delete();
+
+            if (config('session.driver') === 'database') {
+                $connection = config('session.connection') === null ? null : Config::string('session.connection');
+                DB::connection($connection)->table(Config::string('session.table'))
+                    ->where('user_id', $user->id)->where('id', '!=', $request->session()->getId())->delete();
+            }
+        });
+
+        $request->session()->regenerate(true);
+        AuditLog::record('account.other_devices_revoked', $user);
+
+        return redirect()->route('profile.encryption')->with('status', __('account.devices_revoked'));
     }
 
     /** Revoke another active session (not the current one). */

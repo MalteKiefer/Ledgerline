@@ -88,8 +88,7 @@ class UserKeyApiTest extends TestCase
             'fingerprint' => 'fp-abc',
         ]);
 
-        // 302 redirect to login page.
-        $response->assertRedirect();
+        $response->assertUnauthorized();
     }
 
     public function test_publishing_key_requires_all_fields(): void

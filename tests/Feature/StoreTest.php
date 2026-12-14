@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\ModuleStoreController;
 use App\Models\BlobAuditLog;
 use App\Models\ModuleStore;
 use App\Models\StoreHistory;
@@ -14,6 +15,22 @@ use Tests\TestCase;
 class StoreTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_all_modules_reject_clear_metadata_without_echoing_or_recording_it(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+        $marker = bin2hex(random_bytes(16));
+        $valid = ['ciphertext' => self::sealed('example'), 'version' => 0];
+        foreach (ModuleStoreController::MODULES as $module) {
+            $url = route('module-store.save', $module);
+            foreach ([['title' => $marker], ['shards' => [$marker => fake()->uuid()]], ['ciphertext' => $marker]] as $extra) {
+                $this->putJson($url, $extra + $valid)->assertUnprocessable()->assertDontSee($marker);
+            }
+        }
+        $this->assertDatabaseCount('module_stores', 0);
+        $this->assertSame(0, StoreHistory::query()->count());
+        $this->assertDatabaseCount('blob_audit_log', 0);
+    }
 
     public function test_invalid_envelopes_never_reach_live_or_history_storage(): void
     {

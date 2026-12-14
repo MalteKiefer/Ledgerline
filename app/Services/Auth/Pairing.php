@@ -8,6 +8,7 @@ use App\Models\AppSettings;
 use App\Models\DevicePairing;
 use App\Models\User;
 use App\Support\DeviceAudit;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -101,6 +102,20 @@ class Pairing
             return ['status' => 'pending'];
         }
 
+        return DB::transaction(fn (): array => $this->issueToken($pairing, $ip, $client));
+    }
+
+    /**
+     * @param  array{install_id?: ?string, app_version?: ?string, os_version?: ?string}  $client
+     * @return array{status: 'pending'}|array{status: 'approved', token: string, user: User}
+     */
+    private function issueToken(DevicePairing $pairing, ?string $ip, array $client): array
+    {
+        // Emergency revocation uses the same lock. Never allow token issuance
+        // to straddle the cancellation of outstanding pairings and token deletion.
+        $user = $pairing->user()->lockForUpdate()->first();
+        abort_if($user === null, 410);
+
         // APPROVED → atomically claim the pairing (CAS from APPROVED to CONSUMED)
         // so two concurrent polls can never both mint a token and blow past the
         // device cap. Only the request that flips exactly one row proceeds.
@@ -115,9 +130,6 @@ class Pairing
 
         // Enforce the device cap (revoke the oldest tokens so this new one keeps
         // the user at the configured maximum), then mint once.
-        $user = $pairing->user;
-        // A consumed pairing always has its owning user; guard for the type system.
-        abort_if($user === null, 410);
         // Device cap: a per-user override (admin-set) wins, else the workspace
         // setting, else the config default.
         $configuredMax = $user->max_connected_devices

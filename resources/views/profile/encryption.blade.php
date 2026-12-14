@@ -15,6 +15,10 @@
                     <x-button variant="secondary" type="button" x-on:click="$dispatch('vault-panel')">{{ __('vault.setup') }}</x-button>
                 </template>
             </div>
+            <div class="mt-4 text-sm text-gray-600 dark:text-gray-400">
+                <p>{{ __('account.device_key_warning') }}</p>
+                <a class="mt-2 inline-block text-accent underline" href="{{ route('profile.sessions') }}#lost-device">{{ __('account.device_lost') }}</a>
+            </div>
         </div>
     </div>
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])

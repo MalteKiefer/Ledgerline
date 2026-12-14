@@ -109,6 +109,17 @@ class FullBackupRestoreTest extends TestCase
             unset($db);
         }
         $this->artisan('backups:verify')->assertSuccessful();
+        $this->artisan('backups:verify', ['--require-full' => true])->assertFailed();
+        // Another job's current success must not hide an overdue database backup.
+        $overdue = $job->replicate();
+        $overdue->source = 'database';
+        $overdue->save();
+        $this->artisan('backups:verify')->assertFailed();
+        $old = $job->runs()->where('source', 'database')->latest('id')->firstOrFail()->replicate();
+        $old->finished_at = now()->subDays(5);
+        $overdue->runs()->save($old);
+        $this->artisan('backups:verify')->assertFailed();
+        $overdue->delete();
         $this->assertSame(10, $job->runs()->where('verify_status', 'ok')->count());
 
         if ($mode === 'archive') {

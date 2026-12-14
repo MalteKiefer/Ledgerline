@@ -931,6 +931,27 @@ implementation — and is gated by the same conformance fixtures.
   idle-expire, carry per-device abilities, and can be remotely wiped** (enforced,
   not advisory — after a self-erase grace the token is hard-revoked).
 
+### Lost device and credential rotation
+
+1. On a trusted browser open `/profile/sessions` and confirm emergency sign out
+   with the account password. This rotates the remember token, invalidates the
+   other web sessions and revokes all paired API tokens and outstanding
+   approvals for the account. Pair trusted clients again. JSON requests from
+   expired sessions receive HTTP 401. Reloading requires the new session.
+2. Unlock the vault again on the trusted browser. In `/profile/encryption`,
+   change the passphrase or use the recovery flow. Store the replacement
+   recovery code offline. Test the new passphrase from a separate browser.
+   Change the account password independently if it might have been disclosed.
+3. Review public links, sharing access and security events. Rotate affected
+   shared vaults and any credentials stored in an exposed vault. Treat
+   retained backups and offline copies as separate recovery points.
+
+An active client checks access on return, reconnection and periodically during
+activity. A disconnected device cannot receive a revocation. Signing out cannot
+erase previously copied files. Personal passphrase and recovery rotation replace
+the wrappers around the same vault key. A copied vault key can still open old
+ciphertext. This flow does not replace that key or reencrypt every object.
+
 ## Audit logging
 
 Security-relevant events are recorded in a **tamper-evident** audit log
@@ -996,6 +1017,22 @@ Ledgerline suppresses the extra Cloud exception reporter. Invitations and passwo
 reset links use URL fragments and require JavaScript. Reissue links created before
 this change. The privacy restrictions in the module descriptions also apply on Cloud.
 
+### Runtime monitoring
+
+Run `php artisan cloud:monitor` after two scheduler cycles. The Cloud scheduler
+dispatches timestamp probes to the configured default and backup queues. A
+missing signal or one older than three minutes returns a failure. A busy single
+worker can also cause this alarm. Check queue depth before restarting it.
+For external monitoring, scrape the bearer protected `/metrics` endpoint when
+`OPS_METRICS_TOKEN` is configured. Alert on missing samples and on any
+`ledgerline_heartbeat_ok` value of zero. The scheduler cannot report its own outage.
+
+Production log handlers discard unstructured messages and request data.
+Exception fingerprints allow grouping without collecting request bodies.
+Use a real mail transport for delivery. Local diagnostics can contain message
+contents. Security audit records and hosting provider logs have separate
+retention and access controls.
+
 ### Local deployment checks
 
 The build stages models, PDF tools and OCR data under `public/`. It verifies
@@ -1014,7 +1051,14 @@ Set `LEDGERLINE_TEST_S3_ENDPOINT` to its loopback HTTP URL for the browser test 
 
 Run `bash scripts/test-postgres-restore.sh` with Docker, PostgreSQL 18 clients,
 Node and PHP with pdo_pgsql. This restores ten encrypted artifacts into isolated
-storage and checks each blob ledger from fresh clients using both recovery methods.
+storage and checks each blob ledger and every registered module using both
+recovery methods. A separate native PHP Sodium check uses only synthetic
+test keys to verify Argon2id, both wrappers, module authentication, tamper
+rejection and content digests. No production service receives these keys.
+This interoperability check does not constitute an independent cryptographic
+audit. Before production, have an independent reviewer assess key handling,
+the browser delivery chain, sharing and revocation, offline replay, recovery
+and metadata exposure against the exact release commit.
 
 ### Scale and recovery checks
 
@@ -1080,7 +1124,11 @@ incomplete. Keep them until a new backup has passed a restore drill.
   Store the backup passphrase, application key and vault recovery material
   separately from the destination.
 - **Verification** with `php artisan backups:verify` checks the latest batch,
-  including decryption of encrypted archives. Mirror size checks alone cannot
+  including decryption of encrypted archives. Freshness is checked per enabled
+  job using `OPS_BACKUP_STALE_HOURS`. Set this above the longest job interval.
+  Use `php artisan backups:verify --require-full` for release checks. It fails
+  without an enabled job with a complete encrypted archive batch. A passing
+  verification still requires a separate restore drill. Mirror size checks alone cannot
   prove that every individual object is intact.
 
 ### Restore drill
