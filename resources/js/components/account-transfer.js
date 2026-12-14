@@ -31,7 +31,10 @@ export default () => ({
             return;
         }
         this.busy = true;
-        const data = new FormData(form);
+        const passphrase = form.querySelector('[data-transfer-passphrase]').value;
+        const confirmation = form.querySelector('[data-transfer-confirm]')?.value;
+        const accountPassword = form.querySelector('[data-transfer-password]')?.value;
+        const file = form.querySelector('[data-transfer-archive]')?.files[0];
         form.reset();
         const guard = () => this.guard(key);
         const progress = (done, total) => {
@@ -40,18 +43,17 @@ export default () => ({
         };
         try {
             if (direction === 'export') {
-                if (data.get('passphrase') !== data.get('confirm')) {
+                if (passphrase !== confirmation) {
                     this.status = root.dataset.mismatch;
                     return;
                 }
-                const archive = await exportAccountArchive(data.get('passphrase'), guard, progress);
+                const archive = await exportAccountArchive(passphrase, guard, progress);
                 guard();
                 saveBlobAs(archive, 'ledgerline-account.llaccount', 'application/octet-stream');
                 this.status = root.dataset.exported;
             } else {
-                const file = data.get('archive');
                 if (!(file instanceof File) || !file.size) throw new Error('Missing account archive');
-                await importAccountArchive(file, data.get('passphrase'), data.get('current_password'), guard, progress);
+                await importAccountArchive(file, passphrase, accountPassword, guard, progress);
                 this.status = root.dataset.imported;
             }
         } catch (error) {
@@ -67,9 +69,6 @@ export default () => ({
             // server data that could include recipient metadata.
             this.status = direction === 'export' ? root.dataset.exportFailed : root.dataset.importFailed;
         } finally {
-            data.delete('passphrase');
-            data.delete('confirm');
-            data.delete('current_password');
             this.busy = false;
         }
     },

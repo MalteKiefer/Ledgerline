@@ -135,6 +135,7 @@ transaction in an empty destination. Unpublished ciphertext is inaccessible
 through normal object routes. Only one physical staging allocation per account
 is permitted. The expiry command reclaims abandoned objects before another
 run can start. Finished receipts expire separately from their owned objects.
+Secret fields in the transfer forms stay out of native browser submissions.
 After account deletion, the general orphan sweeps reclaim any remaining
 unowned staging bytes after their configured grace period. Source data stays
 in the source account. Retained snapshots with unavailable objects block the

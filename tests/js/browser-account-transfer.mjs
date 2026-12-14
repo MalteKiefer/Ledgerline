@@ -106,20 +106,45 @@ export async function checkAccountTransfer({ browser, baseURL, password, secrets
 
     const sourceArchive = await openArchive(source, sourcePhrase, strictCsp);
     const exportForm = sourceArchive.locator('form').first();
-    await exportForm.locator('[name=passphrase]').fill(archivePhrase);
-    await exportForm.locator('[name=confirm]').fill(archivePhrase);
+    await exportForm.locator('[data-transfer-passphrase]').fill(archivePhrase);
+    await exportForm.locator('[data-transfer-confirm]').fill(archivePhrase);
     const download = source.waitForEvent('download');
     await exportForm.locator('button[type=submit]').click();
     const archive = await download;
     const archivePath = await archive.path();
     assert(archivePath && await archive.failure() === null, 'Encrypted download failed');
 
+    const disabled = await browser.newContext({
+        baseURL, javaScriptEnabled: false, storageState: await source.context().storageState(),
+    });
+    try {
+        await guardContext(disabled);
+        const inert = await disabled.newPage();
+        await inert.goto('/profile/export', { waitUntil: 'load' });
+        const panel = inert.locator(archivePanel);
+        assert.equal(await panel.locator('[name]').count(), 0, 'Transfer controls can enter a native form submission');
+        let submissions = 0;
+        inert.on('request', () => submissions++);
+        const inertExport = panel.locator('form').first();
+        await inertExport.locator('[data-transfer-passphrase]').fill(archivePhrase);
+        await inertExport.locator('[data-transfer-confirm]').fill(archivePhrase);
+        await inertExport.locator('button[type=submit]').click();
+        const inertImport = panel.locator('form').last();
+        await inertImport.locator('[data-transfer-archive]').setInputFiles(archivePath);
+        await inertImport.locator('[data-transfer-passphrase]').fill(archivePhrase);
+        await inertImport.locator('[data-transfer-password]').fill(password);
+        await inertImport.locator('button[type=submit]').click();
+        assert.equal(submissions, 0, 'A transfer form made a request without JavaScript');
+    } finally {
+        await disabled.close();
+    }
+
     const target = await signIn(browser, baseURL, 'transfer-destination@example.test', password, destinationPhrase, secrets, guardContext, errors);
     const targetArchive = await openArchive(target, destinationPhrase, strictCsp);
     const restoreForm = targetArchive.locator('form').last();
-    await restoreForm.locator('[name=archive]').setInputFiles(archivePath);
-    await restoreForm.locator('[name=passphrase]').fill(archivePhrase);
-    await restoreForm.locator('[name=current_password]').fill(password);
+    await restoreForm.locator('[data-transfer-archive]').setInputFiles(archivePath);
+    await restoreForm.locator('[data-transfer-passphrase]').fill(archivePhrase);
+    await restoreForm.locator('[data-transfer-password]').fill(password);
     await restoreForm.locator('button[type=submit]').click();
     await target.waitForFunction(selector => {
         const panel = document.querySelector(selector);

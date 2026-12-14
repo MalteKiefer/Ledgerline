@@ -22,35 +22,36 @@
             <x-button type="button" variant="secondary" x-show="locked" x-on:click="openVault" class="mt-3">{{ __('vault.unlock') }}</x-button>
 
             <div class="mt-4 grid gap-6 md:grid-cols-2">
-                <form @submit.prevent="downloadArchive" class="space-y-4">
+                {{-- Transfer controls stay out of native submissions if client code fails to start. --}}
+                <form method="dialog" @submit.prevent="downloadArchive" class="space-y-4">
                     <h3 class="font-semibold">{{ __('account.archive_export') }}</h3>
                     <label class="block text-sm">
                         {{ __('account.archive_passphrase') }}
-                        <input type="password" name="passphrase" autocomplete="new-password" minlength="12" maxlength="4096" required
+                        <input type="password" data-transfer-passphrase autocomplete="new-password" minlength="12" maxlength="4096" required
                             class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700">
                     </label>
                     <label class="block text-sm">
                         {{ __('account.archive_confirm_passphrase') }}
-                        <input type="password" name="confirm" autocomplete="new-password" minlength="12" maxlength="4096" required
+                        <input type="password" data-transfer-confirm autocomplete="new-password" minlength="12" maxlength="4096" required
                             class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700">
                     </label>
                     <x-button type="submit" variant="primary" ::disabled="unavailable">{{ __('account.archive_export') }}</x-button>
                 </form>
 
-                <form @submit.prevent="restoreArchive" class="space-y-4">
+                <form method="dialog" @submit.prevent="restoreArchive" class="space-y-4">
                     <h3 class="font-semibold">{{ __('account.archive_import') }}</h3>
                     <label class="block text-sm">
                         {{ __('account.archive_file') }}
-                        <input type="file" name="archive" accept=".llaccount" required class="mt-1 block w-full text-sm">
+                        <input type="file" data-transfer-archive accept=".llaccount" required class="mt-1 block w-full text-sm">
                     </label>
                     <label class="block text-sm">
                         {{ __('account.archive_passphrase') }}
-                        <input type="password" name="passphrase" autocomplete="off" minlength="12" maxlength="4096" required
+                        <input type="password" data-transfer-passphrase autocomplete="off" minlength="12" maxlength="4096" required
                             class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700">
                     </label>
                     <label class="block text-sm">
                         {{ __('account.archive_account_password') }}
-                        <input type="password" name="current_password" autocomplete="current-password" maxlength="4096" required
+                        <input type="password" data-transfer-password autocomplete="current-password" maxlength="4096" required
                             class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700">
                     </label>
                     <x-button type="submit" variant="primary" ::disabled="unavailable">{{ __('account.archive_import') }}</x-button>
