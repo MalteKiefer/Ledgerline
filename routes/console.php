@@ -81,4 +81,4 @@ Schedule::call(function (): void {
     PublicShare::whereNotNull('expires_at')->where('expires_at', '<', now())->delete();
 })->hourly()->name('prune-expired-shares')->onOneServer()->withoutOverlapping();
 
-Schedule::command('model:prune', ['--model' => SharedVaultOwnershipOffer::class])->hourly();
+Schedule::command('model:prune', ['--model' => SharedVaultOwnershipOffer::class])->hourly()->onOneServer()->withoutOverlapping();
