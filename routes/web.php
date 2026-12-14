@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\AccountController;
+use App\Http\Controllers\AccountTransferController;
 use App\Http\Controllers\Api\CalendarReminderController;
 use App\Http\Controllers\ClientOnlyController;
 use App\Http\Controllers\ContactBlobController;
@@ -115,6 +116,18 @@ Route::middleware('auth')->group(function (): void {
     Route::delete('/profile/avatar', ClientOnlyController::class)->middleware('throttle:30,1')->name('profile.avatar.destroy');
     // Self-service account: GDPR export, session revocation, account erasure.
     Route::get('/account/export', [AccountController::class, 'export'])->middleware('throttle:6,1')->name('account.export');
+    Route::get('/account/transfer', [AccountTransferController::class, 'snapshot'])->middleware('throttle:8,1,account-transfer-snapshot:')->name('account.transfer.snapshot');
+    Route::post('/account/transfer/begin', [AccountTransferController::class, 'begin'])
+        ->middleware(['throttle:3,1,account-transfer-begin:', RequireCurrentPassword::class])->name('account.transfer.begin');
+    Route::get('/account/transfer/{run}', [AccountTransferController::class, 'status'])
+        ->whereUuid('run')->middleware('throttle:15,1,account-transfer-status:')->name('account.transfer.status');
+    Route::post('/account/transfer/{run}', [AccountTransferController::class, 'receive'])
+        ->whereUuid('run')->middleware('throttle:6,1,account-transfer-receive:')->name('account.transfer.receive');
+    Route::post('/account/transfer/{run}/objects/{module}', [AccountTransferController::class, 'stage'])
+        ->whereUuid('run')->whereIn('module', ['files', 'gallery', 'notes', 'passwords', 'invoices', 'contacts', 'explore', 'mail'])
+        ->middleware('throttle:3000,1,account-transfer-stage:')->name('account.transfer.stage');
+    Route::get('/account/transfer/{run}/objects/{blob}', [AccountTransferController::class, 'staged'])
+        ->whereUuid(['run', 'blob'])->middleware('throttle:3000,1,account-transfer-read:')->name('account.transfer.staged');
     Route::delete('/account/other-devices', [AccountController::class, 'revokeOtherDevices'])->middleware('throttle:5,1,device-loss:')->name('account.devices.revoke-others');
     Route::delete('/account/sessions/{id}', [AccountController::class, 'revokeSession'])->name('account.sessions.revoke');
     Route::delete('/account', [AccountController::class, 'destroy'])->middleware(['throttle:10,1,account-delete:', RequireCurrentPassword::class])->name('account.destroy');

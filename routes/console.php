@@ -28,6 +28,7 @@ Schedule::command('calendar:dispatch-reminders')
 // Reclaim stored file/gallery bytes on disk with no ownership record (leaked/
 // aborted uploads, or bytes orphaned by an interrupted erasure). The client
 // reconciles manifest-unreferenced blobs on its own; this is the crash net.
+Schedule::command('account-transfer:expire')->everyFiveMinutes()->onOneServer()->withoutOverlapping();
 Schedule::command('files:sweep-orphans')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('notes:sweep-orphans')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('passwords:sweep-orphans')->daily()->onOneServer()->withoutOverlapping();
