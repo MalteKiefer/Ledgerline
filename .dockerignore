@@ -20,3 +20,7 @@ tests
 scripts/*.log
 .phpunit.cache
 .DS_Store
+graphify-out
+db-snapshots
+secrets
+storage/phpstan

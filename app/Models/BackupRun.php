@@ -18,7 +18,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $bytes
  */
 #[Fillable([
-    'backup_job_id', 'status', 'cancel_requested', 'started_at', 'finished_at', 'bytes', 'filename', 'message', 'log',
+    'backup_job_id', 'batch_id', 'source', 'archive_sha256', 'status', 'cancel_requested', 'started_at', 'finished_at', 'bytes', 'filename', 'message', 'log',
     'verified_at', 'verify_status', 'verify_message',
 ])]
 class BackupRun extends Model

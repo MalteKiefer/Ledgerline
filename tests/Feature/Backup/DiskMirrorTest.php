@@ -32,6 +32,8 @@ class DiskMirrorTest extends TestCase
         $step = fn (string $m) => null;
         $mirror = new DiskMirror;
 
+        $dest->write('job-1/database.sql.gz', 'dump');
+        $dest->write('job-1/gallery/photo', 'ciphertext');
         // First run: both uploaded.
         $r1 = $mirror->mirror($dest, 'vault', 'job-1', $step);
         $this->assertSame(2, $r1['source']);
@@ -46,6 +48,8 @@ class DiskMirrorTest extends TestCase
         $r2 = $mirror->mirror($dest, 'vault', 'job-1', $step);
         $this->assertSame(1, $r2['uploaded']); // only c
         $this->assertSame(1, $r2['removed']);  // a
+        $this->assertSame('dump', $dest->read('job-1/database.sql.gz'));
+        $this->assertSame('ciphertext', $dest->read('job-1/gallery/photo'));
         $this->assertFalse($dest->fileExists('job-1/vault/a'));
         $this->assertTrue($dest->fileExists('job-1/vault/c'));
 

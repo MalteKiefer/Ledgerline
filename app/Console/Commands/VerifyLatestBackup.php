@@ -29,14 +29,30 @@ class VerifyLatestBackup extends Command
         $failures = [];
 
         foreach (BackupJob::all() as $job) {
-            $run = $job->runs()->where('status', 'success')->orderByDesc('finished_at')->first();
-            if ($run === null) {
+            $latest = $job->runs()->where('status', '!=', 'running')->latest('id')->first();
+            if ($latest === null) {
                 continue;
             }
-            $result = $verifier->verify($run, $job->effectivePassphrase());
-            if (! $result['ok']) {
-                $name = is_string($job->name) && $job->name !== '' ? $job->name : 'backup';
-                $failures[] = $name.': '.$result['message'];
+
+            $runs = [$latest];
+            if ($job->source === 'all') {
+                if ($latest->batch_id === null) {
+                    $failures[] = $job->name.': run a new complete backup before verification.';
+
+                    continue;
+                }
+                $batch = $job->runs()->where('batch_id', $latest->batch_id)->get();
+                if ($batch->count() !== count(BackupJob::SOURCES)
+                    || array_diff(BackupJob::SOURCES, $batch->pluck('source')->filter(static fn (mixed $source): bool => is_string($source))->all()) !== []) {
+                    $failures[] = $job->name.': incomplete backup batch.';
+                }
+                $runs = $batch->all();
+            }
+            foreach ($runs as $run) {
+                $result = $verifier->verify($run, $job->effectivePassphrase());
+                if (! $result['ok']) {
+                    $failures[] = $job->name.' ('.($run->source ?? $job->source).'): '.$result['message'];
+                }
             }
         }
 
@@ -61,7 +77,7 @@ class VerifyLatestBackup extends Command
             );
         }
 
-        return self::SUCCESS;
+        return $failures === [] ? self::SUCCESS : self::FAILURE;
     }
 
     /** A staleness message when the newest successful backup is too old, else null. */

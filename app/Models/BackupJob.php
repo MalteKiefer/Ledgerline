@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $last_run_at
  * @property Carbon|null $mirror_cursor
  * @property Carbon|null $last_full_mirror_at
+ * @property array<string, array{target:string, full:string, cursor:?string}>|null $mirror_checkpoints
  * @property list<string>|null $notify_channels
  */
 #[Fillable([
@@ -47,6 +48,7 @@ class BackupJob extends Model
             'notify_channels' => 'array',
             'last_run_at' => 'datetime',
             'mirror_cursor' => 'datetime',
+            'mirror_checkpoints' => 'array',
             'last_full_mirror_at' => 'datetime',
         ];
     }
@@ -111,7 +113,7 @@ class BackupJob extends Model
             'ok' => $ok->count(),
             'failed' => $failed->count(),
             'successRate' => $runs->count() > 0 ? (int) round($ok->count() / $runs->count() * 100) : null,
-            'lastStatus' => $last?->status,
+            'lastStatus' => $this->last_status ?? $last?->status,
             'lastRun' => $last?->started_at,
             'lastDuration' => $lastOk?->durationSeconds(),
             'avgDuration' => $durations->isNotEmpty() ? (int) round($durations->avg() ?? 0) : null,

@@ -979,20 +979,46 @@ or any decrypted value.
 
 ## Backups
 
-Backups are zero-knowledge-aware and incremental.
+An `all` job writes a database dump and nine blob sources. The sources are
+`files`, `gallery`, `notes`, `passwords`, `invoices`, `mail`, `contacts`,
+`explore` and `shared-folders`. Each source has its own directory under
+`<job-slug>-<id>/sources/<source>/`. The ten run records share a batch ID.
+Jobs for a single source keep their original destination layout.
 
-- **Files / gallery** are mirrored blob-by-blob. Blobs are already client-side
-  ciphertext, so they are copied as-is; routine runs upload only blobs added since
-  the last high-water mark, with a full list-and-prune reconcile every
-  `BACKUP_RECONCILE_HOURS`.
-- **The database dump** carries sealed rows + wrapped vault-key material and is
-  therefore **always encrypted** (Argon2id SENSITIVE, versioned container,
-  minimum passphrase length) before it leaves the host — with keys held separately
-  from the backup storage.
-- **Destinations:** S3 / Backblaze B2 / SFTP / WebDAV; credentials stored
-  encrypted; every connection passes the SSRF guard.
-- **Restore** is verified, not assumed: a dry-run verifier checks integrity + the
-  passphrase; `php artisan backups:decrypt` decrypts an archive on the CLI.
+Run the database migrations before restarting workers. The first mirror run
+after this upgrade performs a full reconciliation. Allow space for a new copy
+of each source. Old flat backups from an `all` job stay in place and may be
+incomplete. Keep them until a new backup has passed a restore drill.
+
+- **Mirror mode** copies ciphertext and keeps a separate cursor for each source.
+  Full reconciliation runs every `BACKUP_RECONCILE_HOURS`. A mirror represents
+  the current files. A historical dump may reference blobs that have since been
+  deleted. Use archive mode for independent historical copies.
+- **Archive mode** creates a compressed tar file per blob source. Retention
+  applies separately to each directory. The database always uses a full dump.
+  Enable archive encryption to protect account data and wrapped vault keys.
+  Store the backup passphrase, application key and vault recovery material
+  separately from the destination.
+- **Verification** with `php artisan backups:verify` checks the latest batch,
+  including decryption of encrypted archives. Mirror size checks alone cannot
+  prove that every individual object is intact.
+
+### Restore drill
+
+1. Pause writes for a consistent recovery point. Select a successful batch
+   with all ten sources. Use an isolated database and an empty storage disk.
+   Keep the scheduler, workers and outbound integrations disabled.
+2. Decrypt each encrypted archive with
+   `php artisan backups:decrypt <input.enc> <output>`. Restore the decompressed
+   SQL dump into the empty database or open the decompressed SQLite image.
+3. For each mirror, copy the contents of the source directory to the disk root,
+   preserving the inner prefix. For example, `sources/files/files/<uuid>`
+   becomes `files/<uuid>`. For archives, inspect and unpack the corresponding
+   tar files into the disk root. Ignore empty source markers.
+4. Compare all nine restored ledgers with their objects. Check byte counts and
+   hashes against the original data. Unlock a test vault from a fresh client
+   with the passphrase and again with the recovery code. Verify that documents
+   and media can be decrypted before allowing writes.
 
 ## Deletion & crypto-shred
 

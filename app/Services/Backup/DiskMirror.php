@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Backup;
 
 use App\Support\BlobStore;
+use League\Flysystem\FileAttributes;
 use League\Flysystem\Filesystem;
 
 /**
@@ -26,22 +27,28 @@ class DiskMirror
      *
      * @param  callable(string):void  $step  progress logger
      * @param  (callable():void)|null  $checkCancel  throws to abort mid-mirror
+     * @param  array<string, int>|null  $sourceSet
      * @return array{source:int, uploaded:int, removed:int}
      */
-    public function mirror(Filesystem $dest, string $sourcePrefix, string $destPrefix, callable $step, ?callable $checkCancel = null): array
+    public function mirror(Filesystem $dest, string $sourcePrefix, string $destPrefix, callable $step, ?callable $checkCancel = null, ?array $sourceSet = null): array
     {
         $disk = BlobStore::disk();
 
         $step('Listing source objects…');
-        $sourceFiles = $disk->allFiles($sourcePrefix); // keys relative to the disk root
-        $sourceSet = array_fill_keys($sourceFiles, true);
-        $step('Source has '.count($sourceFiles).' object(s).');
+        $sourceSet ??= array_fill_keys($disk->allFiles($sourcePrefix), true);
+        $step('Source has '.count($sourceSet).' object(s).');
 
         // Existing destination objects (keys relative to the mirror folder).
         $existing = [];
-        foreach ($dest->listContents($destPrefix, true) as $item) {
-            if ($item->isFile()) {
-                $existing[substr($item->path(), strlen($destPrefix) + 1)] = true;
+        foreach ($dest->listContents($destPrefix.'/'.$sourcePrefix, true) as $item) {
+            if ($item->isFile() && str_starts_with($item->path(), $destPrefix.'/'.$sourcePrefix.'/')) {
+                $key = substr($item->path(), strlen($destPrefix) + 1);
+                $expectedSize = $sourceSet[$key] ?? null;
+                if (is_int($expectedSize) && $item instanceof FileAttributes
+                    && $item->fileSize() !== null && $item->fileSize() !== $expectedSize) {
+                    throw new \RuntimeException('Mirror object size differs from the source.');
+                }
+                $existing[$key] = true;
             }
         }
 
@@ -50,13 +57,13 @@ class DiskMirror
         // half-finished mirror leaves no orphaned blobs at the destination.
         $written = [];
         try {
-            foreach ($sourceFiles as $key) {
+            foreach ($sourceSet as $key => $_) {
                 if (isset($existing[$key])) {
                     continue; // immutable blob already mirrored → skip (no size() HEAD)
                 }
                 $read = $disk->readStream($key);
                 if ($read === null) {
-                    continue;
+                    throw new \RuntimeException('Could not read a listed mirror object.');
                 }
                 $dest->writeStream($destPrefix.'/'.$key, $read);
                 if (is_resource($read)) {
@@ -89,17 +96,16 @@ class DiskMirror
             }
         }
 
-        $step(sprintf('Mirror complete: %d object(s), %d uploaded, %d removed.', count($sourceFiles), $uploaded, $removed));
+        $step(sprintf('Mirror complete: %d object(s), %d uploaded, %d removed.', count($sourceSet), $uploaded, $removed));
 
-        return ['source' => count($sourceFiles), 'uploaded' => $uploaded, 'removed' => $removed];
+        return ['source' => count($sourceSet), 'uploaded' => $uploaded, 'removed' => $removed];
     }
 
     /**
      * Incremental delta upload: given the blob ids added since the last run (from
      * the blob ledger, cheapest possible source of truth), upload just those —
-     * no full source scan, no full destination listing, no per-object HEAD. Blobs
-     * are immutable and content-addressed, so a blob that is new to the ledger is
-     * guaranteed absent at the destination; we still tolerate a re-write (idempotent).
+     * no full source scan or destination listing. Check individual keys to avoid
+     * overwriting existing copies when replaying the cursor boundary.
      *
      * @param  iterable<string>  $blobIds  ledger blob uuids created since the cursor
      * @param  callable(string):void  $step
@@ -115,6 +121,10 @@ class DiskMirror
         try {
             foreach ($blobIds as $blob) {
                 $key = $sourcePrefix.'/'.$blob;
+                // Replaying the cursor boundary must never roll back an older copy on cancel.
+                if ($dest->fileExists($destPrefix.'/'.$key)) {
+                    continue;
+                }
                 // Ledgered but possibly already gone from disk (freed between runs):
                 // readStream throws on a missing object, so treat that as missing —
                 // nothing to upload; the periodic reconcile prunes the dest.

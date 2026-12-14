@@ -25,14 +25,16 @@ abstract class DiskArchiveSource implements BackupSource
     /** Base name for the produced archive (e.g. "files", "gallery"). */
     abstract protected function name(): string;
 
-    public function build(string $workDir): BackupArtifact
+    /** @param  array<string, int>|null  $files */
+    public function build(string $workDir, ?array $files = null): BackupArtifact
     {
         $disk = BlobStore::disk();
         $staging = $workDir.'/'.$this->name();
         $this->makeDir($staging);
 
         $staged = 0;
-        foreach ($disk->allFiles($this->prefix()) as $file) {
+        $files ??= array_fill_keys($disk->allFiles($this->prefix()), null);
+        foreach ($files as $file => $expectedSize) {
             // Object keys come from the disk; refuse any that would escape the
             // staging directory (defence-in-depth against a crafted key).
             $real = ArchiveName::safe($staging, $file);
@@ -49,7 +51,7 @@ abstract class DiskArchiveSource implements BackupSource
             $copied = stream_copy_to_stream($read, $write);
             fclose($write);
             fclose($read);
-            if ($copied === false) {
+            if ($copied === false || ($expectedSize !== null && $copied !== $expectedSize)) {
                 throw new RuntimeException('Failed to copy '.$file.' into the archive.');
             }
             $staged++;

@@ -63,7 +63,7 @@ final class BackupVerifier
 
         // Folder mirror (files/gallery): confirm the objects are present.
         if (str_ends_with($run->filename, '/')) {
-            return $this->verifyMirror($fs, $run->filename);
+            return $this->verifyMirror($fs, $run->filename, $run->bytes);
         }
 
         if (! $fs->fileExists($run->filename)) {
@@ -74,6 +74,9 @@ final class BackupVerifier
         $decHandle = null;
         try {
             $this->download($fs, $run->filename, $encHandle->path());
+            if ($run->archive_sha256 !== null && hash_file('sha256', $encHandle->path()) !== $run->archive_sha256) {
+                return ['ok' => false, 'message' => 'Archive checksum mismatch.'];
+            }
             $storedBytes = (int) (filesize($encHandle->path()) ?: 0);
 
             $encrypted = str_ends_with($run->filename, '.enc');
@@ -189,7 +192,7 @@ final class BackupVerifier
      * @param  Filesystem  $fs
      * @return array{ok: bool, message: string}
      */
-    private function verifyMirror($fs, string $prefix): array
+    private function verifyMirror($fs, string $prefix, ?int $expectedBytes): array
     {
         $count = 0;
         $bytes = 0;
@@ -198,6 +201,14 @@ final class BackupVerifier
                 $count++;
                 $bytes += (int) ($item->fileSize() ?? 0);
             }
+        }
+
+        // A delta may still include deleted objects until the next full reconcile.
+        if ($expectedBytes !== null && $bytes < $expectedBytes) {
+            return ['ok' => false, 'message' => 'Mirror contains fewer bytes than the backed-up ledger.'];
+        }
+        if ($expectedBytes === 0 && $count === 0) {
+            return ['ok' => true, 'message' => 'No objects were expected for this source.'];
         }
 
         return $count > 0

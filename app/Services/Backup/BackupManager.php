@@ -8,16 +8,20 @@ use App\Models\BackupJob;
 use App\Models\BackupRun;
 use App\Services\Backup\Sources\BackupSource;
 use App\Services\Backup\Sources\DatabaseSource;
+use App\Services\Backup\Sources\DiskArchiveSource;
 use App\Services\Backup\Sources\FilesSource;
 use App\Services\Backup\Sources\GallerySource;
 use App\Services\Backup\Sources\MirrorableSource;
 use App\Services\Backup\Sources\ModuleBlobSource;
 use App\Support\BlobRegistry;
+use App\Support\BlobStore;
 use App\Support\Bytes;
 use App\Support\Redactor;
 use Carbon\Carbon;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
+use League\Flysystem\FileAttributes;
 use League\Flysystem\Filesystem;
 use RuntimeException;
 
@@ -38,9 +42,12 @@ final class BackupManager
 
     public function run(BackupJob $job): BackupRun
     {
-        return $job->source === 'all'
+        $run = $job->source === 'all'
             ? $this->runAll($job)
             : $this->runSource($job, $job->source);
+        $job->forceFill(['last_run_at' => Carbon::now(), 'last_status' => $run->status])->save();
+
+        return $run;
     }
 
     /**
@@ -52,23 +59,25 @@ final class BackupManager
      */
     private function runAll(BackupJob $job): BackupRun
     {
-        // BackupJob::SOURCES is a non-empty constant, so the loop always runs and
-        // $last is always a BackupRun by the end.
-        $last = $this->runSource($job, BackupJob::SOURCES[0]);
-        foreach (array_slice(BackupJob::SOURCES, 1) as $source) {
+        $batch = (string) Str::uuid();
+        $failure = null;
+        foreach (BackupJob::SOURCES as $source) {
+            $last = $this->runSource($job, $source, $batch);
             if ($last->status === 'cancelled') {
-                break;
+                return $last;
             }
-            $last = $this->runSource($job, $source);
+            if ($last->status === 'failed') {
+                $failure ??= $last;
+            }
         }
 
-        return $last;
+        return $failure ?? $last;
     }
 
     /** Run one concrete source end to end (creates + returns its own BackupRun; never throws). */
-    private function runSource(BackupJob $job, string $source): BackupRun
+    private function runSource(BackupJob $job, string $source, ?string $batch = null): BackupRun
     {
-        $run = $job->runs()->create(['status' => 'running', 'started_at' => Carbon::now()]);
+        $run = $job->runs()->create(['source' => $source, 'batch_id' => $batch, 'status' => 'running', 'started_at' => Carbon::now()]);
         $workDir = storage_path('app/backup-tmp/'.Str::uuid()->toString());
         File::ensureDirectoryExists($workDir, 0700);
         // Fail loud + actionable instead of a cryptic repeated mkdir warning when
@@ -98,6 +107,7 @@ final class BackupManager
 
         // Archive uploaded to the destination this run — removed on cancel so a
         // cancelled run leaves nothing behind. (Mirror uploads clean themselves.)
+        $archiveHash = null;
         $uploadedArchive = null;
         $fs = null;
 
@@ -118,6 +128,10 @@ final class BackupManager
             $step('Destination: '.$job->destination->name.' ('.$job->destination->driver.').');
 
             $prefix = (Str::slug($job->name) ?: 'backup').'-'.$job->id;
+            if ($batch !== null) {
+                // Leave old flat backups untouched, even on the first full reconcile.
+                $prefix .= '/sources/'.$source;
+            }
             $fs = $this->destinations->make($job->destination);
             // Create the destination folder if the configured path does not exist
             // yet, so a fresh target does not fail the first backup.
@@ -142,25 +156,24 @@ final class BackupManager
                 // run is a fast delta of just the blobs added since the cursor.
                 $reconcileHoursCfg = config('backup.reconcile_hours', 24);
                 $reconcileHours = max(0, is_numeric($reconcileHoursCfg) ? (int) $reconcileHoursCfg : 24);
-                $needFull = $reconcileHours === 0
-                    || $job->last_full_mirror_at === null
-                    || $job->last_full_mirror_at->lt(Carbon::now()->subHours($reconcileHours));
+                // A job-wide cursor cannot describe multiple independent blob ledgers.
+                // A changed target or an old job without checkpoints needs a full copy.
+                $target = $job->destination->id.':'.$job->destination->updated_at?->getTimestamp().':'.$prefix;
+                $checkpoints = $job->mirror_checkpoints ?? [];
+                $state = $checkpoints[$source] ?? null;
+                if ($state === null || $state['target'] !== $target) {
+                    $state = null;
+                }
+                $since = $state['cursor'] ?? null;
+                $needFull = $state === null || $reconcileHours === 0
+                    || Carbon::parse($state['full'])->lt(Carbon::now()->subHours($reconcileHours));
+                // Bound the cursor before listing. Writes racing this run must be retried.
+                $cursor = $ledger::query()->max('created_at');
 
                 if ($needFull) {
                     $step('Full reconcile of '.$source.' → '.$prefix.'…');
-                    // Capture the cursor BEFORE the mirror snapshot, not after. mirror()
-                    // snapshots the source at its START; a blob written during the (long)
-                    // mirror gets a created_at below the post-mirror max(), so a cursor
-                    // taken AFTER would exclude it from every later incremental delta —
-                    // it would only reappear at the next full reconcile (up to 24h),
-                    // absent from the backup meanwhile. delta() is idempotent, so a cursor
-                    // taken before the mirror only re-considers (never double-uploads).
-                    $cursor = $ledger::query()->max('created_at');
-                    $r = $this->mirror->mirror($fs, $diskPrefix, $prefix, $step, $checkCancel);
-                    $job->forceFill([
-                        'last_full_mirror_at' => Carbon::now(),
-                        'mirror_cursor' => $cursor,
-                    ])->save();
+                    $r = $this->mirror->mirror($fs, $diskPrefix, $prefix, $step, $checkCancel, $this->checkedFiles($sourceObj));
+                    $full = Carbon::now()->toIso8601String();
                     $summary = sprintf('%s → %s (%s, %d uploaded, %d removed, full reconcile)', $source, $prefix, Bytes::format($bytes), $r['uploaded'], $r['removed']);
                 } else {
                     $step('Incremental mirror of '.$source.' → '.$prefix.'…');
@@ -172,24 +185,25 @@ final class BackupManager
                     // so re-considering the boundary hour only re-uploads what's genuinely
                     // missing.
                     $newBlobs = $ledger::query()
-                        ->when($job->mirror_cursor !== null, fn ($q) => $q->where('created_at', '>=', $job->mirror_cursor))
+                        ->when($since !== null, fn ($q) => $q->where('created_at', '>=', $since))
                         ->orderBy('created_at')
                         ->pluck('blob')
                         ->map(static fn (mixed $b): string => is_scalar($b) ? (string) $b : '')
                         ->all();
                     $r = $this->mirror->delta($fs, $diskPrefix, $prefix, $newBlobs, $step, $checkCancel);
-                    // Advance the cursor to the newest blob we considered.
-                    $cursor = $ledger::query()
-                        ->when($job->mirror_cursor !== null, fn ($q) => $q->where('created_at', '>=', $job->mirror_cursor))
-                        ->max('created_at') ?? $job->mirror_cursor;
-                    if ($cursor !== null) {
-                        $job->forceFill(['mirror_cursor' => $cursor])->save();
+                    if ($r['missing'] > 0) {
+                        throw new RuntimeException('Mirror incomplete: could not read '.$r['missing'].' ledger object(s).');
                     }
+                    $full = $state['full'];
                     $summary = sprintf('%s → %s (%s, %d new)', $source, $prefix, Bytes::format($bytes), $r['uploaded']);
                 }
+                $checkpoints[$source] = ['target' => $target, 'full' => $full, 'cursor' => is_string($cursor) ? $cursor : null];
+                $job->forceFill(['mirror_checkpoints' => $checkpoints])->save();
             } else {
                 $step('Building '.$source.' archive…');
-                $artifact = $sourceObj->build($workDir);
+                $artifact = $sourceObj instanceof DiskArchiveSource && $sourceObj instanceof MirrorableSource
+                    ? $sourceObj->build($workDir, $this->checkedFiles($sourceObj))
+                    : $sourceObj->build($workDir);
                 $uploadPath = $artifact->path;
                 $extension = $artifact->extension;
                 $step('Archive built: '.Bytes::format((int) (filesize($uploadPath) ?: 0)).'.');
@@ -208,8 +222,12 @@ final class BackupManager
                     $step('Encrypted: '.Bytes::format((int) (filesize($uploadPath) ?: 0)).'.');
                 }
 
-                $filename = $prefix.'/'.Carbon::now()->format('Y-m-d_His').'.'.$extension;
+                $filename = $prefix.'/'.Carbon::now()->format('Y-m-d_His').'-'.sprintf('%020d', $run->id).'.'.$extension;
                 $step('Uploading to '.$filename.'…');
+                $archiveHash = hash_file('sha256', $uploadPath);
+                if ($archiveHash === false) {
+                    throw new RuntimeException('Could not hash the staged archive.');
+                }
                 $stream = fopen($uploadPath, 'rb');
                 if ($stream === false) {
                     throw new RuntimeException('Could not open the staged archive for upload.');
@@ -225,8 +243,9 @@ final class BackupManager
                 $step('Upload complete.');
 
                 $bytes = (int) (filesize($uploadPath) ?: 0);
-                $deleted = $this->prune($fs, $prefix, $job->retention);
-                $step($deleted > 0
+                $deleted = $this->prune($fs, $prefix, $job->retention, $filename);
+                // Once retention has run, cancellation must not remove the remaining copy.
+                $log[] = Carbon::now()->format('H:i:s').'  '.($deleted > 0
                     ? sprintf('Retention: kept %d, removed %d old version(s).', $job->retention, $deleted)
                     : sprintf('Retention: keeping up to %d version(s).', $job->retention));
 
@@ -241,9 +260,9 @@ final class BackupManager
                 'finished_at' => Carbon::now(),
                 'bytes' => $bytes,
                 'filename' => $filename,
+                'archive_sha256' => $archiveHash,
                 'log' => implode("\n", $log),
             ]);
-            $job->update(['last_run_at' => Carbon::now(), 'last_status' => 'success']);
             $this->notifier->notify($job, true, $summary);
         } catch (BackupCancelled $e) {
             // Remove any complete archive already pushed this run. (Mirror runs
@@ -257,12 +276,10 @@ final class BackupManager
             }
             $log[] = Carbon::now()->format('H:i:s').'  Cancelled by request.';
             $run->update(['status' => 'cancelled', 'finished_at' => Carbon::now(), 'message' => 'Cancelled.', 'log' => implode("\n", $log)]);
-            $job->update(['last_run_at' => Carbon::now(), 'last_status' => 'cancelled']);
         } catch (\Throwable $e) {
             $detail = $this->describe($e);
             $log[] = Carbon::now()->format('H:i:s').'  FAILED: '.$detail;
             $run->update(['status' => 'failed', 'finished_at' => Carbon::now(), 'message' => Str::limit($detail, 1000), 'log' => implode("\n", $log)]);
-            $job->update(['last_run_at' => Carbon::now(), 'last_status' => 'failed']);
             $this->notifier->notify($job, false, Str::limit($detail, 300));
         } finally {
             File::deleteDirectory($workDir);
@@ -292,6 +309,44 @@ final class BackupManager
         return Redactor::redact($message);
     }
 
+    /**
+     * Refuse to prune a working backup if the source disk is empty or incomplete.
+     * Pass this same listing to the writer so a second scan cannot hide a missing blob.
+     *
+     * @return array<string, int>
+     */
+    private function checkedFiles(MirrorableSource $source): array
+    {
+        $prefix = $source->diskPrefix();
+        $disk = BlobStore::disk();
+        $files = [];
+        if ($disk instanceof FilesystemAdapter) {
+            // Reuse object sizes from the listing instead of a HEAD per remote blob.
+            foreach ($disk->getDriver()->listContents($prefix, true) as $item) {
+                if ($item instanceof FileAttributes) {
+                    $files[$item->path()] = $item->fileSize() ?? $disk->size($item->path());
+                }
+            }
+        } else {
+            foreach ($disk->allFiles($prefix) as $file) {
+                $files[$file] = $disk->size($file);
+            }
+        }
+        $ledger = $source->ledgerModel();
+        foreach ($ledger::query()->select('blob', 'size')->cursor() as $row) {
+            $blob = $row->getAttribute('blob');
+            if (! is_string($blob) || ! isset($files[$prefix.'/'.$blob])) {
+                throw new RuntimeException('Incomplete '.$prefix.' source: a registered blob is missing.');
+            }
+            $size = $row->getAttribute('size');
+            if (is_numeric($size) && $files[$prefix.'/'.$blob] !== (int) $size) {
+                throw new RuntimeException('Incomplete '.$prefix.' source: a registered blob has the wrong size.');
+            }
+        }
+
+        return $files;
+    }
+
     private function source(string $source): BackupSource
     {
         return match ($source) {
@@ -308,7 +363,7 @@ final class BackupManager
     }
 
     /** Keep only the newest $retention objects under the job's prefix; returns how many were deleted. */
-    private function prune(Filesystem $fs, string $prefix, int $retention): int
+    private function prune(Filesystem $fs, string $prefix, int $retention, string $current): int
     {
         if ($retention < 1) {
             return 0;
@@ -316,7 +371,7 @@ final class BackupManager
         $files = [];
         $anyMtime = false;
         foreach ($fs->listContents($prefix, false) as $item) {
-            if ($item->isFile()) {
+            if ($item->isFile() && $item->path() !== $current) {
                 // Prefer the object's mtime, but SFTP/WebDAV (and some S3 listings)
                 // return null → (int) null === 0 for every item, which would make usort
                 // arbitrary and could prune the just-uploaded newest archive. Fall back
@@ -335,11 +390,11 @@ final class BackupManager
         }
         // If NO object yielded a usable timestamp (neither mtime nor a parseable name),
         // refuse to prune rather than delete an arbitrary — possibly the newest — archive.
-        if (! $anyMtime && count($files) > $retention) {
+        if (! $anyMtime && count($files) >= $retention) {
             return 0;
         }
-        usort($files, fn (array $a, array $b): int => $b['ts'] <=> $a['ts']);
-        $old = array_slice($files, $retention);
+        usort($files, fn (array $a, array $b): int => [$b['ts'], $b['path']] <=> [$a['ts'], $a['path']]);
+        $old = array_slice($files, $retention - 1);
         foreach ($old as $f) {
             $fs->delete($f['path']);
         }
