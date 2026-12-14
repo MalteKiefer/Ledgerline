@@ -74,6 +74,10 @@ export async function checkSecuritySettings({ page, visit, png, password, curren
         const status = await page.request.get('/user/confirmed-password-status', { headers: { Accept: 'application/json' } });
         assert.equal((await status.json()).confirmed, true,
             `Password confirmation returned ${confirmation.status()} and left the browser at ${new URL(page.url()).pathname}`);
+        // Fortify navigates after the POST. Keep the next explicit navigation
+        // from interrupting the destination document while its assets load.
+        await page.waitForURL(url => url.pathname !== '/user/confirm-password', { waitUntil: 'load' });
+        await page.waitForFunction(() => window.Alpine?.store('vault')?.ready);
     }
     await assertStrictProfile(await visit('/profile/security'));
     const toggle = page.locator('form[action$="/user/two-factor-authentication"] button[type="submit"]');
