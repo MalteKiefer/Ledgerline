@@ -2,6 +2,7 @@
     'commit' => '',
     'placeholder' => '',
     'list' => null,
+    'inputId' => null,
 ])
 
 @php
@@ -22,7 +23,7 @@
             <button type="button" @click.stop="removeTag(tag){{ $after }}" class="rounded p-0.5 hover:bg-accent/15" aria-label="{{ __('common.delete') }}"><x-icon name="x-mark" class="h-3 w-3" /></button>
         </span>
     </template>
-    <input type="text" x-ref="tagInput" x-model="tagDraft"
+    <input type="text" @if ($inputId) id="{{ $inputId }}" @endif x-ref="tagInput" x-model="tagDraft"
         @input="onTagInput(){{ $after }}"
         @keydown.enter.prevent="commitTag(){{ $after }}"
         @keydown.backspace="tagBackspace(){{ $after }}"

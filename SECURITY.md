@@ -11,7 +11,9 @@ Record the exact Git commit, scope, independent cryptography reviewer, signed
 report location, unresolved issues and accountable approver. Cover browser
 delivery integrity, recovery, key wrapping, sharing and revocation. A missing
 review leaves approval pending. The application security owner must recheck
-the Alpine unsafe-eval exception at each release. Compare the deployed
+the Alpine unsafe-eval exception for the authenticated shell and share pages
+at each release. The credential entry pages use a separate policy without
+dynamic script evaluation. Compare the deployed
 application and isolated download headers against SecurityHeadersTest. Verify
 the approved inline script hash and the separate restrictive download policy.
 

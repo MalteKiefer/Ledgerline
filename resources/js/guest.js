@@ -1,6 +1,2 @@
-// Auth pages only need the fragment handler and Alpine for recovery codes.
+// The link credential stays in the guest page's module scope.
 import './shared/secret-link';
-import Alpine from 'alpinejs';
-
-window.Alpine = Alpine;
-Alpine.start();

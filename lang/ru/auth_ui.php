@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     // Login
     'login_title' => 'Вход',
-    'login_subtitle' => 'Войдите в свой аккаунт Ledgerline.',
+    'login_subtitle' => 'Храните файлы, фотографии и встречи в своём личном облаке.',
     'email' => 'Эл. почта',
     'password' => 'Пароль аккаунта',
     'remember' => 'Оставаться в системе',
@@ -56,6 +56,7 @@ return [
     // Invite / reset link (mail-independent)
     'invite_title' => 'Задайте пароль',
     'invite_subtitle' => 'Выберите пароль для :email.',
+    'invite_purpose' => 'Это приглашение даёт доступ к этому экземпляру Ledgerline. Задайте пароль аккаунта. После входа выберите отдельную парольную фразу для зашифрованного хранилища.',
     'invite_password_hint' => 'Не менее 12 символов.',
     'invite_button' => 'Задать пароль и войти',
     'invite_invalid' => 'Эта ссылка недействительна, истекла или уже использована.',
