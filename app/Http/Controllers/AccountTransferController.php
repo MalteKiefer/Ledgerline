@@ -41,8 +41,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /**
  * Move encrypted roots between vaults. The browser handles all key changes.
  *
- * @phpstan-type ImportHistory array{version: int, ciphertext: string, saved_at: ?string, refs: array}
- * @phpstan-type ImportRoot array{store: string, version: int, ciphertext: string, refs: array, history: list<ImportHistory>}
+ * @phpstan-type ImportHistory array{version: int, ciphertext: string, saved_at: ?string, refs: list<mixed>}
+ * @phpstan-type ImportRoot array{store: string, version: int, ciphertext: string, refs: list<mixed>, history: list<ImportHistory>}
  * @phpstan-type ImportRefs array{module: string, ids: list<string>}
  * @phpstan-type ImportMail array{id: string, folder: string, saved_at: ?string, trashed: bool, sealed_key: string, dedup: string, envelope: ?string, envelope_key: ?string}
  */
