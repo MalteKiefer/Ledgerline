@@ -7,5 +7,9 @@
             <p class="flex-1 text-sm text-gray-500 dark:text-gray-400">{{ __('account.export_hint') }}</p>
             <x-button :href="route('account.export')" icon="arrow-down-tray" class="shrink-0">{{ __('account.export_button') }}</x-button>
         </div>
+        @if (auth()->user()->canModule('files'))
+            <p class="mt-4 text-sm">{{ __('account.transfer_files') }}</p>
+            <x-button variant="secondary" :href="route('files.index')" class="mt-2">{{ __('dashboard.files_module') }}</x-button>
+        @endif
     </div>
 </x-layouts.app>

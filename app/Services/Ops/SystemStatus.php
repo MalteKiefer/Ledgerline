@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Ops;
 
-use App\Models\BackupRun;
+use App\Models\BackupJob;
 use App\Models\ErrorEvent;
-use App\Models\FileBlob;
-use App\Models\GalleryBlob;
 use App\Providers\AppServiceProvider;
+use App\Support\BlobRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Cache;
@@ -27,22 +26,41 @@ class SystemStatus
      * @return array{
      *   version: string,
      *   queue: array{pending: int, failed: int},
-     *   storage: array{files: int, gallery: int, database: int, total: int},
+     *   storage: array<string, int>,
      *   errors: array{unresolved: int, total: int, lastAt: ?string},
-     *   backup: array{lastSuccessAt: ?string},
+     *   backup: array{lastSuccessAt: ?string, lastVerifyStatus:string,lastVerifyAt:?string,jobs:array<int,array{at:?string,ok:bool,latestOk:bool}>},
      *   scheduler: array{lastRunAt: ?string},
      *   disk: array{free: int, total: int}
      * }
      */
     public function snapshot(): array
     {
-        $files = (int) FileBlob::sum('size');
-        $gallery = (int) GalleryBlob::sum('size');
+        $sizes = [];
+        foreach (BlobRegistry::modules() as $module) {
+            $sizes[$module] = (int) BlobRegistry::model($module)::query()->sum('size');
+        }
         $database = $this->databaseBytes();
 
         $lastError = ErrorEvent::whereNull('resolved_at')->max('last_seen_at');
-        $lastBackup = BackupRun::where('status', 'success')->max('finished_at');
-        $lastVerified = BackupRun::whereNotNull('verified_at')->orderByDesc('verified_at')->first();
+        $jobs = [];
+        $lastBackup = $lastVerified = null;
+        $missing = $unverified = false;
+        foreach (BackupJob::where('enabled', true)->get() as $job) {
+            $complete = $job->latestComplete();
+            $jobs[$job->id] = [
+                'at' => $this->toIso($complete['at']),
+                'ok' => $complete['ok'],
+                'latestOk' => $complete['at'] !== null && $job->last_status === 'success',
+            ];
+            $missing = $missing || $complete['at'] === null;
+            $unverified = $unverified || ! $complete['ok'] || ! $jobs[$job->id]['latestOk'];
+            if ($complete['at'] !== null && ($lastBackup === null || $complete['at']->lt($lastBackup))) {
+                $lastBackup = $complete['at'];
+            }
+            if ($complete['verified'] !== null && ($lastVerified === null || $complete['verified']->lt($lastVerified))) {
+                $lastVerified = $complete['verified'];
+            }
+        }
 
         $appVersion = config('app.version');
 
@@ -53,10 +71,9 @@ class SystemStatus
                 'failed' => $this->tableCount('failed_jobs'),
             ],
             'storage' => [
-                'files' => $files,
-                'gallery' => $gallery,
+                ...$sizes,
                 'database' => $database,
-                'total' => $files + $gallery + $database,
+                'total' => array_sum($sizes) + $database,
             ],
             'errors' => [
                 'unresolved' => ErrorEvent::whereNull('resolved_at')->count(),
@@ -64,9 +81,10 @@ class SystemStatus
                 'lastAt' => $this->toIso($lastError),
             ],
             'backup' => [
-                'lastSuccessAt' => $this->toIso($lastBackup),
-                'lastVerifyStatus' => $lastVerified?->verify_status,
-                'lastVerifyAt' => $this->toIso($lastVerified?->verified_at),
+                'jobs' => $jobs,
+                'lastSuccessAt' => $missing ? null : $this->toIso($lastBackup),
+                'lastVerifyStatus' => $jobs !== [] && ! $unverified ? 'ok' : 'failed',
+                'lastVerifyAt' => $this->toIso($lastVerified),
             ],
             'scheduler' => [
                 'lastRunAt' => $this->schedulerLastRun(),

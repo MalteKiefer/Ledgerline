@@ -48,7 +48,3 @@
                         </template>
                     </div>
                 </div>
-
-                {{-- No import/export/link-check under zero-knowledge: the server
-                     can't read the sealed URLs (a client-side HTML import could be
-                     added later). --}}

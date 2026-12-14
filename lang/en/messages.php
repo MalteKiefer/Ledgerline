@@ -10,7 +10,7 @@ return [
         'passwords' => 'Passwords',
         'contacts' => 'Contacts',
         'invoices' => 'Invoices',
-        'mail' => 'Mail',
+        'mail' => 'Mail archive',
         'finance' => 'Finance',
         'files' => 'Files',
         'gallery' => 'Gallery',

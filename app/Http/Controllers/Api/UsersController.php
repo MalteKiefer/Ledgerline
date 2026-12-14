@@ -209,6 +209,7 @@ class UsersController extends Controller
     public function inviteLink(Request $request, User $user): JsonResponse
     {
         $request->validate([
+            'purpose' => ['sometimes', 'in:invite,reset'],
             'ttl_hours' => ['required', 'integer', 'in:'.implode(',', InviteLink::TTL_HOURS)],
             'send' => ['nullable', 'boolean'],
         ]);
@@ -232,7 +233,7 @@ class UsersController extends Controller
 
         $sent = false;
         if ($request->boolean('send') && AppSettings::current()->mail_enabled) {
-            $user->notify(new InviteLinkNotification($url, $link->expires_at));
+            $user->notify(new InviteLinkNotification($url, $link->expires_at, $this->requireUser($request)->name, $request->input('purpose', $user->last_login_at ? 'reset' : 'invite') === 'reset'));
             $sent = true;
         }
 

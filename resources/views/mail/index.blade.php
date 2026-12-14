@@ -44,6 +44,12 @@
                 <input type="file" x-ref="eml" multiple accept=".eml,message/rfc822" class="hidden" @change="importMail($event.target)" />
                 <x-button variant="primary" icon="arrow-up-tray" ::disabled="importing || loading" @click="$refs.eml.click()">{{ __('mail.import_eml') }}</x-button>
                 <span class="text-xs text-gray-500">{{ __('mail.import_hint') }}</span>
+                <details x-cloak x-show="!importing && (failedFiles.length || pendingFiles.length)" class="w-full text-sm">
+                    <summary class="cursor-pointer">{{ __('mail.failed_files') }} / {{ __('mail.pending_files') }}</summary>
+                    <p x-show="failedFiles.length">{{ __('mail.failed_files') }} · <span x-text="failedFiles.map(f => f.name).join(', ')"></span></p>
+                    <p x-show="pendingFiles.length">{{ __('mail.pending_files') }} · <span x-text="pendingFiles.map(f => f.name).join(', ')"></span></p>
+                    <x-button variant="secondary" ::disabled="importing || loading" @click="importMail({ files: failedFiles.concat(pendingFiles) })">{{ __('common.retry') }}</x-button>
+                </details>
                 <span role="status" class="text-sm" x-text="importing ? progress + '/' + progressTotal : importResult"></span>
             </div>
 
@@ -151,14 +157,14 @@
                             <tbody class="divide-y divide-black/[0.06] dark:divide-white/10">
                                 <template x-for="r in pageRows" :key="r.id">
                                     <tr class="cursor-pointer hover:bg-accent/5" :class="{ 'opacity-50': !r.ok, 'bg-accent/5': isSelected(r.id) }" @click="openMessage(r)">
-                                        <td class="px-3 py-2.5" @click.stop><input type="checkbox" :checked="isSelected(r.id)" @change="toggleSelect(r.id)" class="rounded border-gray-300 dark:border-gray-700 text-accent focus:ring-accent"></td>
+                                        <td class="px-3 py-2.5" @click.stop><input type="checkbox" :aria-label="r.subject || @js(__('mail.no_subject'))" :checked="isSelected(r.id)" @change="toggleSelect(r.id)" class="rounded border-gray-300 dark:border-gray-700 text-accent focus:ring-accent"></td>
                                         <td class="truncate px-3 py-2.5"><x-badge variant="gray" x-text="r.folder"></x-badge></td>
                                         <td class="truncate px-3 py-2.5 text-gray-500" x-text="r.mailbox" :title="r.mailbox"></td>
                                         <td class="truncate px-3 py-2.5" x-text="r.from" :title="r.from"></td>
                                         <td class="truncate px-3 py-2.5 text-gray-500" x-text="r.to" :title="r.to"></td>
                                         <td class="truncate px-3 py-2.5 text-gray-900 dark:text-gray-100" :class="r.seen ? 'font-medium' : 'font-bold'" :title="r.subject">
                                             <span x-show="r.spam" x-cloak class="mr-1 align-middle"><x-badge variant="error">{{ __('mail.spam') }}</x-badge></span>
-                                            <span x-text="r.subject"></span>
+                                            <button type="button" class="max-w-full truncate text-left align-middle hover:underline focus-visible:underline" @click.stop="openMessage(r)" x-text="r.subject || @js(__('mail.no_subject'))"></button>
                                         </td>
                                         <td class="truncate px-3 py-2.5 text-gray-500 tabular-nums" x-text="r.dateLabel" :title="r.dateLabel"></td>
                                         <td class="px-3 py-2.5 text-center">

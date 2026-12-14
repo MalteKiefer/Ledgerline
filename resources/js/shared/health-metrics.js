@@ -187,8 +187,9 @@ export function csvCell(field) {
 export function csvRows(entries, key, unitCfg) {
     const header = ['date', 'time', 'value', 'value2', 'unit', 'note'];
 
+    if (key === 'all') header.unshift('metric');
     const filtered = entries
-        .filter((e) => e.metric === key)
+        .filter((e) => key === 'all' || e.metric === key)
         .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
 
     const rows = filtered.map((e) => {
@@ -198,19 +199,19 @@ export function csvRows(entries, key, unitCfg) {
 
         let displayV = e.v;
         let displayV2 = e.v2 ?? null;
-        let unit = metric(key)?.unit ?? '';
+        let unit = metric(e.metric)?.unit ?? '';
 
-        if (key === 'weight') {
+        if (e.metric === 'weight') {
             if (unitCfg.weight === 'lb') {
                 displayV = kgToLb(e.v);
                 unit = 'lb';
             }
-        } else if (key === 'temp') {
+        } else if (e.metric === 'temp') {
             if (unitCfg.temp === 'f') {
                 displayV = cToF(e.v);
                 unit = '°F';
             }
-        } else if (key === 'glucose') {
+        } else if (e.metric === 'glucose') {
             if (unitCfg.glucose === 'mmoll') {
                 displayV = mgdlToMmoll(e.v);
                 unit = 'mmol/L';
@@ -218,6 +219,7 @@ export function csvRows(entries, key, unitCfg) {
         }
 
         return [
+            ...(key === 'all' ? [e.metric] : []),
             date,
             time,
             String(displayV),

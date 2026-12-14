@@ -13,10 +13,12 @@
             hours: @js(__('calendar.rem_hours')), days: @js(__('calendar.rem_days')),
         },
         untitled: @js(__('calendar.untitled')),
+        updateEvents: @js(__('calendar.update_events')),
         import_done: @js(__('calendar.import_done')),
         feed: { birthday: @js(__('calendar.feed_birthday')), anniversary: @js(__('calendar.feed_anniversary')) },
         remindersUrl: '{{ route('calendar.reminders') }}',
         schoolLabel: @js(__('calendar.school_label')),
+        ambiguousEvents: @js(__('calendar.ambiguous_events')),
         icsError: @js(__('calendar.ics_error')),
         contactsUrl: '{{ route('contacts.index') }}',
         kind: { birthday: @js(__('calendar.kind_birthday')), anniversary: @js(__('calendar.kind_anniversary')) },
@@ -69,14 +71,22 @@
             <button type="button" @click="switchView('day')" class="rounded-lg px-3 py-1 text-sm font-medium transition" :class="view === 'day' ? 'bg-white dark:bg-[#2c2c2e] text-accent shadow-sm' : 'text-gray-500 hover:text-accent'">{{ __('calendar.view_day') }}</button>
           </div>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="text-sm">{{ __('calendar.transfer') }}
+            <select class="max-w-40 rounded-lg bg-transparent text-sm" x-model="transferCal">
+              <template x-for="cal in calendars" :key="cal.id"><option :value="cal.id" x-text="cal.name"></option></template>
+            </select>
+          </label>
           <input type="file" x-ref="icsInput" accept=".ics,text/calendar" class="hidden" @change="importIcs($event.target.files); $event.target.value = ''">
           <x-button variant="secondary" size="sm" icon="arrow-down-tray" @click="$refs.icsInput.click()">{{ __('calendar.import') }}</x-button>
-          <x-button variant="secondary" size="sm" icon="arrow-up-tray" @click="exportIcs()">{{ __('calendar.export') }}</x-button>
+          <x-button variant="secondary" size="sm" icon="arrow-up-tray" @click="exportIcs(transferCal || _defaultCalendarId())">{{ __('calendar.export') }}</x-button>
+          <x-button variant="secondary" size="sm" x-show="calendars.length > 1" @click="exportIcs()">{{ __('calendar.export_all') }}</x-button>
           <x-button variant="secondary" size="sm" icon="cog-6-tooth" @click="openCalMgr()">{{ __('calendar.calendars') }}</x-button>
           <x-button variant="primary" size="sm" icon="plus" @click="openNew()">{{ __('calendar.add_event') }}</x-button>
         </div>
       </div>
+
+      <p class="mb-3 text-xs text-gray-500">{{ __('calendar.transfer_hint') }}</p>
 
       {{-- Month grid --}}
       <div x-show="view === 'month'" class="ll-card !p-0 overflow-hidden">
@@ -148,8 +158,13 @@
           </div>
           <template x-for="iso in gridDays" :key="'col'+iso">
             <div class="relative border-l border-black/[0.06] dark:border-white/10">
-              <template x-for="h in gridHours" :key="'c'+iso+h">
-                <div class="h-12 cursor-pointer border-b border-black/[0.04] dark:border-white/[0.06] hover:bg-accent/5" @click="openSlot(iso, h)"></div>
+              <template x-for="(h, slotIndex) in gridHours" :key="'c'+iso+h">
+                <button type="button" class="block h-12 w-full cursor-pointer border-b border-black/[0.04] dark:border-white/[0.06] hover:bg-accent/5 focus-visible:bg-accent/10"
+                    :data-hour="h" :tabindex="slotIndex === 0 ? 0 : -1"
+                    :aria-label="fmtDay(iso + 'T12:00:00') + ', ' + String(h).padStart(2, '0') + ':00'"
+                    @keydown.up.prevent="$el.previousElementSibling?.matches('[data-hour]') && $el.previousElementSibling.focus()"
+                    @keydown.down.prevent="$el.nextElementSibling?.matches('[data-hour]') && $el.nextElementSibling.focus()"
+                    @click="openSlot(iso, h)"></button>
               </template>
               <template x-for="ev in timedEventsForDay(iso)" :key="'e'+ev.id+iso">
                 <button type="button" @click.stop="openEvent(ev)" class="absolute left-0.5 right-0.5 overflow-hidden rounded px-1 py-0.5 text-left text-[11px] leading-tight text-white shadow-sm" :style="{ top: eventStyle(ev).top, height: eventStyle(ev).height, background: calColor(ev.calendarId) }" :title="ev.title">

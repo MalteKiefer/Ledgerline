@@ -349,6 +349,9 @@
                             <x-action-menu-item icon="arrow-down-tray" class="no-print" @click="exportCsv(selectedMetric)" x-show="entriesFor(selectedMetric).length > 0">
                                 {{ __('health.export_csv') }}
                             </x-action-menu-item>
+                            <x-action-menu-item icon="arrow-down-tray" class="no-print" @click="exportCsv('all')" x-show="entries.length">
+                                {{ __('health.export_all') }}
+                            </x-action-menu-item>
                             <x-action-menu-item icon="document-text" class="no-print" @click="enterReport()">
                                 {{ __('health.report') }}
                             </x-action-menu-item>

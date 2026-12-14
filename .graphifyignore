@@ -29,3 +29,5 @@ secrets/
 .env.*
 public/face-models/
 public/clip/
+
+.deploy/

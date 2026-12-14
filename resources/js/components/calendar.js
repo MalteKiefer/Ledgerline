@@ -57,6 +57,7 @@ export default (labels = {}) => ({
         map: { calendars: 'calendars', events: 'events', settings: 'settings' },
         afterLoad: (self, ms) => self._ensureDefault(ms),
         onLock: (self) => {
+            self._transferCal = '';
             self.schoolForm = { country: 'DE', region: '' };
             self._subForm = { name: '', color: '#3b9fd6' };
             self._subRaw = []; self._contacts = []; self.editorOpen = false;
@@ -731,49 +732,71 @@ export default (labels = {}) => ({
     },
 
     // ---- iCalendar import / export (client-only, ZK) ----
-    exportIcs() {
-        const name = (this.calendars[0] && this.calendars[0].name) || 'Ledgerline';
-        const ics = buildIcs(this.events, name);
-        saveBlobAs(new Blob([ics], { type: 'text/calendar' }), 'ledgerline-calendar.ics');
+    _transferCal: '',
+    get transferCal() {
+        return this.calendars.some(c => c.id === this._transferCal) ? this._transferCal : this._defaultCalendarId();
+    },
+    set transferCal(id) { this._transferCal = id; },
+    exportIcs(id = null) {
+        const name = this.calendars.find(c => c.id === id)?.name || 'Ledgerline';
+        const ics = buildIcs(id ? this.events.filter(e => e.calendarId === id) : this.events, name);
+        saveBlobAs(ics, name.replace(/[\\/:*?"<>|]/g, '_') + '.ics', 'text/calendar');
     },
     async importIcs(fileList) {
         const files = Array.from(fileList || []);
         if (!files.length) return;
-        const calId = this._defaultCalendarId();
+        const calId = this.transferCal;
+        const target = this.events;
+        const active = () => this.state === 'ready' && this.events === target && this.calendars.some(c => c.id === calId);
         const now = new Date().toISOString();
         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-        let added = 0;
-        for (const file of files) {
-            let text = '';
-            try { text = await file.text(); } catch { continue; }
-            for (const e of parseIcs(text)) {
-                if (!e.start) continue;
-                this.events.push({
-                    id: newId(),
-                    calendarId: calId,
-                    title: e.title || '',
-                    description: e.description || '',
-                    location: e.location || null,
-                    allDay: !!e.allDay,
-                    start: e.start,
-                    end: e.end || e.start,
-                    tz,
-                    rrule: e.rrule || null,
-                    exdates: Array.isArray(e.exdates) ? e.exdates : [],
-                    reminders: Array.isArray(e.reminders) ? e.reminders : [],
-                    status: 'confirmed',
-                    createdAt: now,
-                    updatedAt: now,
-                });
-                added++;
+        const key = e => JSON.stringify(e.uid ? [e.uid, e.icsRecurrenceId || ''] : [null, e.start, e.title || '']);
+        const incoming = new Map();
+        try {
+            for (const file of files) {
+                if (file.size > 5 * 1024 * 1024) throw new Error();
+                const text = await file.text();
+                if (!/^BEGIN:VCALENDAR\s*$/im.test(text) || !/^END:VCALENDAR\s*$/im.test(text)) throw new Error();
+                const events = parseIcs(text).filter(e => e.start);
+                if (!events.length) throw new Error();
+                for (const event of events) {
+                    const id = key(event);
+                    if (incoming.has(id) && JSON.stringify(incoming.get(id)) !== JSON.stringify(event)) {
+                        window.llToast?.(this.labels.ambiguousEvents);
+                        return;
+                    }
+                    incoming.set(id, event);
+                }
             }
+        } catch { window.llToast?.(this.labels.icsError); return; }
+        if (!active()) return;
+        const current = new Map();
+        for (const e of target.filter(e => e.calendarId === calId)) {
+            if (incoming.has(key(e)) && current.has(key(e))) {
+                window.llToast?.(this.labels.ambiguousEvents);
+                return;
+            }
+            current.set(key(e), e);
+            if (!e.uid) current.set(key({ uid: e.id + '@ledgerline' }), e);
         }
-        if (added) {
-            this._mut++;
-            this._save();
-            this._queueRemSync();
+        const repeats = [...incoming.keys()].filter(k => current.has(k)).length;
+        if (repeats && !await this.$store.confirm.ask(this.labels.updateEvents.replace(':n', repeats))) return;
+        if (!active()) return;
+        for (const [k, e] of incoming) {
+            const values = {
+                uid: e.uid || null, icsRecurrenceId: e.icsRecurrenceId || null,
+                title: e.title || '', description: e.description || '', location: e.location || null,
+                allDay: !!e.allDay, start: e.start, end: e.end || e.start, tz,
+                rrule: e.rrule || null, exdates: e.exdates, reminders: e.reminders, updatedAt: now,
+            };
+            const old = current.get(k);
+            if (old) Object.assign(old, values);
+            else target.push({ id: newId(), calendarId: calId, status: 'confirmed', createdAt: now, ...values });
         }
-        window.llToast?.((this.labels.import_done || ':n imported').replace(':n', added));
+        this._mut++;
+        this._save();
+        this._queueRemSync();
+        window.llToast?.((this.labels.import_done || ':n imported').replace(':n', incoming.size));
     },
 
     closeBdayDetail() { this.bdayDetail = null; },

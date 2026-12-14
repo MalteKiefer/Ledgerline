@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Models\GalleryStore;
 use App\Models\User;
 use App\Support\BlobAudit;
 use App\Support\BlobStore;
+use App\Support\BlobWriteLock;
 use App\Support\SealedStream;
 use Aws\S3\Exception\S3Exception;
 use Aws\S3\S3Client;
 use Carbon\Carbon;
-use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -19,6 +20,7 @@ use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -231,8 +233,8 @@ abstract class BlobStoreController extends Controller
         $this->authorizeReconcile($request);
 
         $request->validate([
-            'blobs' => ['present', 'array', 'max:100000'],
-            'blobs.*' => ['uuid'],
+            'version' => [$this->module() === 'gallery' ? 'required' : 'sometimes', 'integer', 'min:0'],
+            'blobs' => ['present', 'array', 'list', 'max:100000'],
             // Explicit acknowledgement that an EMPTY live-set (prune everything) is
             // intended. A client with a degraded/failed index must never send this;
             // the guard below refuses an empty-set prune of a non-empty ledger without it.
@@ -240,7 +242,12 @@ abstract class BlobStoreController extends Controller
         ]);
 
         $lockId = $this->reconcileLockId($request);
-        $live = array_flip($request->collect('blobs')->map(static fn ($b): string => is_scalar($b) ? (string) $b : '')->all());
+        // Avoid expanding 100,000 wildcard rules before the list limit is checked.
+        $live = [];
+        foreach ($request->collect('blobs') as $id) {
+            abort_unless(is_string($id) && Str::isUuid($id), 422);
+            $live[$id] = true;
+        }
 
         // Floor guard against a catastrophic wipe: if the caller's live-set is EMPTY
         // but its ledger still holds blobs, that is almost always a bug (a failed/
@@ -264,6 +271,10 @@ abstract class BlobStoreController extends Controller
         // Serialize against the ledger scope's lock so concurrent reconciles from
         // different members of the same shared scope don't race against each other.
         $this->withUserLock($lockId, function () use ($request, $live, $grace, $disk, $prefix, $lockId): void {
+            if ($prefix === 'gallery') {
+                $version = GalleryStore::query()->whereKey($lockId)->first(['version'])?->version ?? 0;
+                abort_if((int) $version !== $request->integer('version'), 409, 'Gallery index changed');
+            }
             (clone $this->scopeLedger($request))
                 ->where('created_at', '<', $grace)
                 ->orderBy('blob')
@@ -277,8 +288,18 @@ abstract class BlobStoreController extends Controller
                             continue;
                         }
                         $size = $row->getAttribute('size');
-                        $disk->delete($prefix.'/'.$blob);
-                        $row->delete();
+                        abort_unless($row->delete() === true, 503);
+                        // Commit ledger changes first. An interrupted unlink is
+                        // recoverable by the orphan sweep. A rolled back deletion
+                        // must never leave a ledger pointing at a missing object.
+                        $unlink = static function () use ($disk, $prefix, $blob): void {
+                            abort_unless($disk->delete($prefix.'/'.$blob), 503);
+                        };
+                        if (DB::transactionLevel() > 0) {
+                            DB::afterCommit($unlink);
+                        } else {
+                            $unlink();
+                        }
                         // Forensic trail: a reconcile freed this grace-expired,
                         // no-longer-referenced blob. This is the path that reclaimed
                         // the missing shard in the incident — every deletion is logged
@@ -620,15 +641,9 @@ abstract class BlobStoreController extends Controller
      */
     private function withUserLock(int $userId, \Closure $fn)
     {
-        // Long TTL so the lock can't auto-expire mid-operation and admit a second
-        // writer; a genuine contention timeout becomes a clean 429 (retryable).
-        try {
-            $scope = $this->module() === 'shared-folders' ? 'files' : $this->module();
+        $scope = $this->module() === 'shared-folders' ? 'files' : $this->module();
 
-            return Cache::lock($scope.'-write:'.$userId, 120)->block(20, $fn);
-        } catch (LockTimeoutException $e) {
-            abort(429, __('files.busy'));
-        }
+        return BlobWriteLock::run($scope, $userId, $fn);
     }
 
     /** Stream a stored blob's ciphertext back to the browser (owner only). */

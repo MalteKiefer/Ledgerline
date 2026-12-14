@@ -2307,7 +2307,8 @@ export default (config = {}, labels = {}) => ({
                 : new Uint8Array(await (await this._invoicePdfBlob(i)).arrayBuffer());
             if (! this.$store.vault.unlocked || ! this.mailOpen || this._mailInv !== i) return;
             const draft = invoiceDraft(this.mailTo.trim(), this.mailSubject, this.mailBody, pdf);
-            saveBlobAs(draft, 'invoice.eml', draft.type);
+            const number = String(i.number).replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 100);
+            saveBlobAs(draft, 'invoice-' + number + '.eml', draft.type);
             this.closeMailInvoice();
         } catch { window.llToast(labels.mail_failed); }
         finally { this.mailBusy = false; }

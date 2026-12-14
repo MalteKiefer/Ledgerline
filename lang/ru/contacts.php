@@ -92,8 +92,9 @@ return [
     'import' => 'Импортировать vCard',
     'export' => 'Экспортировать vCard',
     'export_all' => 'Экспортировать все',
-    'imported' => 'Импортировано контактов: :n',
+    'imported' => 'Новых: :n, без изменений: :same, отличий: :changed, обновлено: :updated',
     'import_failed' => 'Не удалось прочитать файл vCard.',
     'finance_receipts' => 'Финансовые чеки',
     'finance_receipt' => 'Чек',
+    'replace_card' => 'Применить изменения полей контакта? Отмена сохранит старые данные.',
 ];

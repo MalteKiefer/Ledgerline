@@ -10,6 +10,7 @@ export default (labels = {}) => ({
         self.previewHtml = '';
     } }),
     notes: [],
+    resultLimit: 50,
     currentId: null,
     view: 'active', // active | trash
     previewHtml: '',
@@ -17,6 +18,11 @@ export default (labels = {}) => ({
 
     async init() {
         await this._initZk();
+        if (this.state === 'ready' && location.hash === '#new' && sessionStorage.getItem('new-notes')) {
+            sessionStorage.removeItem('new-notes');
+            history.replaceState(null, '', location.pathname + location.search);
+            this.newNote();
+        }
         // Deep link (#note=<id>, e.g. from the dashboard "recent notes" widget) → open it.
         const nid = new URLSearchParams(location.hash.slice(1)).get('note');
         if (nid) {
@@ -38,7 +44,7 @@ export default (labels = {}) => ({
                 || (n.content ?? '').toLowerCase().includes(q)
                 || (n.tags ?? []).some((t) => t.toLowerCase().includes(q)));
         }
-        return [...list].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (b.updated ?? '').localeCompare(a.updated ?? ''));
+        return list.sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (b.updated ?? '').localeCompare(a.updated ?? ''));
     },
 
     excerpt(n) { return (n.content ?? '').replace(/[#*_`>\[\]()-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80); },

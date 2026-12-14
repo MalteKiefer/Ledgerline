@@ -8,7 +8,7 @@ import { jsonClone } from '../shared/clone';
 import { Vault, VaultShareCrypto } from '../vault';
 import { mergeManifest } from '../shared/manifest-merge';
 import { fetchDecrypt, fetchBlobBuffer, queueBlobDelete } from '../shared/blob-io';
-import { collectSubtree } from './files-subtree';
+import { collectSubtree, folderArchive } from './files-subtree';
 import { parseTags, addTags, removeTagFrom, popTag } from '../shared/tag-chips';
 import { padBlob, padmeSize } from '../shared/padme';
 import { saveBlobAs, formatDate } from '../shared/dom';
@@ -1949,6 +1949,7 @@ export default (config = {}, labels = {}) => ({
     get uploading() {
         return this.uploadBatches > 0 || this.uploads.some((u) => u.state === 'pending' || u.state === 'uploading');
     },
+    get uploadErrorCount() { return this.uploads.filter((u) => u.state === 'error').length; },
     get uploadsDone() {
         return this.uploads.filter((u) => u.state === 'done' || u.state === 'error').length;
     },
@@ -1982,6 +1983,28 @@ export default (config = {}, labels = {}) => ({
             read: () => this.fetchPlain(row),
             stream: (writable, signal) => this._writeDecrypted(row, writable, signal),
         });
+    },
+
+    async downloadFolder(row) {
+        if (row.shared || this._isSharedContext() || this.dl.active) return;
+        const manifest = this.manifest;
+        if (!await this.$store.confirm.ask(labels.zipWarning)) return;
+        const active = () => this.$store.vault.unlocked && this.manifest === manifest;
+        if (!active()) return;
+        this.dl = { active: true, done: 0, total: 1 };
+        try {
+            const tree = collectSubtree(manifest.folders, manifest.files, row.id);
+            this.dl.total = tree.files.filter(f => !f.trashed).length || 1;
+            const archive = await folderArchive(tree, async file => {
+                if (!active()) throw new Error('Locked');
+                const bytes = await this.fetchPlain(file);
+                this.dl.done++;
+                return bytes;
+            });
+            if (active()) saveBlobAs(archive, 'ledgerline-files.zip', 'application/zip');
+        } catch (e) {
+            if (active()) this.error = e.message === 'archive limit' ? labels.zipLimit : labels.downloadFailed;
+        } finally { this.dl.active = false; }
     },
 
     async download(row) {

@@ -83,6 +83,7 @@ return [
     'kind_anniversary' => 'Jahrestag',
     'sub_heading' => 'Abonnierte Kalender',
     'sub_name' => 'Name',
+    'ambiguous_events' => 'Mehrere Termine haben dieselbe Kennung. Keine Änderungen übernommen.',
     'ics_error' => 'Gültige ICS Datei mit Terminen erwartet (max. 5 MiB).',
     'sub_add' => 'Abonnieren',
     'sub_none' => 'Noch keine Abos.',
@@ -123,4 +124,8 @@ return [
     'share_fp_verified' => 'Fingerprint verifiziert.',
     'share_invite_invalid' => 'Diese Einladung konnte nicht geöffnet werden.',
     'share_readonly' => 'Du kannst diesen Kalender nur ansehen.',
-    'shared_badge' => 'Geteilt', ];
+    'shared_badge' => 'Geteilt',     'transfer' => 'Ziel und Export',
+    'transfer_hint' => 'Einmaliger Import. Für ersetzbare Abos unter Kalender die bestehende Quelle aktualisieren.',
+    'update_events' => ':n vorhandene Termine mit den importierten Werten aktualisieren? Abbrechen verwirft den gesamten Import.',
+    'export_all' => 'Alle exportieren',
+];

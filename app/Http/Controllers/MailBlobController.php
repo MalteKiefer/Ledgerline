@@ -47,26 +47,25 @@ class MailBlobController extends BlobStoreController
         $id = (string) Str::uuid();
         $path = 'mail/'.$id;
 
-        // Serialize imports for one owner. A retry of an acknowledged or interrupted
-        // upload must not create another archive entry or replace an immutable blob.
+        $existing = MailMessage::query()->ownedBy($user->id)->where('content_hash', $tag)->first();
+        if ($existing !== null) {
+            return $this->duplicate($request, $existing);
+        }
+        $quota = $this->quotaBytes($user->id);
+        abort_if($quota > 0 && $this->usedBytesFor($request) + $size > $quota, 413, __('files.quota_exceeded'));
+        $disk = $this->disk();
         try {
-            return DB::transaction(function () use ($user, $request, $file, $size, $key, $tag, $id, $path): JsonResponse {
+            // Stage a unique object without holding a database lock. Recheck both
+            // deduplication and quota after taking the owner lock.
+            abort_if($disk->putFileAs('mail', $file, $id) === false || $disk->size($path) !== $size, 500, __('files.upload_failed'));
+            $result = DB::transaction(function () use ($user, $request, $size, $key, $tag, $id): JsonResponse|MailMessage {
                 $user->newQuery()->whereKey($user->id)->lockForUpdate()->firstOrFail();
-                $existing = MailMessage::query()->ownedBy($user->id)->where('content_hash', $tag)->first();
-                if ($existing !== null) {
-                    // A missing archive is not a successful retry. Keep the
-                    // original immutable row for recovery from a known backup.
-                    $existingPath = 'mail/'.$existing->id;
-                    abort_unless($this->scopeLedger($request)->whereKey($existing->id)->exists()
-                        && $this->disk()->exists($existingPath)
-                        && $this->disk()->size($existingPath) === $existing->size, 409);
-
-                    return response()->json(['id' => $existing->id, 'duplicate' => true]);
+                $duplicate = MailMessage::query()->ownedBy($user->id)->where('content_hash', $tag)->first();
+                if ($duplicate !== null) {
+                    return $duplicate;
                 }
                 $quota = $this->quotaBytes($user->id);
                 abort_if($quota > 0 && $this->usedBytesFor($request) + $size > $quota, 413, __('files.quota_exceeded'));
-                $disk = $this->disk();
-                abort_if($disk->putFileAs('mail', $file, $id) === false || $disk->size($path) !== $size, 500, __('files.upload_failed'));
                 $now = now();
                 MailBlob::create(['user_id' => $user->id, 'blob' => $id, 'size' => $size, 'created_at' => $now]);
                 $message = new MailMessage([
@@ -79,6 +78,13 @@ class MailBlobController extends BlobStoreController
 
                 return response()->json(['id' => $id, 'duplicate' => false], 201);
             });
+            if ($result instanceof MailMessage) {
+                $disk->delete($path);
+
+                return $this->duplicate($request, $result);
+            }
+
+            return $result;
         } catch (\Throwable $e) {
             // A lost commit acknowledgement must never cause us to erase a committed message.
             if (! MailBlob::query()->whereKey($id)->exists()) {
@@ -86,5 +92,15 @@ class MailBlobController extends BlobStoreController
             }
             throw $e;
         }
+    }
+
+    private function duplicate(Request $request, MailMessage $message): JsonResponse
+    {
+        $path = 'mail/'.$message->id;
+        abort_unless($this->scopeLedger($request)->whereKey($message->id)->exists()
+            && $this->disk()->exists($path)
+            && $this->disk()->size($path) === $message->size, 409);
+
+        return response()->json(['id' => $message->id, 'duplicate' => true]);
     }
 }

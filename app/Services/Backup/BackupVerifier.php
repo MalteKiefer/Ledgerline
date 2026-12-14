@@ -55,7 +55,7 @@ final class BackupVerifier
 
         // Folder mirror (files/gallery): confirm the objects are present.
         if (str_ends_with($run->filename, '/')) {
-            return $this->verifyMirror($fs, $run->filename, $run->bytes);
+            return $this->verifyMirror($fs, $run->filename, $run->archive_sha256);
         }
 
         if (! $fs->fileExists($run->filename)) {
@@ -134,30 +134,45 @@ final class BackupVerifier
     }
 
     /**
-     * @param  Filesystem  $fs
      * @return array{ok: bool, message: string}
      */
-    private function verifyMirror($fs, string $prefix, ?int $expectedBytes): array
+    private function verifyMirror(Filesystem $fs, string $prefix, ?string $digest): array
     {
-        $count = 0;
-        $bytes = 0;
+        if ($digest === null) {
+            throw new BackupFailure('No mirror inventory. Run a fresh backup before verification.');
+        }
+        $objects = new BackupIndex;
         foreach ($fs->listContents(rtrim($prefix, '/'), true) as $item) {
-            if ($item instanceof FileAttributes) {
-                $count++;
-                $bytes += (int) ($item->fileSize() ?? 0);
+            if ($item instanceof FileAttributes && str_starts_with($item->path(), $prefix)) {
+                $objects->add(substr($item->path(), strlen($prefix)), $item->fileSize() ?? $fs->fileSize($item->path()));
             }
         }
-
-        // A delta may still include deleted objects until the next full reconcile.
-        if ($expectedBytes !== null && $bytes < $expectedBytes) {
-            return ['ok' => false, 'message' => 'Mirror contains fewer bytes than the backed-up ledger.'];
+        $stream = $fs->readStream($prefix.'inventory-'.$digest.'.jsonl');
+        $count = $bytes = 0;
+        $hash = hash_init('sha256');
+        try {
+            $header = fgets($stream, 128);
+            if ($header !== "Ledgerline mirror v1\n") {
+                throw new BackupFailure('Invalid mirror inventory.');
+            }
+            hash_update($hash, $header);
+            while (($line = fgets($stream, 1024)) !== false) {
+                hash_update($hash, $line);
+                $entry = json_decode($line, true, 4, JSON_THROW_ON_ERROR);
+                if (! is_array($entry) || ! is_string($entry[0] ?? null) || ! is_int($entry[1] ?? null)
+                    || $objects->size($entry[0]) !== $entry[1]) {
+                    throw new BackupFailure('A required mirror object is missing or has the wrong size.');
+                }
+                $count++;
+                $bytes += $entry[1];
+            }
+            if (! feof($stream) || ! hash_equals($digest, hash_final($hash))) {
+                throw new BackupFailure('Mirror inventory checksum mismatch.');
+            }
+        } finally {
+            fclose($stream);
         }
-        if ($expectedBytes === 0 && $count === 0) {
-            return ['ok' => true, 'message' => 'No objects were expected for this source.'];
-        }
 
-        return $count > 0
-            ? ['ok' => true, 'message' => sprintf('Mirror present: %d object(s), %s.', $count, Bytes::format($bytes))]
-            : ['ok' => false, 'message' => 'The mirror folder is empty or missing.'];
+        return ['ok' => true, 'message' => sprintf('Verified mirror keys and sizes: %d object(s), %s.', $count, Bytes::format($bytes))];
     }
 }

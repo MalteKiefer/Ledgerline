@@ -66,9 +66,15 @@ class MetricsController extends Controller
         $gauge('ledgerline_queue_failed_jobs', 'Failed queued jobs.', $s['queue']['failed']);
         $gauge('ledgerline_errors_unresolved', 'Unresolved recorded errors.', $s['errors']['unresolved']);
         $gauge('ledgerline_errors_total', 'Total recorded error occurrences.', $s['errors']['total']);
-        $gauge('ledgerline_backup_last_success_timestamp_seconds', 'Last successful backup (unix time).', $ts($s['backup']['lastSuccessAt']));
+        $gauge('ledgerline_backup_last_success_timestamp_seconds', 'Oldest last complete backup across active jobs (unix time, 0 if missing).', $ts($s['backup']['lastSuccessAt']));
         $lastSuccessTs = $ts($s['backup']['lastSuccessAt']);
-        $gauge('ledgerline_backup_age_seconds', 'Seconds since the last successful backup (0 if none).', $lastSuccessTs > 0 ? max(0, CarbonImmutable::now()->getTimestamp() - $lastSuccessTs) : 0);
+        $gauge('ledgerline_backup_age_seconds', 'Oldest complete backup age across active jobs (-1 if missing).', $lastSuccessTs > 0 ? max(0, CarbonImmutable::now()->getTimestamp() - $lastSuccessTs) : -1);
+        foreach ($s['backup']['jobs'] as $id => $job) {
+            $labels = ['backup_id' => $id];
+            $gauge('ledgerline_backup_job_last_success_timestamp_seconds', 'Last complete backup (unix time, 0 if missing).', $ts($job['at']), $labels);
+            $gauge('ledgerline_backup_job_latest_ok', 'Latest job finished successfully.', (int) $job['latestOk'], $labels);
+            $gauge('ledgerline_backup_job_verified', 'Last complete backup verified across all sources.', (int) $job['ok'], $labels);
+        }
         $gauge('ledgerline_backup_verify_status', 'Latest backup verification (1 ok, 0 failed/none).', ($s['backup']['lastVerifyStatus'] ?? null) === 'ok' ? 1 : 0);
         $gauge('ledgerline_scheduler_last_run_timestamp_seconds', 'Last scheduler run (unix time).', $ts($s['scheduler']['lastRunAt']));
         $gauge('ledgerline_disk_free_bytes', 'Free bytes on the storage volume.', $s['disk']['free']);

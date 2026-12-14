@@ -123,6 +123,12 @@
                             </div>
                             <x-button variant="primary" size="sm" type="submit">{{ __('settings.users_invite_create') }}</x-button>
                             @if ($mailEnabled)
+                                <label class="text-xs">
+                                    <select name="purpose" aria-label="{{ __('auth_ui.invite_mail_subject', ['host' => request()->getHost()]) }}" class="rounded-lg border-gray-300 text-xs dark:bg-[#1c1c1e]">
+                                        <option value="invite">{{ __('auth_ui.invite_mail_subject', ['host' => request()->getHost()]) }}</option>
+                                        <option value="reset" @selected($u->last_login_at)>{{ __('auth_ui.reset_account') }}</option>
+                                    </select>
+                                </label>
                                 <x-button variant="secondary" size="sm" type="submit" name="send" value="1">{{ __('settings.users_invite_send') }}</x-button>
                             @endif
                         </form>

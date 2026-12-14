@@ -1,5 +1,7 @@
 <x-layouts.app :title="__('bookmarks.title')">
   <div x-data="bookmarks({
+        badHtml: @js(__('bookmarks.invalid_html')),
+        result: @js(__('bookmarks.import_result')),
         saveFailed: @js(__('bookmarks.save_failed')),
         deleteFolderConfirm: @js(__('bookmarks.delete_folder_confirm')),
         subfolderPrompt: @js(__('bookmarks.subfolder_prompt')),
@@ -17,6 +19,9 @@
       <div>
         <x-page-heading :title="__('bookmarks.title')">
             <x-slot:actions>
+                <input hidden x-ref="html" type="file" accept=".htm,.html,text/html" @change="importHtml($event.target.files[0]); $event.target.value = ''">
+                <x-button variant="secondary" @click="$refs.html.click()">{{ __('bookmarks.import_html') }}</x-button>
+                <x-button variant="secondary" @click="exportHtml()">{{ __('bookmarks.export_html') }}</x-button>
                 <x-button variant="primary" icon="plus" @click="newBookmark()">{{ __('bookmarks.new_bookmark') }}</x-button>
             </x-slot:actions>
         </x-page-heading>

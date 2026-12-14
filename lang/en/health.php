@@ -84,4 +84,5 @@ return [
     'report_status_ok' => 'OK',
     'report_status_amber' => 'Elevated',
     'report_status_red' => 'High',
+    'export_all' => 'All metrics as CSV',
 ];

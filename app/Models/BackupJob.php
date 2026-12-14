@@ -18,7 +18,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $last_run_at
  * @property Carbon|null $mirror_cursor
  * @property Carbon|null $last_full_mirror_at
- * @property array<string, array{target:string, full:string, cursor:?string}>|null $mirror_checkpoints
+ * @property array<string, array{target:string, full:string, cursor:?string, inventory?:string}>|null $mirror_checkpoints
  * @property list<string>|null $notify_channels
  */
 #[Fillable([
@@ -77,6 +77,37 @@ class BackupJob extends Model
     public function runs(): HasMany
     {
         return $this->hasMany(BackupRun::class);
+    }
+
+    /** @return list<string> */
+    public function completeBatchIds(int $limit): array
+    {
+        return array_values($this->runs()->whereNotNull('batch_id')
+            ->whereIn('source', self::SOURCES)->where('status', 'success')
+            ->whereNotNull('finished_at')->whereNotNull('filename')
+            ->groupBy('batch_id')->havingRaw('COUNT(DISTINCT source) = ?', [count(self::SOURCES)])
+            ->orderByRaw('MAX(id) DESC')->limit($limit)->pluck('batch_id')
+            ->filter(static fn (mixed $id): bool => is_string($id))->all());
+    }
+
+    /** @return array{at:?Carbon, verified:?Carbon, ok:bool} */
+    public function latestComplete(): array
+    {
+        $runs = $this->runs()->where('status', 'success')->whereNotNull('finished_at');
+        if ($this->source === 'all') {
+            $runs->whereIn('batch_id', $this->completeBatchIds(1));
+        } else {
+            $runs->whereNull('batch_id')->where('source', $this->source)->latest('id')->limit(1);
+        }
+        $set = $runs->get(['finished_at', 'verified_at', 'verify_status']);
+        $last = $set->sortByDesc('finished_at')->first();
+        $checked = $set->sortByDesc('verified_at')->first();
+
+        return [
+            'at' => $last?->finished_at,
+            'verified' => $checked?->verified_at,
+            'ok' => $last !== null && $set->every(static fn (BackupRun $r): bool => $r->verify_status === 'ok'),
+        ];
     }
 
     /**

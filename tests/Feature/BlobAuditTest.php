@@ -70,7 +70,7 @@ class BlobAuditTest extends TestCase
         GalleryBlob::create(['blob' => $live, 'user_id' => $user->id, 'size' => 10, 'created_at' => now()->subDays(3)]);
         GalleryBlob::create(['blob' => $orphan, 'user_id' => $user->id, 'size' => 10, 'created_at' => now()->subDays(3)]);
 
-        $this->actingAs($user)->postJson(route('gallery.blobs.reconcile'), ['blobs' => [$live]])->assertOk();
+        $this->actingAs($user)->postJson(route('gallery.blobs.reconcile'), ['version' => 0, 'blobs' => [$live]])->assertOk();
 
         $this->assertDatabaseHas('blob_audit_log', [
             'action' => 'reconcile_delete',

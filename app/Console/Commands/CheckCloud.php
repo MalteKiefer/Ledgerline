@@ -49,7 +49,7 @@ final class CheckCloud extends Command
             'Private S3 configuration' => BlobStore::hasPrivateBucket() && ($endpoint === null || self::secureUrl($endpoint)),
             'Shared cache' => in_array(config('cache.default'), ['redis', 'database'], true),
             'Queue visibility exceeds backup timeout' => in_array($queue, ['redis', 'database'], true) && config()->integer("queue.connections.$queue.retry_after") > $timeout,
-            'PostgreSQL and backup runtime' => config('database.default') === 'pgsql' && extension_loaded('pdo_pgsql') && extension_loaded('sodium') && extension_loaded('zlib') && function_exists('proc_open'),
+            'PostgreSQL and backup runtime' => config('database.default') === 'pgsql' && extension_loaded('pdo_pgsql') && extension_loaded('pdo_sqlite') && extension_loaded('sodium') && extension_loaded('zlib') && function_exists('proc_open'),
             'External archive passphrase' => is_string($passphrase) && filled($passphrase) && $passphrase !== $appKey && ! in_array($passphrase, config()->array('app.previous_keys', []), true),
         ];
         $passed = true;

@@ -95,7 +95,7 @@ return [
     'groups_shareable' => 'shareable',
     'groups_shareable_label' => 'Members can share content with this group',
     'modules_label' => 'Enabled modules',
-    'modules_hint' => 'Uncheck a module to hide and block it for this user/group. All checked = no restriction.',
+    'modules_hint' => 'Personal selections take precedence. Otherwise group grants combine. One unrestricted group grants every module.',
     'groups_shareable_hint' => 'A shareable group appears as a target in the share dialog; sharing invites every member.',
     'groups_delete' => 'Delete group',
     'groups_delete_confirm' => 'Delete this group? Members keep their accounts; the group\'s limits no longer apply.',

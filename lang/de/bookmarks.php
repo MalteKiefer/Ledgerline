@@ -54,4 +54,8 @@ return [
     'in_folder' => 'in',
     'more_icons' => 'Weitere…',
     'all_icons' => 'Symbol wählen',
+    'import_html' => 'HTML importieren',
+    'export_html' => 'HTML exportieren',
+    'import_result' => ':n neu, :skip Duplikate, :invalid ungültige Adressen',
+    'invalid_html' => 'Ungültige Lesezeichenliste oder größer als 8 MiB.',
 ];

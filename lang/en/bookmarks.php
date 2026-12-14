@@ -54,4 +54,8 @@ return [
     'in_folder' => 'in',
     'more_icons' => 'More…',
     'all_icons' => 'Choose an icon',
+    'import_html' => 'Import HTML',
+    'export_html' => 'Export HTML',
+    'import_result' => ':n added, :skip duplicates, :invalid invalid links',
+    'invalid_html' => 'Invalid bookmarks or over 8 MiB.',
 ];

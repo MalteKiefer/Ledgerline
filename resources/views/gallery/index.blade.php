@@ -62,6 +62,7 @@
       </x-slot:actions>
     </x-page-heading>
 
+    <p x-cloak x-show="state === 'ready' && cleanupFailed" role="alert" class="text-amber-700">{{ __('gallery.cleanup_failed') }}</p>
     <x-vault-state retry="state = 'boot'; load()" />
 
     <div x-show="state === 'ready'" x-cloak class="mt-6 flex gap-6">
@@ -173,8 +174,8 @@
             <x-search-field x-model="query" @input="runSearch()" :placeholder="__('gallery.search_placeholder')" class="w-full" busy="searching" />
           </div>
 
-          <div x-cloak x-show="query.trim() && libraryPhotos.length" class="mb-4 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-            <button type="button" class="rounded-lg border border-current px-3 py-1.5 font-medium text-accent" @click="searching ? cancelSearch() : searchClip()">
+          <div x-cloak x-show="libraryPhotos.length || isSearching" class="mb-4 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+            <button type="button" class="rounded-lg border border-current px-3 py-1.5 font-medium text-accent" :disabled="!searching && !query.trim()" @click="searching ? cancelSearch() : searchClip()">
               <span x-show="!searching">{{ __('gallery.clip_search') }}</span>
               <span x-show="searching">{{ __('common.cancel') }} <span x-text="clipProgress"></span></span>
             </button>
@@ -208,8 +209,8 @@
                     <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
                          :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))"
                          @mouseenter="hoverMotion(p, $event.currentTarget)" @mouseleave="unhoverMotion($event.currentTarget)">
-                      <button type="button" @click="openViewer(p)" class="block h-full w-full">
-                        <img x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
+                      <button type="button" @click="openViewer(p)" :aria-label="photoLabel(p)" class="block h-full w-full">
+                        <img alt="" x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                         <template x-if="p.motionRef && p.media_type !== 'video'"><video data-motion muted loop playsinline preload="none" style="display:none" class="pointer-events-none absolute inset-0 h-full w-full object-cover"></video></template>
                         <div x-show="!thumbs[p.id]" class="flex h-full w-full items-center justify-center bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900">
                           <x-icon name="arrow-path" x-show="!p.thumbRef && !p.failed" class="h-5 w-5 animate-spin text-gray-300 dark:text-gray-600" />
@@ -219,7 +220,7 @@
                         <template x-if="p.motionRef && p.media_type !== 'video'"><span class="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/45 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white backdrop-blur-sm">Live</span></template>
                       </button>
                       <label class="absolute left-2 top-2 z-10 cursor-pointer" :class="selectedCount ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'" @click.stop.prevent="clickSelect(p.id, $event)">
-                        <input type="checkbox" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
+                        <input type="checkbox" :aria-label="photoLabel(p)" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
                       </label>
                       <button type="button" @click.stop="toggleFavorite(p)" :title="p.favorite ? '{{ __('gallery.unfavorite') }}' : '{{ __('gallery.favorite') }}'"
                           class="absolute right-11 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm transition hover:bg-black/60"
@@ -305,10 +306,10 @@
             <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
               <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
                    :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
-                <img x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover opacity-70">
+                <img alt="" x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover opacity-70">
                 <div x-show="!thumbs[p.id]" class="h-full w-full bg-gray-200 dark:bg-gray-700"></div>
                 <label class="absolute left-2 top-2 z-10 cursor-pointer" @click.stop.prevent="clickSelect(p.id, $event)">
-                  <input type="checkbox" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
+                  <input type="checkbox" :aria-label="photoLabel(p)" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
                 </label>
                 <div class="absolute inset-0 flex items-center justify-center gap-1.5 bg-black/40 opacity-0 transition group-hover:opacity-100">
                   <button type="button" @click="restore(p)" title="{{ __('gallery.restore') }}" class="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-gray-800 hover:bg-white"><x-icon name="arrow-uturn-left" class="h-4 w-4" /></button>
@@ -333,8 +334,8 @@
                    class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
                 <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
                   <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
-                    <button type="button" @click="openViewer(p)" class="block h-full w-full">
-                      <img x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
+                    <button type="button" @click="openViewer(p)" :aria-label="photoLabel(p)" class="block h-full w-full">
+                      <img alt="" x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                       <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
                       <template x-if="p.media_type === 'video'"><span class="pointer-events-none absolute inset-0 flex items-center justify-center"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm"><x-icon name="play" class="h-5 w-5" /></span></span></template>
                     </button>
@@ -355,13 +356,13 @@
             <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
               <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
                    :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
-                <button type="button" @click="openViewer(p)" class="block h-full w-full">
-                  <img x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
+                <button type="button" @click="openViewer(p)" :aria-label="photoLabel(p)" class="block h-full w-full">
+                  <img alt="" x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                   <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
                   <template x-if="p.media_type === 'video'"><span class="pointer-events-none absolute inset-0 flex items-center justify-center"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm"><x-icon name="play" class="h-5 w-5" /></span></span></template>
                 </button>
                 <label class="absolute left-2 top-2 z-10 cursor-pointer" :class="selectedCount ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'" @click.stop.prevent="clickSelect(p.id, $event)">
-                  <input type="checkbox" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
+                  <input type="checkbox" :aria-label="photoLabel(p)" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
                 </label>
                 <button type="button" @click.stop="toggleFavorite(p)" title="{{ __('gallery.unfavorite') }}"
                     class="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm transition hover:bg-black/60"><x-icon name="star-solid" class="h-4 w-4" /></button>
@@ -380,13 +381,13 @@
             <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
               <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
                    :class="isSelected(p.id) ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-gray-950' : ''" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
-                <button type="button" @click="openViewer(p)" class="block h-full w-full">
-                  <img x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
+                <button type="button" @click="openViewer(p)" :aria-label="photoLabel(p)" class="block h-full w-full">
+                  <img alt="" x-show="thumbs[p.id]" :src="thumbs[p.id]" :style="photoTransform(p)" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                   <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
                   <template x-if="p.media_type === 'video'"><span class="pointer-events-none absolute inset-0 flex items-center justify-center"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm"><x-icon name="play" class="h-5 w-5" /></span></span></template>
                 </button>
                 <label class="absolute left-2 top-2 z-10 cursor-pointer" :class="selectedCount ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'" @click.stop.prevent="clickSelect(p.id, $event)">
-                  <input type="checkbox" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
+                  <input type="checkbox" :aria-label="photoLabel(p)" :checked="isSelected(p.id)" class="pointer-events-none h-4 w-4 rounded border-white/80 bg-black/30 text-gray-900 focus:ring-0 focus:ring-offset-0">
                 </label>
                 <button type="button" @click.stop="unarchive(p)" title="{{ __('gallery.unarchive_action') }}"
                     class="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/40 text-white opacity-0 backdrop-blur-sm transition hover:bg-black/60 group-hover:opacity-100"><x-icon name="arrow-uturn-left" class="h-4 w-4" /></button>
@@ -445,8 +446,8 @@
                    class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
                 <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
                   <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
-                    <button type="button" @click="openViewer(p)" class="block h-full w-full">
-                      <img x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
+                    <button type="button" @click="openViewer(p)" :aria-label="photoLabel(p)" class="block h-full w-full">
+                      <img alt="" x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                       <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
                     </button>
                     <button type="button" @click.stop="removeFromAlbum(currentAlbum, p)" title="{{ __('gallery.remove') }}"
@@ -578,8 +579,8 @@
                    class="relative grid content-start grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-6 [overflow-anchor:none]">
                 <template x-for="p in windowDays[0]?.visible || []" :key="p.id">
                   <div class="group relative aspect-square overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800" :data-photo-tile="p.id" x-effect="p.thumbRef && $nextTick(() => thumbFor(p, $el))">
-                    <button type="button" @click="openViewer(p)" class="block h-full w-full">
-                      <img x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
+                    <button type="button" @click="openViewer(p)" :aria-label="photoLabel(p)" class="block h-full w-full">
+                      <img alt="" x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]">
                       <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
                     </button>
                     <div class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition group-hover:opacity-100">
@@ -648,7 +649,7 @@
                     <div class="group relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800 ring-2 transition"
                          :class="isDupMarked(p.id) ? 'ring-red-500' : (pi === 0 ? 'ring-emerald-400' : 'ring-transparent')"
                          x-intersect="thumbFor(p, $el)" @click="toggleDupMark(p.id)">
-                      <img x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover" :class="isDupMarked(p.id) ? 'opacity-60' : ''">
+                      <img alt="" x-show="thumbs[p.id]" :src="thumbs[p.id]" loading="lazy" class="h-full w-full object-cover" :class="isDupMarked(p.id) ? 'opacity-60' : ''">
                       <div x-show="!thumbs[p.id]" class="h-full w-full bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900"></div>
                       {{-- Selection checkmark --}}
                       <span class="absolute left-1 top-1 flex h-5 w-5 items-center justify-center rounded-full border-2 transition"
@@ -787,7 +788,7 @@
           <button type="button" @click="openLocPicker(viewer.photo)" class="mt-3 inline-flex items-center gap-1.5 rounded-md border border-gray-300 dark:border-gray-700 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"><x-icon name="map-pin" class="h-4 w-4" />{{ __('gallery.edit_location') }}</button>
         </div>
         <button type="button" data-open-map x-show="viewer.photo?.lat != null && viewer.photo?.lng != null"
-                @click="openLocPicker(viewer.photo)" :disabled="view === 'trash'"
+                @click="openLocPicker(viewer.photo, true)"
                 class="mt-5 block w-full overflow-hidden rounded-lg border border-gray-200 text-accent dark:border-gray-800">
           <span x-ref="minimap" class="pointer-events-none relative isolate block h-40 w-full"></span>
           <span class="block py-2 text-sm font-medium">{{ __('gallery.open_map') }}</span>
@@ -848,26 +849,36 @@
     {{-- Location picker (Leaflet): click the map to set the photo's place --}}
     <x-dialog show="loc.open" close="closeLocPicker()" layer="z-[960]" shade="bg-black/60">
       <div class="relative w-full max-w-4xl max-h-[92dvh] overflow-y-auto rounded-lg bg-white dark:bg-gray-900 p-4 shadow-xl">
-        <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.edit_location') }}</h3>
-        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.location_hint') }}</p>
-        <div class="relative z-[1100] mt-3">
+        <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100"><span x-text="loc.readOnly ? @js(__('gallery.open_map')) : @js(__('gallery.edit_location'))"></span></h3>
+        <p x-show="!loc.readOnly" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.location_hint') }}</p>
+        <div x-show="!loc.readOnly" class="relative z-[1100] mt-3">
           <form @submit.prevent="geoSearch()" class="flex gap-2">
-            <x-search-field x-model="geoQuery" :placeholder="__('gallery.search_place')" class="w-full" />
-            <button type="submit" :disabled="geoBusy || ! geoQuery.trim()" class="inline-flex shrink-0 items-center rounded-lg bg-gray-100 dark:bg-gray-800 px-3 py-1.5 text-sm text-gray-700 dark:text-gray-300 disabled:opacity-40"><x-icon name="magnifying-glass" class="h-4 w-4" /></button>
+            <x-search-field x-model="geoQuery" autocomplete="off" spellcheck="false" @input="resetGeo()" :placeholder="__('gallery.search_place')" class="w-full" />
+            <button type="submit" aria-label="{{ __('explore.search_go') }}" :disabled="!!_geoRequest || ! geoQuery.trim()" class="inline-flex shrink-0 items-center rounded-lg bg-gray-100 dark:bg-gray-800 px-3 py-1.5 text-sm text-gray-700 dark:text-gray-300 disabled:opacity-40"><x-icon name="magnifying-glass" class="h-4 w-4" /></button>
           </form>
+          <div x-show="canSearchGeo" class="mt-2 text-xs">
+            <button type="button" @click="searchGeoOnline()" :disabled="!!_geoRequest" class="font-semibold text-accent underline disabled:opacity-50">
+              {{ __('explore.search_online') }}<span x-show="_geoRequest">…</span>
+            </button>
+            {{ __('explore.search_privacy') }}
+          </div>
+          <p x-show="geoFailed" role="status" class="mt-1 text-xs text-red-600">{{ __('explore.search_failed') }}</p>
           <div x-show="geoResults.length" x-cloak class="absolute z-[1101] mt-1 max-h-52 w-full overflow-y-auto rounded-lg border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-1 shadow-lg">
             <template x-for="(r, i) in geoResults" :key="i">
               <button type="button" @click="pickGeoResult(r)" class="block w-full truncate rounded px-3 py-1.5 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800" x-text="r.display"></button>
             </template>
           </div>
-          <p x-show="geoSearched && ! geoBusy && ! geoResults.length" x-cloak class="mt-1 text-xs text-gray-400">{{ __('gallery.no_place_results') }}</p>
+          <p x-show="geoSearched && ! geoResults.length" x-cloak class="mt-1 text-xs text-gray-400">{{ __('gallery.no_place_results') }}</p>
         </div>
         <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
           <span>{{ __('explore.tile_privacy') }}</span>
           <span x-show="locationTileError" role="status">{{ __('explore.tile_error') }}</span>
         </div>
         <div x-ref="locmap" class="relative isolate mt-3 h-[50dvh] min-h-56 w-full overflow-hidden rounded-md border border-gray-200 dark:border-gray-800"></div>
-        <div class="mt-3 flex items-center justify-between">
+        <div x-show="loc.readOnly" class="mt-3 flex justify-end">
+          <x-button type="button" @click="closeLocPicker()">{{ __('common.close') }}</x-button>
+        </div>
+        <div x-show="!loc.readOnly" class="mt-3 flex items-center justify-between">
           <button type="button" @click="clearLoc()" class="text-sm text-gray-500 hover:text-red-600">{{ __('gallery.location_clear') }}</button>
           <div class="flex gap-2">
             <x-button variant="secondary" type="button" @click="closeLocPicker()">{{ __('common.cancel') }}</x-button>

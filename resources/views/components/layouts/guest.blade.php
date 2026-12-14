@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ $title }} — Ledgerline</title>
-    @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @vite(['resources/css/app.css', 'resources/js/guest.js'])
 </head>
 <body class="h-full bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100 antialiased">
     <main class="flex min-h-full flex-col items-center justify-center px-4 py-12">
