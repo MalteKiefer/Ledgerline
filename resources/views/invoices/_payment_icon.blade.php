@@ -3,5 +3,5 @@
      A reactive <x-icon ::name> does NOT work (the SVG is server-rendered). --}}
 @php $map = ['bank' => 'building-library', 'card' => 'credit-card', 'paypal' => 'globe-alt', 'cash' => 'banknotes', 'other' => 'wallet']; @endphp
 @foreach ($map as $t => $ic)
-    <span x-show="{{ $expr }} === '{{ $t }}'"><x-icon :name="$ic" :class="$cls ?? 'h-4 w-4 text-white'" /></span>
+    <span x-show="{{ $expr }} === $binding[0]" data-alpine-values="{{ json_encode([$t], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon :name="$ic" :class="$cls ?? 'h-4 w-4 text-white'" /></span>
 @endforeach

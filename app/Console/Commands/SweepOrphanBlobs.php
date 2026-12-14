@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Models\AccountTransferObject;
+use App\Models\PublicShareStagedBlob;
 use App\Support\BlobAudit;
 use App\Support\BlobStore;
 use Illuminate\Console\Command;
@@ -83,6 +85,18 @@ abstract class SweepOrphanBlobs extends Command
             }
             if ($candidates === []) {
                 continue;
+            }
+            // Check staging first. A committed transfer publishes ownership
+            // before its staging rows can be removed.
+            $reserved = AccountTransferObject::query()->where('module', $prefix)->whereIn('blob', array_keys($candidates))->get(['blob']);
+            foreach ($reserved as $reservation) {
+                unset($candidates[$reservation->blob]);
+            }
+            if (in_array($prefix, ['files', 'gallery'], true)) {
+                $staged = PublicShareStagedBlob::query()->where('module', $prefix)->whereIn('blob', array_keys($candidates))->get(['blob']);
+                foreach ($staged as $reservation) {
+                    unset($candidates[$reservation->blob]);
+                }
             }
             $known = $model::query()->whereIn('blob', array_keys($candidates))->pluck('blob')->flip();
             foreach ($this->protectedIds(array_keys($candidates)) as $protected) {

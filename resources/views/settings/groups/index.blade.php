@@ -40,9 +40,9 @@
                                 @if ($g->max_connected_devices)<span>{{ __('settings.users_devices') }}: {{ $g->max_connected_devices }}</span>@endif
                             </div>
                         </div>
-                        <x-icon-button name="pencil" tone="gray" size="sm" class="shrink-0" @click="open = (open === {{ $g->id }} ? null : {{ $g->id }})" :aria-label="__('common.edit')" />
+                        <x-icon-button name="pencil" tone="gray" size="sm" class="shrink-0" @click="open = (open === $binding[0] ? null : $binding[1])" :aria-label="__('common.edit')"  data-alpine-values="{{ json_encode([$g->id, $g->id], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"/>
                     </div>
-                    <div x-show="open === {{ $g->id }}" x-cloak class="mt-4 border-t border-black/[0.06] dark:border-white/10 pt-4">
+                    <div x-show="open === $binding[0]" x-cloak class="mt-4 border-t border-black/[0.06] dark:border-white/10 pt-4" data-alpine-values="{{ json_encode([$g->id], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                         <form method="POST" action="{{ route('settings.groups.update', $g) }}" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             @csrf @method('PUT')
                             @include('settings.groups._fields', ['group' => $g])

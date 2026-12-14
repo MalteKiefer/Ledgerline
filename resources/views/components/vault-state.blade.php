@@ -10,9 +10,9 @@
             <x-icon name="lock-closed" class="mx-auto h-8 w-8 text-gray-400" />
         @endunless
         <p class="mt-3 text-sm text-gray-600 dark:text-gray-400"
-           x-text="$store.vault.configured ? @js($hint ?? __('vault.unlock_hint')) : @js(__('vault.setup_hint'))"></p>
+           x-text="$store.vault.configured ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([$hint ?? __('vault.unlock_hint'), __('vault.setup_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
         <x-button variant="primary" icon="lock-open" @click="$dispatch('vault-panel')" class="mt-5">
-            <span x-text="$store.vault.configured ? @js(__('vault.unlock')) : @js(__('vault.setup'))"></span>
+            <span x-text="$store.vault.configured ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('vault.unlock'), __('vault.setup')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
         </x-button>
     </div>
 </template>

@@ -1,5 +1,7 @@
 <x-layouts.app :title="__('account.nav_devices')">
-    <div class="mx-auto w-full max-w-[1700px]" x-data="devicePairing({ rateLimited: @js(__('account.pair_rate_limited')), startFailed: @js(__('account.pair_start_failed')) })">
+    <div class="mx-auto w-full max-w-[1700px]" x-data="devicePairing"
+         data-rate-limited="{{ __('account.pair_rate_limited') }}"
+         data-start-failed="{{ __('account.pair_start_failed') }}">
         @include('profile._header', ['title' => __('account.nav_devices'), 'subtitle' => __('account.devices_hint').' '.__('account.devices_limit_note', ['max' => $deviceMax])])
 
         {{-- Connect: mobile app (QR) or command-line (code) --}}
@@ -22,7 +24,8 @@
                         <div class="mt-2 flex items-center gap-2">
                             <code x-text="code" class="min-w-0 flex-1 truncate rounded-xl border border-black/[0.08] dark:border-white/10 bg-gray-50 dark:bg-gray-800 px-3 py-2 font-mono text-sm text-gray-800 dark:text-gray-200"></code>
                             <x-button variant="secondary" icon="clipboard" x-on:click="copyCode()" class="shrink-0">
-                                <span x-text="copied ? @js(__('account.cli_copied')) : @js(__('account.cli_copy'))"></span>
+                                <span x-show="copied">{{ __('account.cli_copied') }}</span>
+                                <span x-show="!copied">{{ __('account.cli_copy') }}</span>
                             </x-button>
                         </div>
                     </div>
@@ -59,9 +62,11 @@
                         </p>
                         <p class="truncate text-xs text-gray-500 dark:text-gray-400" x-text="d.meta"></p>
                         <p x-show="d.version || d.installId" class="truncate text-xs text-gray-400 dark:text-gray-500"
-                           x-text="[d.version, d.installId ? '#' + d.installId : null].filter(Boolean).join(' · ')"></p>
+                           x-text="deviceDetails(d)"></p>
                         <p x-show="d.syncing && d.syncDetail" class="truncate text-xs text-green-700 dark:text-green-400" x-text="d.syncDetail"></p>
-                        <p x-show="!d.syncing && d.syncSeen" class="truncate text-xs text-gray-400" x-text="'{{ __('account.devices_last_sync') }} ' + d.syncSeen"></p>
+                        <p x-show="!d.syncing && d.syncSeen" class="truncate text-xs text-gray-400">
+                            {{ __('account.devices_last_sync') }} <span x-text="d.syncSeen"></span>
+                        </p>
                     </div>
                     <div class="flex shrink-0 items-center gap-1">
                         <x-icon-button name="exclamation-triangle" tone="red" x-on:click="wipeDevice(d.id)" x-show="!d.wipeRequested" title="{{ __('account.devices_wipe') }}" aria-label="{{ __('account.devices_wipe') }}" />

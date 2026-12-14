@@ -16,10 +16,17 @@ export async function checkProcessing(page, visit, imagePath, secrets) {
         name, mimeType:'image/png', buffer,
     });
     console.log('Checking local image search and face detection');
-    await page.waitForFunction(() => window.LLGalleryStore.loaded);
+    await visit('/gallery');
+    await page.waitForFunction(() => window.LLGalleryStore?.loaded);
     const saved = page.waitForResponse(r => r.url().endsWith('/gallery/store') && r.request().method() === 'PUT');
     await upload(photo);
     assert((await saved).ok());
+    await page.waitForFunction(n => {
+        const gallery = window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]'));
+        return !gallery.uploading && !gallery._pipelineRunning && !gallery.progress.active
+            && gallery.index.photos.some(p => p.name === n && p.thumbRef);
+    }, name);
+    assert(await page.evaluate(() => window.LLGalleryStore.flush()));
     await visit('/gallery');
     await page.waitForFunction(n => window.LLGalleryStore.data?.photos.some(p => p.name === n && p.thumbRef), name);
     const result = await page.evaluate(async query => {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use Closure;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -32,13 +33,15 @@ class SharedVaultStore extends Model
      *   - on success:  ['conflict' => false, 'version' => N]
      *   - on conflict: ['conflict' => true,  'version' => N, 'sealed_manifest' => '...']
      *
+     * @param  (Closure(): void)|null  $authorizeWrite
      * @return array{conflict: false, version: int}|array{conflict: true, version: int, sealed_manifest: string|null}
      */
-    public static function tryWrite(string|int $vaultId, string $sealedManifest, int $expectedVersion): array
+    public static function tryWrite(string|int $vaultId, string $sealedManifest, int $expectedVersion, ?Closure $authorizeWrite = null): array
     {
-        return DB::transaction(function () use ($vaultId, $sealedManifest, $expectedVersion): array {
+        return DB::transaction(function () use ($vaultId, $sealedManifest, $expectedVersion, $authorizeWrite): array {
             /** @var static|null $row */
             $row = static::where('vault_id', $vaultId)->lockForUpdate()->first();
+            $authorizeWrite?->__invoke();
 
             $current = (int) ($row?->version ?? 0);
 

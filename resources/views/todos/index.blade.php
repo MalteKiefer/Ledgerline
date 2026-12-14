@@ -1,11 +1,16 @@
 <x-layouts.app :title="__('todos.heading')">
-  <div x-data="todos({
-        saveFailed: @js(__('todos.save_failed')),
-        renameList: @js(__('todos.rename_list')),
-        deleteListConfirm: @js(__('todos.delete_list_confirm')),
-        deleteConfirm: @js(__('todos.delete_confirm')),
-        emptyTrashConfirm: @js(__('todos.empty_trash_confirm')),
-     })">
+  @php
+      $viewBindings = [
+          [
+              'saveFailed' => __('todos.save_failed'),
+              'renameList' => __('todos.rename_list'),
+              'deleteListConfirm' => __('todos.delete_list_confirm'),
+              'deleteConfirm' => __('todos.delete_confirm'),
+              'emptyTrashConfirm' => __('todos.empty_trash_confirm'),
+          ],
+      ];
+  @endphp
+  <div x-data="todos($binding[0])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Zero-knowledge gate: to-dos decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -71,7 +76,7 @@
         <x-dialog show="editorOpen" close="closeEditor()" layer="z-[1050]">
             <div class="relative flex max-h-[92vh] ll-dialog-wide flex-col rounded-2xl bg-white dark:bg-[#1c1c1e] shadow-xl" x-show="editing">
                 <div class="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 px-5 py-3">
-                    <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="editing?.id ? @js(__('todos.edit')) : @js(__('todos.new_task'))"></h3>
+                    <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="editing?.id ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('todos.edit'), __('todos.new_task')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h3>
                     <x-icon-button name="x-mark" tone="gray" size="sm" @click="closeEditor()" aria-label="{{ __('todos.cancel') }}" />
                 </div>
                 <template x-if="editing">

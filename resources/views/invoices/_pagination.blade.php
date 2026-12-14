@@ -11,7 +11,7 @@
     </template>
   </div>
   <div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-    <span x-text="'{{ __('invoices.page_of') }}'.replace(':p', {{ $page }}).replace(':n', {{ $pageCount }})"></span>
+    <span x-text="$binding[0].replace(':p', {{ $page }}).replace(':n', {{ $pageCount }})" data-alpine-values="{{ json_encode([__('invoices.page_of')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
     <x-icon-button name="chevron-left" tone="gray" size="sm" ::disabled="{{ $page }} <= 1" @click="{{ $goto }}({{ $page }} - 1)" aria-label="prev" />
     <x-icon-button name="chevron-right" tone="gray" size="sm" ::disabled="{{ $page }} >= {{ $pageCount }}" @click="{{ $goto }}({{ $page }} + 1)" aria-label="next" />
   </div>

@@ -834,12 +834,16 @@ export const Vault = {
         let state = null;
         return {
             headerLen: sodium.crypto_secretstream_xchacha20poly1305_HEADERBYTES,
-            start(header) { state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(header, fk); },
+            start(header) {
+                try { state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(header, fk); }
+                finally { fk.fill(0); }
+            },
             pull(cipherMsg) {
                 const res = sodium.crypto_secretstream_xchacha20poly1305_pull(state, cipherMsg);
                 if (!res || ![sodium.crypto_secretstream_xchacha20poly1305_TAG_MESSAGE, sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL].includes(res.tag)) throw new Error('decrypt failed');
                 return { message: res.message, final: res.tag === sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL };
             },
+            close() { fk.fill(0); },
         };
     },
 

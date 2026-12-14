@@ -3,9 +3,9 @@ import { jsonHeaders, getJson, postForm } from '../shared/api';
 // QR device pairing (profile page). Starts a pairing, shows the QR, polls its
 // state, and lets the owner approve/reject the device that scanned it. The app
 // exchanges the code for a bearer once approved — no token ever touches this UI.
-// `opts.cli` switches the code channel: the app pairing renders a scannable QR,
+// The app pairing renders a scannable QR,
 // the command-line pairing shows a copyable text code (shorter-lived).
-export default (opts = {}) => ({
+export default () => ({
     method: 'app', // 'app' = QR (mobile), 'cli' = copy/paste code
     get cli() { return this.method === 'cli'; },
     active: false, qr: '', code: '', copied: false, id: null, status: '', deviceName: '', expiresAt: 0, remaining: 0, devices: [], _timer: null, _tick: null,
@@ -15,6 +15,9 @@ export default (opts = {}) => ({
             const data = await getJson('/devices');
             this.devices = data.devices || [];
         } catch (e) { /* keep current list */ }
+    },
+    deviceDetails(device) {
+        return [device.version, device.installId ? '#' + device.installId : null].filter(Boolean).join(' · ');
     },
     async revokeDevice(id) {
         try {
@@ -39,7 +42,8 @@ export default (opts = {}) => ({
         try {
             const r = await fetch(this.cli ? '/device-pairings/cli' : '/device-pairings', { method: 'POST', headers: jsonHeaders() });
             if (! r.ok) {
-                window.llToast?.(r.status === 429 ? (opts.rateLimited || 'Too many attempts — wait a moment') : (opts.startFailed || 'Could not start pairing'));
+                const { rateLimited, startFailed } = this.$root.dataset;
+                window.llToast?.(r.status === 429 ? rateLimited : startFailed);
                 return;
             }
             const d = await r.json();

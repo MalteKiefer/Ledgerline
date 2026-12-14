@@ -131,7 +131,7 @@ export default (labels = {}) => ({
 
     async init() {
         await this._initZk();
-        for (const key of ['query', 'activeTag', 'view']) this.$watch(key, () => { this.listPage = 1; });
+        for (const key of ['query', 'activeTag', 'view']) this.$watch(() => this[key], () => { this.listPage = 1; });
     },
 
     host(url) { try { return new URL(url).host; } catch (e) { return ''; } },

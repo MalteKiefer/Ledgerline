@@ -74,22 +74,22 @@ export default (labels = {}) => ({
         // boot is async, so at the unlocked-tick state is still 'locked' and the
         // bind would be skipped (profile edits would then be lost until reload).
         // $nextTick so the x-if="state==='ready'" subtree (chart ref) is mounted.
-        this.$watch('state', (s) => { if (s === 'ready') { this._initProfile(); this._initFasting(); this.$nextTick(() => this.renderChart()); } });
+        this.$watch(() => this.state, (s) => { if (s === 'ready') { this._initProfile(); this._initFasting(); this.$nextTick(() => this.renderChart()); } });
 
         // Re-render the chart whenever the selected metric, range, or entry
         // list changes (Alpine reactivity — _mut increments on every _save()).
         // Watchers don't fire for initial values, so the first render is the
         // explicit renderChart() on the ready transition above.
-        this.$watch('selectedMetric', () => this.renderChart());
-        this.$watch('chartRange', () => this.renderChart());
-        this.$watch('_mut', () => this.renderChart());
+        this.$watch(() => this.selectedMetric, () => this.renderChart());
+        this.$watch(() => this.chartRange, () => this.renderChart());
+        this.$watch(() => this._mut, () => this.renderChart());
         // Drive the live seconds clock off the reactive activeFast getter, not a
         // one-shot check in _initFasting: on reload the sealed store loads async, so
         // activeFast is false at init time and the clock would never start (the
         // banner still renders when _mut bumps, but stays frozen until reload). The
         // watcher starts the 1s clock the moment a running fast appears, stops it
         // when none. `void this._mut` makes it re-fire on store loads/mutations.
-        this.$watch('activeFast', (f) => { if (f) this._startFastClock(); else this._stopFastClock(); });
+        this.$watch(() => this.activeFast, (f) => { if (f) this._startFastClock(); else this._stopFastClock(); });
     },
 
     // Localized metric label (passed from Blade via @js since the factory's

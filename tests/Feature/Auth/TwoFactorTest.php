@@ -30,6 +30,20 @@ class TwoFactorTest extends TestCase
         $this->get(route('profile.security'))->assertOk();
     }
 
+    public function test_password_confirmation_has_its_own_rate_limit(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $pairing = $this->postJson(route('device-pairings.store'))->assertOk()->json('id');
+        for ($i = 0; $i < 6; $i++) {
+            $this->getJson(route('device-pairings.show', $pairing))->assertOk();
+        }
+
+        for ($i = 0; $i < 6; $i++) {
+            $this->postJson(route('password.confirm.store'), ['password' => 'password'])->assertCreated();
+        }
+        $this->postJson(route('password.confirm.store'), ['password' => 'password'])->assertTooManyRequests();
+    }
+
     public function test_a_user_can_enable_confirm_and_disable_two_factor(): void
     {
         $user = User::factory()->create();

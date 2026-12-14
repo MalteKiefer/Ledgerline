@@ -17,7 +17,7 @@
     </select>
 </div>
 @if ($isNew)
-    <div x-data="pwStrength(@js([__('settings.users_pw_s0'), __('settings.users_pw_s1'), __('settings.users_pw_s2'), __('settings.users_pw_s3'), __('settings.users_pw_s4')]))">
+    <div x-data="pwStrength($binding[0])" data-alpine-values="{{ json_encode([[__('settings.users_pw_s0'), __('settings.users_pw_s1'), __('settings.users_pw_s2'), __('settings.users_pw_s3'), __('settings.users_pw_s4')]], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
         <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{{ __('settings.users_password') }}</label>
         <input type="password" name="password" autocomplete="new-password" @input.debounce.200ms="score($event.target.value)"
             class="w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1c1c1e] px-3 py-2 text-sm text-gray-900 dark:text-gray-100 focus:border-accent focus:ring-accent">

@@ -3,90 +3,96 @@
     $fxRates = \Illuminate\Support\Facades\Cache::get(\App\Console\Commands\FetchExchangeRates::CACHE_KEY)['rates'] ?? config('finance.fx_default');
 @endphp
 <x-layouts.app :title="__('messages.nav.finance')">
-  <div data-ll-feature="invoices" data-load-error="{{ __('common.page_feature_failed') }}" x-data="invoices({
-        token: '{{ csrf_token() }}',
-        labelsByLang: @js(['de' => __('invoices', [], 'de'), 'en' => __('invoices', [], 'en')]),
-        uploadUrl: '{{ url('/invoices/upload') }}',
-        rawBase: '{{ url('/invoices/raw') }}',
-        reconcileUrl: '{{ url('/invoices/blobs/reconcile') }}',
-        fxRates: @js($fxRates),
-     }, {
-        paperless: @js(__('common.paperless_export')),
-        deleteConfirm: @js(__('invoices.delete_confirm')),
-        statusDraft: @js(__('invoices.status_draft')),
-        statusFinal: @js(__('invoices.status_final')),
-        statusSent: @js(__('invoices.status_sent')),
-        statusPaid: @js(__('invoices.status_paid')),
-        csvImported: @js(__('invoices.csv_imported')),
-        csvBadFormat: @js(__('invoices.csv_bad_format')),
-        importSummaryLabel: @js(__('invoices.import_summary_label')),
-        importDone: @js(__('invoices.import_done')),
-        importFailed: @js(__('invoices.import_load_failed')),
-        status_draft: @js(__('invoices.status_draft')),
-        print_title: @js(__('invoices.print_title')),
-        mail_failed: @js(__('invoices.mail_failed')),
-        mail_body_default: @js(__('invoices.mail_body_default')),
-        reminder_subject: @js(__('invoices.reminder_subject')),
-        reminder_body: @js(__('invoices.reminder_body')),
-        credit_ref: @js(__('invoices.credit_ref')),
-        version_reason_title: @js(__('invoices.version_reason_title')),
-        version_reason_ph: @js(__('invoices.version_reason_ph')),
-        version_reason_required: @js(__('invoices.version_reason_required')),
-        version_saved: @js(__('invoices.version_saved')),
-        version_failed: @js(__('invoices.version_failed')),
-        version_finalized: @js(__('invoices.version_finalized')),
-        version_paid: @js(__('invoices.version_paid')),
-        version_sent: @js(__('invoices.version_sent')),
-        trashConfirm: @js(__('invoices.trash_confirm')),
-        pay_invalid: @js(__('invoices.pay_invalid')),
-        pay_delete_confirm: @js(__('invoices.pay_delete_confirm')),
-        pay_type_bank: @js(__('invoices.pay_type_bank')),
-        pay_type_card: @js(__('invoices.pay_type_card')),
-        pay_type_paypal: @js(__('invoices.pay_type_paypal')),
-        pay_type_cash: @js(__('invoices.pay_type_cash')),
-        pay_type_other: @js(__('invoices.pay_type_other')),
-        stmt_read_failed: @js(__('invoices.stmt_read_failed')),
-        stmt_unknown: @js(__('invoices.stmt_unknown')),
-        stmt_imported: @js(__('invoices.stmt_imported')),
-        txf_date: @js(__('invoices.txf_date')),
-        txf_valueDate: @js(__('invoices.txf_valueDate')),
-        txf_amount: @js(__('invoices.txf_amount')),
-        txf_purpose: @js(__('invoices.txf_purpose')),
-        txf_counterparty: @js(__('invoices.txf_counterparty')),
-        txf_iban: @js(__('invoices.txf_iban')),
-        txf_bic: @js(__('invoices.txf_bic')),
-        txf_bookingText: @js(__('invoices.txf_bookingText')),
-        txf_eref: @js(__('invoices.txf_eref')),
-        receipt: @js(__('invoices.receipt')),
-        invoice_word: @js(__('invoices.invoice_word')),
-        receipt_dupes_skipped: @js(__('invoices.receipt_dupes_skipped')),
-        vatcat_19: '19 %',
-        vatcat_16: '16 %',
-        vatcat_7: '7 %',
-        vatcat_0: '0 %',
-        vatcat_private: @js(__('invoices.vatcat_private')),
-        eg_grund_privatentnahme: @js(__('invoices.eg_grund_privatentnahme')),
-        eg_grund_privateinlage: @js(__('invoices.eg_grund_privateinlage')),
-        eg_grund_trinkgeld: @js(__('invoices.eg_grund_trinkgeld')),
-        eg_grund_betriebsausgabe: @js(__('invoices.eg_grund_betriebsausgabe')),
-        eg_grund_sachgeschenk: @js(__('invoices.eg_grund_sachgeschenk')),
-        eg_grund_sonstiges: @js(__('invoices.eg_grund_sonstiges')),
-        eg_missing: @js(__('invoices.eg_missing')),
-        eg_done: @js(__('invoices.eg_done')),
-        eg_failed: @js(__('invoices.eg_failed')),
-        match_linked: @js(__('invoices.match_linked')),
-        match_done: @js(__('invoices.match_done')),
-        match_gone: @js(__('invoices.match_gone')),
-        restore_dupe: @js(__('invoices.restore_dupe')),
-        trash_empty_confirm: @js(__('invoices.trash_empty_confirm')),
-        txtype_card: @js(__('invoices.txtype_card')),
-        txtype_debit: @js(__('invoices.txtype_debit')),
-        txtype_credit: @js(__('invoices.txtype_credit')),
-        txtype_standingorder: @js(__('invoices.txtype_standingorder')),
-        txtype_fee: @js(__('invoices.txtype_fee')),
-        txtype_transfer: @js(__('invoices.txtype_transfer')),
-        txtype_other: @js(__('invoices.txtype_other')),
-     })">
+  @php
+      $viewBindings = [
+          [
+              'token' => csrf_token(),
+              'labelsByLang' => ['de' => __('invoices', [], 'de'), 'en' => __('invoices', [], 'en')],
+              'uploadUrl' => url('/invoices/upload'),
+              'rawBase' => url('/invoices/raw'),
+              'reconcileUrl' => url('/invoices/blobs/reconcile'),
+              'fxRates' => $fxRates,
+          ],
+          [
+              'paperless' => __('common.paperless_export'),
+              'deleteConfirm' => __('invoices.delete_confirm'),
+              'statusDraft' => __('invoices.status_draft'),
+              'statusFinal' => __('invoices.status_final'),
+              'statusSent' => __('invoices.status_sent'),
+              'statusPaid' => __('invoices.status_paid'),
+              'csvImported' => __('invoices.csv_imported'),
+              'csvBadFormat' => __('invoices.csv_bad_format'),
+              'importSummaryLabel' => __('invoices.import_summary_label'),
+              'importDone' => __('invoices.import_done'),
+              'importFailed' => __('invoices.import_load_failed'),
+              'status_draft' => __('invoices.status_draft'),
+              'print_title' => __('invoices.print_title'),
+              'mail_failed' => __('invoices.mail_failed'),
+              'mail_body_default' => __('invoices.mail_body_default'),
+              'reminder_subject' => __('invoices.reminder_subject'),
+              'reminder_body' => __('invoices.reminder_body'),
+              'credit_ref' => __('invoices.credit_ref'),
+              'version_reason_title' => __('invoices.version_reason_title'),
+              'version_reason_ph' => __('invoices.version_reason_ph'),
+              'version_reason_required' => __('invoices.version_reason_required'),
+              'version_saved' => __('invoices.version_saved'),
+              'version_failed' => __('invoices.version_failed'),
+              'version_finalized' => __('invoices.version_finalized'),
+              'version_paid' => __('invoices.version_paid'),
+              'version_sent' => __('invoices.version_sent'),
+              'trashConfirm' => __('invoices.trash_confirm'),
+              'pay_invalid' => __('invoices.pay_invalid'),
+              'pay_delete_confirm' => __('invoices.pay_delete_confirm'),
+              'pay_type_bank' => __('invoices.pay_type_bank'),
+              'pay_type_card' => __('invoices.pay_type_card'),
+              'pay_type_paypal' => __('invoices.pay_type_paypal'),
+              'pay_type_cash' => __('invoices.pay_type_cash'),
+              'pay_type_other' => __('invoices.pay_type_other'),
+              'stmt_read_failed' => __('invoices.stmt_read_failed'),
+              'stmt_unknown' => __('invoices.stmt_unknown'),
+              'stmt_imported' => __('invoices.stmt_imported'),
+              'txf_date' => __('invoices.txf_date'),
+              'txf_valueDate' => __('invoices.txf_valueDate'),
+              'txf_amount' => __('invoices.txf_amount'),
+              'txf_purpose' => __('invoices.txf_purpose'),
+              'txf_counterparty' => __('invoices.txf_counterparty'),
+              'txf_iban' => __('invoices.txf_iban'),
+              'txf_bic' => __('invoices.txf_bic'),
+              'txf_bookingText' => __('invoices.txf_bookingText'),
+              'txf_eref' => __('invoices.txf_eref'),
+              'receipt' => __('invoices.receipt'),
+              'invoice_word' => __('invoices.invoice_word'),
+              'receipt_dupes_skipped' => __('invoices.receipt_dupes_skipped'),
+              'vatcat_19' => '19 %',
+              'vatcat_16' => '16 %',
+              'vatcat_7' => '7 %',
+              'vatcat_0' => '0 %',
+              'vatcat_private' => __('invoices.vatcat_private'),
+              'eg_grund_privatentnahme' => __('invoices.eg_grund_privatentnahme'),
+              'eg_grund_privateinlage' => __('invoices.eg_grund_privateinlage'),
+              'eg_grund_trinkgeld' => __('invoices.eg_grund_trinkgeld'),
+              'eg_grund_betriebsausgabe' => __('invoices.eg_grund_betriebsausgabe'),
+              'eg_grund_sachgeschenk' => __('invoices.eg_grund_sachgeschenk'),
+              'eg_grund_sonstiges' => __('invoices.eg_grund_sonstiges'),
+              'eg_missing' => __('invoices.eg_missing'),
+              'eg_done' => __('invoices.eg_done'),
+              'eg_failed' => __('invoices.eg_failed'),
+              'match_linked' => __('invoices.match_linked'),
+              'match_done' => __('invoices.match_done'),
+              'match_gone' => __('invoices.match_gone'),
+              'restore_dupe' => __('invoices.restore_dupe'),
+              'trash_empty_confirm' => __('invoices.trash_empty_confirm'),
+              'txtype_card' => __('invoices.txtype_card'),
+              'txtype_debit' => __('invoices.txtype_debit'),
+              'txtype_credit' => __('invoices.txtype_credit'),
+              'txtype_standingorder' => __('invoices.txtype_standingorder'),
+              'txtype_fee' => __('invoices.txtype_fee'),
+              'txtype_transfer' => __('invoices.txtype_transfer'),
+              'txtype_other' => __('invoices.txtype_other'),
+          ],
+      ];
+  @endphp
+  <div data-ll-feature="invoices" data-load-error="{{ __('common.page_feature_failed') }}" x-data="invoices($binding[0], $binding[1])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Zero-knowledge gate: invoices decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -103,9 +109,9 @@
             <div class="inline-flex rounded-xl bg-black/[0.04] dark:bg-white/10 p-0.5 text-sm font-medium">
               @php $tabs = ['dashboard' => 'tab_dashboard', 'invoices' => 'tab_invoices', 'payments' => 'tab_payments', 'receipts' => 'tab_receipts', 'projects' => 'tab_projects', 'partners' => 'tab_partners', 'stats' => 'tab_stats', 'settings' => 'tab_categories']; @endphp
               @foreach ($tabs as $key => $lbl)
-                <button type="button" @click="setSection('{{ $key }}')"
+                <button type="button" @click="setSection($binding[0])"
                   class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors"
-                  :class="section === '{{ $key }}' ? 'bg-white dark:bg-[#2c2c2e] text-accent shadow-sm' : 'text-gray-600 dark:text-gray-400 hover:text-accent'">
+                  :class="section === $binding[1] ? 'bg-white dark:bg-[#2c2c2e] text-accent shadow-sm' : 'text-gray-600 dark:text-gray-400 hover:text-accent'" data-alpine-values="{{ json_encode([$key, $key], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                   {{ __('invoices.'.$lbl) }}
                 </button>
               @endforeach
@@ -119,8 +125,8 @@
           <div class="inline-flex rounded-xl bg-black/[0.04] dark:bg-white/5 p-0.5">
             @php $scopes = ['all' => 'project_scope_all', 'business' => 'project_kind_business', 'private' => 'project_kind_private']; @endphp
             @foreach ($scopes as $sk => $slbl)
-              <button type="button" @click="setFinanceScope('{{ $sk }}')" class="rounded-lg px-3 py-1.5 text-sm font-medium transition"
-                :class="financeScope === '{{ $sk }}' ? 'bg-white dark:bg-[#2c2c2e] text-accent shadow-sm' : 'text-gray-500 dark:text-gray-400'">{{ __('invoices.'.$slbl) }}</button>
+              <button type="button" @click="setFinanceScope($binding[0])" class="rounded-lg px-3 py-1.5 text-sm font-medium transition"
+                :class="financeScope === $binding[1] ? 'bg-white dark:bg-[#2c2c2e] text-accent shadow-sm' : 'text-gray-500 dark:text-gray-400'" data-alpine-values="{{ json_encode([$sk, $sk], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">{{ __('invoices.'.$slbl) }}</button>
             @endforeach
           </div>
         </div>
@@ -135,7 +141,7 @@
                 <span class="ll-chip h-6 w-6 rounded-lg" style="background:#59ad6b"><x-icon name="arrow-trending-up" class="h-3.5 w-3.5 text-white" /></span>{{ __('invoices.paid_total') }}
               </div>
               <p class="mt-2 text-2xl font-semibold tabular-nums text-gray-900 dark:text-gray-100" x-text="fmtMoney(financeStats.paidYear)"></p>
-              <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500" x-text="'{{ __('invoices.income_this_year') }} · ' + financeStats.year"></p>
+              <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500" x-text="'' + $binding[0] + ' · ' + financeStats.year" data-alpine-values="{{ json_encode([__('invoices.income_this_year')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
             </div>
             {{-- Outstanding this year --}}
             <div class="ll-card">
@@ -143,7 +149,7 @@
                 <span class="ll-chip h-6 w-6 rounded-lg" style="background:#d9a441"><x-icon name="clock" class="h-3.5 w-3.5 text-white" /></span>{{ __('invoices.outstanding_total') }}
               </div>
               <p class="mt-2 text-2xl font-semibold tabular-nums text-gray-900 dark:text-gray-100" x-text="fmtMoney(financeStats.outstandingYear)"></p>
-              <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500" x-text="financeStats.countYear + ' {{ __('invoices.invoice_count') }}'"></p>
+              <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500" x-text="financeStats.countYear + ' ' + $binding[0] + ''" data-alpine-values="{{ json_encode([__('invoices.invoice_count')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
             </div>
             {{-- Income all-time --}}
             <div class="ll-card">
@@ -169,7 +175,7 @@
               <span class="ll-chip h-7 w-7 rounded-lg" style="background:#e2915a"><x-icon name="receipt-percent" class="h-4 w-4 text-white" /></span>
               <div>
                 <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100">{{ __('invoices.vat_title') }}</h3>
-                <p class="text-xs text-gray-400 dark:text-gray-500" x-text="vatReturn.year + ' · ' + vatReturn.count + ' {{ __('invoices.invoice_count') }}'"></p>
+                <p class="text-xs text-gray-400 dark:text-gray-500" x-text="vatReturn.year + ' · ' + vatReturn.count + ' ' + $binding[0] + ''" data-alpine-values="{{ json_encode([__('invoices.invoice_count')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
               </div>
             </div>
             {{-- Net / VAT / gross totals --}}
@@ -215,7 +221,7 @@
                   <div class="rounded-xl border border-black/[0.06] dark:border-white/10 px-3 py-2">
                     <p class="text-xs text-gray-400 dark:text-gray-500" x-text="'Q' + q.q"></p>
                     <p class="mt-0.5 text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100" x-text="fmtMoney(q.vat)"></p>
-                    <p class="text-[11px] text-gray-400 dark:text-gray-500" x-text="fmtMoney(q.net) + ' {{ __('invoices.vat_net_short') }}'"></p>
+                    <p class="text-[11px] text-gray-400 dark:text-gray-500" x-text="fmtMoney(q.net) + ' ' + $binding[0] + ''" data-alpine-values="{{ json_encode([__('invoices.vat_net_short')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                   </div>
                 </template>
               </div>
@@ -235,9 +241,9 @@
           <div class="flex flex-wrap items-center justify-between gap-3">
             <x-search-field x-model.debounce.200ms="receiptQuery" @input="recPage = 1" :placeholder="__('invoices.receipts_search')" class="w-full max-w-xs" />
             <div class="flex items-center gap-3">
-              <p class="text-xs text-gray-400 dark:text-gray-500" x-text="'{{ __('invoices.receipts_count') }}'.replace(':n', allReceipts.length)"></p>
+              <p class="text-xs text-gray-400 dark:text-gray-500" x-text="$binding[0].replace(':n', allReceipts.length)" data-alpine-values="{{ json_encode([__('invoices.receipts_count')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
               <button type="button" @click="showReceiptTrash = ! showReceiptTrash" class="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium transition-colors" :class="showReceiptTrash ? 'bg-accent/10 text-accent' : 'text-gray-500 hover:bg-black/[0.04] dark:hover:bg-white/10'">
-                <x-icon name="trash" class="h-4 w-4" /><span x-text="'{{ __('invoices.trash_bin') }}' + (trashedReceipts.length ? ' (' + trashedReceipts.length + ')' : '')"></span>
+                <x-icon name="trash" class="h-4 w-4" /><span x-text="$binding[0] + (trashedReceipts.length ? ' (' + trashedReceipts.length + ')' : '')" data-alpine-values="{{ json_encode([__('invoices.trash_bin')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
               </button>
               <template x-if="allReceipts.length">
                 <x-button variant="secondary" size="sm" icon="arrow-path" ::disabled="reanalyzeBusy" @click="reanalyzeAllReceipts(true)">
@@ -263,9 +269,9 @@
               <template x-if="receiptAssign.length">
                 <div class="flex min-h-0 flex-1 flex-col">
                   <div class="border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
-                    <h3 class="truncate text-base font-semibold text-gray-900 dark:text-gray-100" x-text="(receiptAssign[0]?.up?.name || '{{ __('invoices.receipt') }}')"></h3>
+                    <h3 class="truncate text-base font-semibold text-gray-900 dark:text-gray-100" x-text="(receiptAssign[0]?.up?.name || $binding[0])" data-alpine-values="{{ json_encode([__('invoices.receipt')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h3>
                     <p class="text-xs text-gray-500 dark:text-gray-400">
-                      <span x-text="'{{ __('invoices.assign_intro') }}'.replace(':n', receiptAssign.length)"></span>
+                      <span x-text="$binding[0].replace(':n', receiptAssign.length)" data-alpine-values="{{ json_encode([__('invoices.assign_intro')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                       <template x-if="receiptAssign[0]?.total != null"><span> · <span x-text="fmtMoney(receiptAssign[0]?.total)"></span></span></template>
                     </p>
                   </div>
@@ -326,7 +332,7 @@
                   </div>
                   <div class="flex items-center justify-between gap-3 border-t border-black/[0.06] dark:border-white/10 px-5 py-3">
                     <x-button variant="secondary" size="sm" @click="dropPending(0)">{{ __('invoices.assign_skip') }}</x-button>
-                    <span class="text-xs text-gray-400 dark:text-gray-500" x-text="'{{ __('invoices.assign_remaining') }}'.replace(':n', receiptAssign.length)"></span>
+                    <span class="text-xs text-gray-400 dark:text-gray-500" x-text="$binding[0].replace(':n', receiptAssign.length)" data-alpine-values="{{ json_encode([__('invoices.assign_remaining')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                   </div>
                 </div>
               </template>
@@ -346,7 +352,7 @@
                       <div class="flex items-center gap-3 px-4 py-3">
                         <span class="ll-chip h-9 w-9 rounded-xl shrink-0" style="background:#6b7280"><x-icon name="document" class="h-4.5 w-4.5 text-white" /></span>
                         <div class="min-w-0 flex-1">
-                          <p class="truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="doc.r.name || '{{ __('invoices.receipt') }}'"></p>
+                          <p class="truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="doc.r.name || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.receipt')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                           <p class="truncate text-xs text-gray-500 dark:text-gray-400"><span x-text="doc.tx.date"></span> · <span x-text="doc.tx.counterparty || doc.tx.purpose || '—'"></span> · <span class="tabular-nums" x-text="fmtMoney(doc.tx.amount, doc.tx.currency)"></span></p>
                         </div>
                         <x-button variant="secondary" size="sm" icon="arrow-uturn-left" @click="restoreReceipt(doc)">{{ __('invoices.restore') }}</x-button>
@@ -370,7 +376,7 @@
                   <button type="button" @click="openReceiptDoc(doc)" class="group flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent/5">
                     <span class="ll-chip h-9 w-9 rounded-xl shrink-0" :style="{ background: doc.r.kind === 'invoice' ? '#7066f5' : '#3fae9f' }"><x-icon name="document" class="h-4.5 w-4.5 text-white" /></span>
                     <div class="min-w-0 flex-1">
-                      <p class="truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="doc.r.name || '{{ __('invoices.receipt') }}'"></p>
+                      <p class="truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="doc.r.name || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.receipt')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                       <p class="truncate text-xs text-gray-500 dark:text-gray-400">
                         <span x-text="doc.tx.date"></span> · <span x-text="doc.tx.counterparty || doc.tx.purpose || '—'"></span> · <span class="tabular-nums" x-text="fmtMoney(doc.tx.amount, doc.tx.currency)"></span>
                       </p>
@@ -392,7 +398,7 @@
                 <div class="flex min-h-0 flex-1 flex-col">
                   <div class="flex items-center gap-2.5 border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
                     <span class="ll-chip h-8 w-8 rounded-xl shrink-0" :style="{ background: receiptDoc.r.kind === 'invoice' ? '#7066f5' : '#3fae9f' }"><x-icon name="document" class="h-4.5 w-4.5 text-white" /></span>
-                    <h3 class="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900 dark:text-gray-100" x-text="receiptDoc.r.name || '{{ __('invoices.receipt') }}'"></h3>
+                    <h3 class="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900 dark:text-gray-100" x-text="receiptDoc.r.name || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.receipt')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h3>
                     {{-- Actions in a 3-dot menu next to the title --}}
                     <x-action-menu :aria-label="__('invoices.receipt_actions')">
                         <x-action-menu-item icon="arrow-up-right" @click="openReceipt(receiptDoc.r)">{{ __('invoices.receipt_open_tab') }}</x-action-menu-item>
@@ -494,7 +500,7 @@
                             <template x-for="o in partnerOptions()" :key="o.kind + o.id">
                               <button type="button" @click="setReceiptPartner(o); open = false" class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-200 hover:bg-accent/5">
                                 <span class="min-w-0 truncate" x-text="o.name"></span>
-                                <span class="shrink-0 text-[10px] uppercase tracking-wide text-gray-400" x-text="o.kind === 'contact' ? '{{ __('invoices.partner_contact') }}' : '{{ __('invoices.partner_partner') }}'"></span>
+                                <span class="shrink-0 text-[10px] uppercase tracking-wide text-gray-400" x-text="o.kind === 'contact' ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('invoices.partner_contact'), __('invoices.partner_partner')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                               </button>
                             </template>
                           </div>
@@ -640,7 +646,7 @@
                         <template x-for="ex in pagedExpenses" :key="ex.id">
                           <div class="group flex items-center gap-3 px-4 py-2.5">
                             <div class="min-w-0 flex-1">
-                              <p class="truncate text-sm text-gray-800 dark:text-gray-200" x-text="ex.note || '{{ __('invoices.project_expense') }}'"></p>
+                              <p class="truncate text-sm text-gray-800 dark:text-gray-200" x-text="ex.note || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.project_expense')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                               <p class="truncate text-xs text-gray-500 dark:text-gray-400" x-text="[ex.date, expenseAccountName(ex.account)].filter(Boolean).join(' · ') || '—'"></p>
                             </div>
                             @include('invoices._cat_badge', ['name' => 'ex.category'])
@@ -670,7 +676,7 @@
                         <template x-for="d in pagedProjectReceipts" :key="d.r.id">
                           <button type="button" @click="openReceiptDoc(d)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-accent/5">
                             <x-icon name="document" class="h-4 w-4 text-gray-400" />
-                            <span class="min-w-0 flex-1 truncate text-sm text-gray-800 dark:text-gray-200" x-text="d.r.name || '{{ __('invoices.receipt') }}'"></span>
+                            <span class="min-w-0 flex-1 truncate text-sm text-gray-800 dark:text-gray-200" x-text="d.r.name || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.receipt')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                             @include('invoices._cat_badges', ['list' => 'catList(d.r)'])
                             <span class="text-xs tabular-nums text-gray-500" x-text="fmtMoney(d.r.total != null ? d.r.total : Math.abs(d.tx.amount || 0))"></span>
                           </button>
@@ -694,7 +700,7 @@
             <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
               <template x-if="projectEditing">
                 <div class="space-y-3">
-                  <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="projectEditing?.id ? '{{ __('invoices.project_edit') }}' : '{{ __('invoices.project_add') }}'"></h3>
+                  <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="projectEditing?.id ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('invoices.project_edit'), __('invoices.project_add')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h3>
                   <div>
                     <label class="mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('invoices.project_name') }} <span class="text-red-500">*</span></label>
                     <input type="text" x-model="projectEditing.name" @keydown.enter="saveProject()" class="w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
@@ -711,7 +717,7 @@
                     <template x-if="projectEditing?.parentId">
                       <p class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
                         <x-icon name="lock-closed" class="h-3.5 w-3.5" />
-                        <span x-text="'{{ __('invoices.project_kind_inherited') }}'.replace(':kind', projectKindLabel(effectiveKind(projectEditing.parentId)))"></span>
+                        <span x-text="$binding[0].replace(':kind', projectKindLabel(effectiveKind(projectEditing.parentId)))" data-alpine-values="{{ json_encode([__('invoices.project_kind_inherited')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                       </p>
                     </template>
                   </div>
@@ -742,7 +748,7 @@
             <div class="relative w-full max-w-sm rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
               <template x-if="expenseEditing">
                 <div class="space-y-3">
-                  <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="expenseEditing?.id ? '{{ __('invoices.project_expense_edit') }}' : '{{ __('invoices.project_expense_add') }}'"></h3>
+                  <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="expenseEditing?.id ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('invoices.project_expense_edit'), __('invoices.project_expense_add')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h3>
                   <div>
                     <label class="mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('invoices.project_expense_amount') }} <span class="text-red-500">*</span></label>
                     <input type="number" step="0.01" min="0" x-model.number="expenseEditing.amount" @keydown.enter="saveExpense()" class="w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
@@ -799,7 +805,7 @@
                       <template x-if="d.r.projectId === openProjectId"><x-icon name="check" class="h-3.5 w-3.5" /></template>
                     </span>
                     <div class="min-w-0 flex-1">
-                      <p class="truncate text-sm text-gray-800 dark:text-gray-200" x-text="d.r.name || '{{ __('invoices.receipt') }}'"></p>
+                      <p class="truncate text-sm text-gray-800 dark:text-gray-200" x-text="d.r.name || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.receipt')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                       <p class="truncate text-xs text-gray-500 dark:text-gray-400"><span x-text="d.tx.date"></span> · <span x-text="d.tx.counterparty || d.tx.purpose || '—'"></span></p>
                     </div>
                     <template x-if="d.r.projectId && d.r.projectId !== openProjectId">
@@ -948,7 +954,7 @@
                       <template x-for="d in receiptsForPartner(openPartnerRec.id)" :key="d.r.id">
                         <button type="button" @click="openReceiptDoc(d)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-accent/5">
                           <span class="ll-chip h-8 w-8 shrink-0" style="--chip: #e2915a"><x-icon name="paper-clip" class="h-4 w-4" /></span>
-                          <span class="min-w-0 flex-1"><span class="block truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="d.r.name || d.r.merchant || '{{ __('invoices.receipt') }}'"></span><span class="block text-xs text-gray-500 dark:text-gray-400 tabular-nums" x-text="d.tx.date || ''"></span></span>
+                          <span class="min-w-0 flex-1"><span class="block truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="d.r.name || d.r.merchant || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.receipt')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span><span class="block text-xs text-gray-500 dark:text-gray-400 tabular-nums" x-text="d.tx.date || ''"></span></span>
                           <span class="shrink-0 text-sm tabular-nums text-gray-700 dark:text-gray-300" x-text="fmtMoney(d.tx.amount, 'EUR', 'de')"></span>
                         </button>
                       </template>
@@ -966,7 +972,7 @@
               <template x-if="partnerEditing">
                 <div class="flex min-h-0 flex-col">
                   <div class="flex items-center justify-between border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
-                    <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="partnerEditing.id ? '{{ __('common.edit') }}' : '{{ __('invoices.partner_add') }}'"></h3>
+                    <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="partnerEditing.id ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('common.edit'), __('invoices.partner_add')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h3>
                     <x-icon-button name="x-mark" tone="gray" size="sm" @click="cancelPartner()" :aria-label="__('common.close')" />
                   </div>
                   <div class="min-h-0 flex-1 space-y-3 overflow-auto px-5 py-4">
@@ -1005,7 +1011,7 @@
                         <select x-model="partnerEditing.currency" class="w-full appearance-none rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
                           <option value="">{{ __('invoices.partner_currency_default') }}</option>
                           @foreach(['EUR','USD','GBP','CHF','JPY'] as $cur)
-                            <option value="{{ $cur }}" :selected="partnerEditing.currency === '{{ $cur }}'">{{ $cur }}</option>
+                            <option value="{{ $cur }}" :selected="partnerEditing.currency === $binding[0]" data-alpine-values="{{ json_encode([$cur], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">{{ $cur }}</option>
                           @endforeach
                         </select>
                       </div>
@@ -1061,10 +1067,10 @@
 
         {{-- ===================== STATISTICS ===================== --}}
         <div x-show="section === 'stats'" class="mt-6">
-          <template x-if="! statsKpis.count && statsYear === {{ (int) date('Y') }} && ! projects.length">
+          <template x-if="! statsKpis.count && statsYear === $binding[0] && ! projects.length" data-alpine-values="{{ json_encode([(int) date('Y')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
             <x-empty-state icon="chart-bar">{{ __('invoices.stats_empty') }}</x-empty-state>
           </template>
-          <template x-if="statsKpis.count || statsYear !== {{ (int) date('Y') }} || projects.length">
+          <template x-if="statsKpis.count || statsYear !== $binding[0] || projects.length" data-alpine-values="{{ json_encode([(int) date('Y')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
             <div>
               {{-- Project costs, clearly split business vs private (scope-aware) --}}
               <template x-if="projects.length">
@@ -1106,7 +1112,7 @@
                   <template x-if="statsKpis.growthPct !== null">
                     <p class="mt-0.5 flex items-center gap-1 text-xs" :class="statsKpis.growthPct >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">
                       <x-icon ::name="statsKpis.growthPct >= 0 ? 'arrow-trending-up' : 'arrow-trending-down'" class="h-3.5 w-3.5" />
-                      <span x-text="(statsKpis.growthPct >= 0 ? '+' : '') + statsKpis.growthPct + '% {{ __('invoices.stat_vs_prev') }}'"></span>
+                      <span x-text="(statsKpis.growthPct >= 0 ? '+' : '') + statsKpis.growthPct + '% ' + $binding[0] + ''" data-alpine-values="{{ json_encode([__('invoices.stat_vs_prev')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                     </p>
                   </template>
                 </div>
@@ -1163,13 +1169,13 @@
 
               {{-- VAT by quarter for the selected year --}}
               <div class="ll-card mt-4">
-                <p class="mb-3 text-sm font-semibold text-gray-900 dark:text-gray-100" x-text="'{{ __('invoices.vat_by_quarter') }} · ' + statsVat.year"></p>
+                <p class="mb-3 text-sm font-semibold text-gray-900 dark:text-gray-100" x-text="'' + $binding[0] + ' · ' + statsVat.year" data-alpine-values="{{ json_encode([__('invoices.vat_by_quarter')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                 <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <template x-for="q in statsVat.quarters" :key="q.q">
                     <div class="rounded-xl border border-black/[0.06] dark:border-white/10 px-3 py-2">
                       <p class="text-xs text-gray-400 dark:text-gray-500" x-text="'Q' + q.q"></p>
                       <p class="mt-0.5 text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100" x-text="fmtMoney(q.vat)"></p>
-                      <p class="text-[11px] text-gray-400 dark:text-gray-500" x-text="fmtMoney(q.net) + ' {{ __('invoices.vat_net_short') }}'"></p>
+                      <p class="text-[11px] text-gray-400 dark:text-gray-500" x-text="fmtMoney(q.net) + ' ' + $binding[0] + ''" data-alpine-values="{{ json_encode([__('invoices.vat_net_short')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                     </div>
                   </template>
                 </div>
@@ -1177,17 +1183,17 @@
 
               {{-- EÜR (Einnahmen-Überschuss-Rechnung) — cash-basis income/expense --}}
               <div class="ll-card">
-                <p class="mb-3 text-sm font-semibold text-gray-900 dark:text-gray-100" x-text="'{{ __('invoices.euer_heading') }} · ' + euer.year"></p>
+                <p class="mb-3 text-sm font-semibold text-gray-900 dark:text-gray-100" x-text="'' + $binding[0] + ' · ' + euer.year" data-alpine-values="{{ json_encode([__('invoices.euer_heading')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                 <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div class="rounded-xl border border-black/[0.06] dark:border-white/10 px-3 py-2">
                     <p class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.euer_income') }}</p>
                     <p class="mt-0.5 text-sm font-semibold tabular-nums text-green-600 dark:text-green-400" x-text="fmtMoney(euer.incomeNet)"></p>
-                    <p class="text-[11px] text-gray-400 dark:text-gray-500" x-text="fmtMoney(euer.incomeVat) + ' {{ __('invoices.euer_vat_short') }}'"></p>
+                    <p class="text-[11px] text-gray-400 dark:text-gray-500" x-text="fmtMoney(euer.incomeVat) + ' ' + $binding[0] + ''" data-alpine-values="{{ json_encode([__('invoices.euer_vat_short')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                   </div>
                   <div class="rounded-xl border border-black/[0.06] dark:border-white/10 px-3 py-2">
                     <p class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.euer_expenses') }}</p>
                     <p class="mt-0.5 text-sm font-semibold tabular-nums text-red-600 dark:text-red-400" x-text="fmtMoney(euer.expNet)"></p>
-                    <p class="text-[11px] text-gray-400 dark:text-gray-500" x-text="fmtMoney(euer.expVat) + ' {{ __('invoices.euer_vat_short') }}'"></p>
+                    <p class="text-[11px] text-gray-400 dark:text-gray-500" x-text="fmtMoney(euer.expVat) + ' ' + $binding[0] + ''" data-alpine-values="{{ json_encode([__('invoices.euer_vat_short')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                   </div>
                   <div class="rounded-xl border border-black/[0.06] dark:border-white/10 px-3 py-2">
                     <p class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.euer_surplus') }}</p>
@@ -1385,7 +1391,7 @@
                       <template x-if="accountReceiptTotal(payAccount)">
                         <x-button variant="secondary" size="sm" icon="arrow-down-tray" ::disabled="exportBusy" @click="downloadAllReceipts(payAccount)">
                           <span x-show="! exportBusy">{{ __('invoices.export_all') }}</span>
-                          <span x-show="exportBusy" x-text="'{{ __('invoices.export_progress') }}'.replace(':done', exportDone).replace(':total', exportTotal)"></span>
+                          <span x-show="exportBusy" x-text="$binding[0].replace(':done', exportDone).replace(':total', exportTotal)" data-alpine-values="{{ json_encode([__('invoices.export_progress')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </x-button>
                       </template>
                       <input type="file" x-ref="stmtFile" accept=".csv,.txt,.sta,.mt940,text/csv,text/plain" class="hidden" @change="importStatement($event.target.files); $event.target.value = ''">
@@ -1413,7 +1419,7 @@
                       <template x-if="missingReceipts">
                         <div class="inline-flex items-center gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
                           <x-icon name="paper-clip" class="h-4 w-4" />
-                          <span x-text="'{{ __('invoices.receipts_missing') }}'.replace(':n', missingReceipts).replace(':total', documentableTx.length)"></span>
+                          <span x-text="$binding[0].replace(':n', missingReceipts).replace(':total', documentableTx.length)" data-alpine-values="{{ json_encode([__('invoices.receipts_missing')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </div>
                       </template>
                       <template x-if="! missingReceipts">
@@ -1451,9 +1457,9 @@
                         <p class="mt-0.5 text-lg font-semibold tabular-nums text-accent" x-text="fmtMoney(accountVat.payable)"></p>
                       </div>
                     </div>
-                    <p x-show="accountVat.undecided" class="mt-3 text-xs text-amber-600 dark:text-amber-400" x-text="'{{ __('invoices.vat_undecided') }}'.replace(':n', accountVat.undecided)"></p>
-                    <p x-show="accountVat.privateSum" class="mt-1 text-xs text-gray-400 dark:text-gray-500" x-text="'{{ __('invoices.vat_private') }}'.replace(':sum', fmtMoney(accountVat.privateSum))"></p>
-                    <p x-show="accountPrivateNoEg" class="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400" x-text="'{{ __('invoices.eg_missing_count') }}'.replace(':n', accountPrivateNoEg)"></p>
+                    <p x-show="accountVat.undecided" class="mt-3 text-xs text-amber-600 dark:text-amber-400" x-text="$binding[0].replace(':n', accountVat.undecided)" data-alpine-values="{{ json_encode([__('invoices.vat_undecided')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
+                    <p x-show="accountVat.privateSum" class="mt-1 text-xs text-gray-400 dark:text-gray-500" x-text="$binding[0].replace(':sum', fmtMoney(accountVat.privateSum))" data-alpine-values="{{ json_encode([__('invoices.vat_private')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
+                    <p x-show="accountPrivateNoEg" class="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400" x-text="$binding[0].replace(':n', accountPrivateNoEg)" data-alpine-values="{{ json_encode([__('invoices.eg_missing_count')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                   </div>
                 </template>
 
@@ -1491,7 +1497,7 @@
 
                 {{-- Transactions --}}
                 <template x-if="! accountTx.length">
-                  <x-empty-state icon="banknotes" class="mt-6 py-14" x-text="txFiltersActive ? '{{ __('invoices.tx_no_match') }}' : '{{ __('invoices.acct_no_tx') }}'"></x-empty-state>
+                  <x-empty-state icon="banknotes" class="mt-6 py-14" x-text="txFiltersActive ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('invoices.tx_no_match'), __('invoices.acct_no_tx')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></x-empty-state>
                 </template>
                 <template x-if="accountTx.length">
                   <div class="ll-card !p-0 mt-6 overflow-hidden overflow-x-auto">
@@ -1519,7 +1525,7 @@
                                   <span class="inline-flex items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-600 dark:text-violet-300" x-text="privatLabel(tx)"></span>
                                   <template x-if="needsEigenbeleg(tx)">
                                     <button type="button" @click="newEigenbeleg(tx)" class="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-200 dark:hover:bg-amber-900/60">
-                                      <x-icon name="pencil" class="h-3 w-3" /><span x-text="'{{ __('invoices.eg_needed') }}'"></span>
+                                      <x-icon name="pencil" class="h-3 w-3" /><span x-text="$binding[0]" data-alpine-values="{{ json_encode([__('invoices.eg_needed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                     </button>
                                   </template>
                                   <template x-if="hasEigenbeleg(tx)">
@@ -1529,7 +1535,7 @@
                               </template>
                               <p x-show="tx.iban && ! tx.invoiceId" class="truncate text-xs text-gray-400 dark:text-gray-500 tabular-nums" x-text="tx.iban"></p>
                               <button type="button" x-show="tx.invoiceId" @click="openInvoiceById(tx.invoiceId, tx.invoiceNumber)" class="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
-                                <x-icon name="link" class="h-3 w-3" /><span x-text="'{{ __('invoices.match_invoice') }}'.replace(':n', tx.invoiceNumber || '')"></span>
+                                <x-icon name="link" class="h-3 w-3" /><span x-text="$binding[0].replace(':n', tx.invoiceNumber || '')" data-alpine-values="{{ json_encode([__('invoices.match_invoice')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                               </button>
                             </td>
                             <td class="max-w-[22rem] truncate px-4 py-2.5 text-gray-500 dark:text-gray-400" x-text="tx.purpose" :title="tx.purpose"></td>
@@ -1553,7 +1559,7 @@
                               <button type="button" @click="openReceipts(tx)"
                                 class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors"
                                 :class="receiptCount(tx) ? 'text-accent hover:bg-accent/10' : 'text-gray-400 hover:bg-black/[0.04] dark:hover:bg-white/10'"
-                                :title="receiptCount(tx) ? '{{ __('invoices.tx_receipt_count') }}'.replace(':n', receiptCount(tx)) : '{{ __('invoices.tx_receipt_add') }}'">
+                                :title="receiptCount(tx) ? $binding[0].replace(':n', receiptCount(tx)) : $binding[1]" data-alpine-values="{{ json_encode([__('invoices.tx_receipt_count'), __('invoices.tx_receipt_add')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                                 <x-icon name="paper-clip" class="h-4 w-4" />
                                 <span x-show="receiptCount(tx)" x-text="receiptCount(tx)"></span>
                               </button>
@@ -1607,11 +1613,11 @@
                     <div class="flex min-h-0 flex-1 flex-col">
                       <div class="border-b border-black/[0.06] dark:border-white/10 px-5 py-2.5 text-xs text-gray-500 dark:text-gray-400">
                         <span x-text="stmt.format + ' · '"></span>
-                        <span x-text="'{{ __('invoices.stmt_summary') }}'.replace(':new', stmt.fresh.length).replace(':dupes', stmt.dupes)"></span>
-                        <span x-show="stmt.updates && stmt.updates.length" x-text="' · ' + '{{ __('invoices.stmt_updated') }}'.replace(':n', stmt.updates ? stmt.updates.length : 0)"></span>
+                        <span x-text="$binding[0].replace(':new', stmt.fresh.length).replace(':dupes', stmt.dupes)" data-alpine-values="{{ json_encode([__('invoices.stmt_summary')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
+                        <span x-show="stmt.updates && stmt.updates.length" x-text="' · ' + $binding[0].replace(':n', stmt.updates ? stmt.updates.length : 0)" data-alpine-values="{{ json_encode([__('invoices.stmt_updated')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                       </div>
                       <div class="min-h-0 flex-1 overflow-auto px-5 py-3">
-                        <template x-if="! stmt.fresh.length"><p class="py-8 text-center text-sm text-gray-400 dark:text-gray-500" x-text="(stmt.updates && stmt.updates.length) ? '{{ __('invoices.stmt_only_updates') }}'.replace(':n', stmt.updates.length) : '{{ __('invoices.stmt_nothing_new') }}'"></p></template>
+                        <template x-if="! stmt.fresh.length"><p class="py-8 text-center text-sm text-gray-400 dark:text-gray-500" x-text="(stmt.updates && stmt.updates.length) ? $binding[0].replace(':n', stmt.updates.length) : $binding[1]" data-alpine-values="{{ json_encode([__('invoices.stmt_only_updates'), __('invoices.stmt_nothing_new')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p></template>
                         <table x-show="stmt.fresh.length" class="w-full text-sm">
                           <thead class="text-left text-xs text-gray-400 dark:text-gray-500">
                             <tr><th class="pb-2 pr-3">{{ __('invoices.col_date') }}</th><th class="pb-2 pr-3">{{ __('invoices.tx_counterparty') }}</th><th class="pb-2 pr-3">{{ __('invoices.tx_purpose') }}</th><th class="pb-2 text-right">{{ __('invoices.col_total') }}</th></tr>
@@ -1631,7 +1637,7 @@
                       <div class="flex items-center justify-end gap-3 border-t border-black/[0.06] dark:border-white/10 px-5 py-3">
                         <x-button variant="secondary" @click="cancelStatement()">{{ __('common.cancel') }}</x-button>
                         <x-button variant="primary" ::disabled="! stmt.fresh.length && ! (stmt.updates && stmt.updates.length)" @click="confirmStatementImport()">
-                          <span x-text="'{{ __('invoices.stmt_confirm') }}'.replace(':n', stmt.fresh.length)"></span>
+                          <span x-text="$binding[0].replace(':n', stmt.fresh.length)" data-alpine-values="{{ json_encode([__('invoices.stmt_confirm')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </x-button>
                       </div>
                     </div>
@@ -1662,7 +1668,7 @@
                         <template x-for="(r, ri) in (receiptTx.receipts || []).filter((x) => ! x.trashed)" :key="ri">
                           <div class="flex items-center gap-3 rounded-xl border border-black/[0.06] dark:border-white/10 px-3 py-2">
                             <span class="ll-chip h-8 w-8 rounded-lg shrink-0" :style="{ background: r.locked ? '#7066f5' : '#3fae9f' }"><x-icon name="document" class="h-4 w-4 text-white" /></span>
-                            <button type="button" @click="openReceipt(r)" class="min-w-0 flex-1 truncate text-left text-sm text-gray-800 dark:text-gray-200 hover:text-accent" x-text="r.name || '{{ __('invoices.receipt') }}'" :title="r.name"></button>
+                            <button type="button" @click="openReceipt(r)" class="min-w-0 flex-1 truncate text-left text-sm text-gray-800 dark:text-gray-200 hover:text-accent" x-text="r.name || $binding[0]" :title="r.name" data-alpine-values="{{ json_encode([__('invoices.receipt')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></button>
                             <template x-if="r.locked"><x-badge variant="accent">{{ __('invoices.receipt_from_invoice') }}</x-badge></template>
                             <x-icon-button name="arrow-down-tray" tone="gray" size="sm" @click="openReceipt(r)" :aria-label="__('invoices.receipt')" />
                             <template x-if="! r.locked"><x-icon-button name="trash" tone="red" size="sm" @click="removeReceipt(receiptTx, r)" :aria-label="__('common.delete')" /></template>
@@ -1674,7 +1680,7 @@
                     <div class="mt-3 rounded-2xl border-2 border-dashed px-4 py-8 text-center text-sm transition-colors"
                          :class="drag ? 'border-accent bg-accent/5 text-accent' : 'border-gray-200 dark:border-gray-700 text-gray-400 dark:text-gray-500'">
                       <x-icon name="arrow-up-tray" class="mx-auto h-6 w-6" />
-                      <p class="mt-2" x-text="drag ? '{{ __('invoices.receipts_drop') }}' : '{{ __('invoices.receipts_dnd') }}'"></p>
+                      <p class="mt-2" x-text="drag ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('invoices.receipts_drop'), __('invoices.receipts_dnd')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                     </div>
                   </div>
                   <div class="flex items-center justify-between gap-3 border-t border-black/[0.06] dark:border-white/10 px-5 py-3">
@@ -1745,7 +1751,7 @@
                         </div>
                         <dl class="rounded-xl bg-gray-50 dark:bg-[#2c2c2e]/60 px-3 py-2 text-sm">
                           <div class="flex justify-between"><dt class="text-gray-500 dark:text-gray-400">{{ __('invoices.net') }}</dt><dd class="tabular-nums text-gray-700 dark:text-gray-200" x-text="fmtMoney(egNet, 'EUR', 'de')"></dd></div>
-                          <div class="flex justify-between"><dt class="text-gray-500 dark:text-gray-400" x-text="'{{ __('invoices.vat_at') }}'.replace(':rate', eigenbeleg.vatRate)"></dt><dd class="tabular-nums text-gray-700 dark:text-gray-200" x-text="fmtMoney(egVat, 'EUR', 'de')"></dd></div>
+                          <div class="flex justify-between"><dt class="text-gray-500 dark:text-gray-400" x-text="$binding[0].replace(':rate', eigenbeleg.vatRate)" data-alpine-values="{{ json_encode([__('invoices.vat_at')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></dt><dd class="tabular-nums text-gray-700 dark:text-gray-200" x-text="fmtMoney(egVat, 'EUR', 'de')"></dd></div>
                         </dl>
                         <div>
                           <label class="mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('invoices.eg_reason') }} <span class="text-red-500">*</span></label>
@@ -1841,7 +1847,7 @@
                       <tr><td style="padding:8px 0; vertical-align:top;">{{ __('invoices.eg_recipient') }}</td><td style="padding:8px 0; white-space:pre-line;" x-text="[eigenbeleg.recipient, eigenbeleg.address].filter(Boolean).join('\n') || '—'"></td></tr>
                     </template>
                     <template x-if="egIsExpense">
-                      <tr><td style="padding:8px 0; vertical-align:top;">{{ __('invoices.net') }} / <span x-text="'{{ __('invoices.vat_at') }}'.replace(':rate', eigenbeleg.vatRate)"></span></td><td style="padding:8px 0;" x-text="fmtMoney(egNet, 'EUR', 'de') + ' / ' + fmtMoney(egVat, 'EUR', 'de')"></td></tr>
+                      <tr><td style="padding:8px 0; vertical-align:top;">{{ __('invoices.net') }} / <span x-text="$binding[0].replace(':rate', eigenbeleg.vatRate)" data-alpine-values="{{ json_encode([__('invoices.vat_at')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span></td><td style="padding:8px 0;" x-text="fmtMoney(egNet, 'EUR', 'de') + ' / ' + fmtMoney(egVat, 'EUR', 'de')"></td></tr>
                     </template>
                     <template x-if="egIsExpense">
                       <tr><td style="padding:8px 0; vertical-align:top;">{{ __('invoices.eg_reason') }}</td><td style="padding:8px 0; white-space:pre-line;" x-text="eigenbeleg.reason || '—'"></td></tr>
@@ -1913,7 +1919,7 @@
                       <p class="truncate text-sm font-medium text-gray-900 dark:text-gray-100"><span x-text="pi.number"></span> · <span x-text="pi.customer?.name || '—'"></span></p>
                       <p class="text-xs text-gray-400 dark:text-gray-500 tabular-nums" x-text="pi.issueDate + ' · ' + fmtMoney(computeTotals(pi).gross, pi.currency)"></p>
                     </div>
-                    <span class="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium" :class="pi.status === 'paid' ? 'bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-400' : 'bg-black/[0.04] text-gray-500 dark:bg-white/10 dark:text-gray-300'" x-text="pi.status === 'paid' ? '{{ __('invoices.status_paid') }}' : '{{ __('invoices.status_sent') }}'"></span>
+                    <span class="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium" :class="pi.status === 'paid' ? 'bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-400' : 'bg-black/[0.04] text-gray-500 dark:bg-white/10 dark:text-gray-300'" x-text="pi.status === 'paid' ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('invoices.status_paid'), __('invoices.status_sent')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                   </button>
                 </template>
               </div>
@@ -2044,7 +2050,7 @@
           <template x-if="duplicateNumbers.length">
             <x-alert variant="error" class="mt-4">
               <p class="font-semibold">{{ __('invoices.dup_warning_title') }}</p>
-              <p class="mt-0.5 text-xs" x-text="'{{ __('invoices.dup_warning_body') }} ' + duplicateNumbers.join(', ')"></p>
+              <p class="mt-0.5 text-xs" x-text="'' + $binding[0] + ' ' + duplicateNumbers.join(', ')" data-alpine-values="{{ json_encode([__('invoices.dup_warning_body')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
             </x-alert>
           </template>
 
@@ -2052,7 +2058,7 @@
           <template x-if="gapNumbers.length">
             <x-alert variant="warning" class="mt-4">
               <p class="font-semibold">{{ __('invoices.gap_warning_title') }}</p>
-              <p class="mt-0.5 text-xs" x-text="'{{ __('invoices.gap_warning_body') }} ' + gapNumbers.join(', ')"></p>
+              <p class="mt-0.5 text-xs" x-text="'' + $binding[0] + ' ' + gapNumbers.join(', ')" data-alpine-values="{{ json_encode([__('invoices.gap_warning_body')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
             </x-alert>
           </template>
 
@@ -2071,13 +2077,13 @@
                   {{ __('invoices.cycle_title') }} · <span x-text="currentYear"></span>
                 </p>
                 <p class="text-xs text-gray-500 dark:text-gray-400">
-                  <span x-text="'{{ __('invoices.cycle_next') }}: '"></span><span class="tabular-nums font-medium text-gray-700 dark:text-gray-300" x-text="nextNumberPreview"></span>
-                  <span x-show="numberingLocked" class="ml-1 text-gray-400 dark:text-gray-500" x-text="'· ' + '{{ __('invoices.cycle_locked') }}'.replace(':n', currentYearInvoices.length)"></span>
+                  <span x-text="'' + $binding[0] + ': '" data-alpine-values="{{ json_encode([__('invoices.cycle_next')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span><span class="tabular-nums font-medium text-gray-700 dark:text-gray-300" x-text="nextNumberPreview"></span>
+                  <span x-show="numberingLocked" class="ml-1 text-gray-400 dark:text-gray-500" x-text="'· ' + $binding[0].replace(':n', currentYearInvoices.length)" data-alpine-values="{{ json_encode([__('invoices.cycle_locked')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                 </p>
               </div>
             </div>
             <x-button variant="danger" size="sm" icon="arrow-path" ::disabled="! numberingLocked" @click="resetYearCycle()">
-              <span x-text="'{{ __('invoices.cycle_reset') }}'.replace(':year', currentYear)"></span>
+              <span x-text="$binding[0].replace(':year', currentYear)" data-alpine-values="{{ json_encode([__('invoices.cycle_reset')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             </x-button>
           </div>
 
@@ -2107,7 +2113,7 @@
             </select>
             <x-button x-show="invFiltersActive" variant="secondary" size="sm" icon="x-mark" @click="resetInvFilters()">{{ __('invoices.tx_filter_reset') }}</x-button>
             <button type="button" @click="showInvTrash = ! showInvTrash" class="ml-auto inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium transition-colors" :class="showInvTrash ? 'bg-accent/10 text-accent' : 'text-gray-500 hover:bg-black/[0.04] dark:hover:bg-white/10'">
-              <x-icon name="trash" class="h-4 w-4" /><span x-text="'{{ __('invoices.trash_bin') }}' + (trashedInvoices.length ? ' (' + trashedInvoices.length + ')' : '')"></span>
+              <x-icon name="trash" class="h-4 w-4" /><span x-text="$binding[0] + (trashedInvoices.length ? ' (' + trashedInvoices.length + ')' : '')" data-alpine-values="{{ json_encode([__('invoices.trash_bin')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             </button>
           </div>
 
@@ -2123,7 +2129,7 @@
                     <tbody class="divide-y divide-black/[0.06] dark:divide-white/10">
                       <template x-for="inv in trashedInvoices" :key="inv.id">
                         <tr>
-                          <td class="px-4 py-2.5 font-medium text-gray-900 dark:text-gray-100 tabular-nums" x-text="inv.number || @js(__('invoices.draft_label'))"></td>
+                          <td class="px-4 py-2.5 font-medium text-gray-900 dark:text-gray-100 tabular-nums" x-text="inv.number || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.draft_label')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></td>
                           <td class="px-4 py-2.5 text-gray-700 dark:text-gray-300" x-text="inv.customer?.name || '—'"></td>
                           <td class="px-4 py-2.5 text-gray-500 dark:text-gray-400 tabular-nums" x-text="inv.issueDate"></td>
                           <td class="px-4 py-2.5 text-right tabular-nums text-gray-900 dark:text-gray-100" x-text="fmtMoney(computeTotals(inv).gross, inv.currency)"></td>
@@ -2170,7 +2176,7 @@
               <tbody class="divide-y divide-black/[0.06] dark:divide-white/10">
                 <template x-for="inv in pagedInvoices" :key="inv.id">
                   <tr class="group cursor-pointer transition-colors hover:bg-accent/5" @click="open(inv)">
-                    <td class="px-4 py-2.5 font-medium text-gray-900 dark:text-gray-100 tabular-nums" x-text="inv.number || @js(__('invoices.draft_label'))"></td>
+                    <td class="px-4 py-2.5 font-medium text-gray-900 dark:text-gray-100 tabular-nums" x-text="inv.number || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.draft_label')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></td>
                     <td class="px-4 py-2.5 text-gray-700 dark:text-gray-300" x-text="inv.customer?.name || '—'"></td>
                     <td class="px-4 py-2.5 text-gray-500 dark:text-gray-400 tabular-nums" x-text="inv.issueDate"></td>
                     <td class="px-4 py-2.5 text-right tabular-nums text-gray-900 dark:text-gray-100" x-text="fmtMoney(computeTotals(inv).gross, inv.currency)"></td>
@@ -2182,13 +2188,13 @@
                         <template x-if="isCredit(inv)"><span class="inline-flex items-center gap-1 rounded-full bg-purple-500/15 px-2 py-0.5 text-xs font-medium text-purple-600 dark:text-purple-400">{{ __("invoices.credit_badge") }}</span></template>
 
                         <template x-if="isOverdue(inv)">
-                          <span class="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-600 dark:text-red-400" x-text="'{{ __('invoices.overdue_days') }}'.replace(':n', daysOverdue(inv))"></span>
+                          <span class="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-600 dark:text-red-400" x-text="$binding[0].replace(':n', daysOverdue(inv))" data-alpine-values="{{ json_encode([__('invoices.overdue_days')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </template>
                         <template x-if="reminderCount(inv)">
-                          <span class="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400" x-text="'{{ __('invoices.reminded_n') }}'.replace(':n', reminderCount(inv))"></span>
+                          <span class="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400" x-text="$binding[0].replace(':n', reminderCount(inv))" data-alpine-values="{{ json_encode([__('invoices.reminded_n')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </template>
                         <template x-if="isInvoiceLinked(inv)">
-                          <span class="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent" :title="'{{ __('invoices.linked_hint') }}'">
+                          <span class="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent" :title="$binding[0]" data-alpine-values="{{ json_encode([__('invoices.linked_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                             <x-icon name="link" class="h-3 w-3" />{{ __('invoices.linked_badge') }}
                           </span>
                         </template>
@@ -2218,9 +2224,9 @@
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center gap-3">
               <x-icon-button name="arrow-left" @click="backToList()" aria-label="{{ __('common.back') }}" />
-              <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100 tabular-nums" x-text="current?.number || @js(__('invoices.status_draft'))"></h1>
+              <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100 tabular-nums" x-text="current?.number || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.status_draft')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h1>
               <span class="inline-flex items-center rounded-full bg-green-500/15 px-2 py-0.5 text-xs font-medium text-green-600 dark:text-green-400" x-text="statusLabel(current?.status)"></span>
-              <template x-if="isInvoiceLinked(current)"><span class="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent" :title="'{{ __('invoices.linked_hint') }}'"><x-icon name="link" class="h-3 w-3" />{{ __('invoices.linked_badge') }}</span></template>
+              <template x-if="isInvoiceLinked(current)"><span class="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent" :title="$binding[0]" data-alpine-values="{{ json_encode([__('invoices.linked_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon name="link" class="h-3 w-3" />{{ __('invoices.linked_badge') }}</span></template>
             </div>
             <x-action-menu :aria-label="__('invoices.col_actions')">
               <x-action-menu-item icon="arrow-down-tray" @click="downloadZugferd(current)" title="{{ __('invoices.zugferd_hint') }}">{{ __('invoices.zugferd') }}</x-action-menu-item>
@@ -2278,7 +2284,7 @@
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center gap-3">
               <x-icon-button name="arrow-left" @click="backToList()" aria-label="{{ __('common.back') }}" />
-              <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100 tabular-nums" x-text="current?.number || @js(__('invoices.status_draft'))"></h1>
+              <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100 tabular-nums" x-text="current?.number || $binding[0]" data-alpine-values="{{ json_encode([__('invoices.status_draft')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h1>
               <span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
                 :class="{ 'bg-green-500/15 text-green-600 dark:text-green-400': current?.status === 'paid', 'bg-accent/15 text-accent': current?.status === 'sent', 'bg-amber-500/15 text-amber-600 dark:text-amber-400': current?.status === 'final', 'bg-gray-500/15 text-gray-500 dark:text-gray-400': current?.status === 'draft' }"
                 x-text="statusLabel(current?.status)"></span>
@@ -2292,8 +2298,8 @@
                 <option value="paid">{{ __('invoices.status_paid') }}</option>
               </select>
               <template x-if="isCredit(current)"><span class="inline-flex items-center rounded-full bg-purple-500/15 px-2 py-0.5 text-xs font-medium text-purple-600 dark:text-purple-400">{{ __("invoices.credit_badge") }}</span></template>
-              <template x-if="isOverdue(current)"><span class="inline-flex items-center rounded-full bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-600 dark:text-red-400" x-text="'{{ __('invoices.overdue_days') }}'.replace(':n', daysOverdue(current))"></span></template>
-              <template x-if="isInvoiceLinked(current)"><span class="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent" :title="'{{ __('invoices.linked_hint') }}'"><x-icon name="link" class="h-3 w-3" />{{ __('invoices.linked_badge') }}</span></template>
+              <template x-if="isOverdue(current)"><span class="inline-flex items-center rounded-full bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-600 dark:text-red-400" x-text="$binding[0].replace(':n', daysOverdue(current))" data-alpine-values="{{ json_encode([__('invoices.overdue_days')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span></template>
+              <template x-if="isInvoiceLinked(current)"><span class="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent" :title="$binding[0]" data-alpine-values="{{ json_encode([__('invoices.linked_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon name="link" class="h-3 w-3" />{{ __('invoices.linked_badge') }}</span></template>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               {{-- Locked invoice with pending edits → explicit versioned save (reason required). --}}
@@ -2376,7 +2382,7 @@
               <dl class="mt-3 space-y-1.5 text-sm">
                 <div class="flex justify-between"><dt class="text-gray-500 dark:text-gray-400">{{ __('invoices.net') }}</dt><dd class="tabular-nums text-gray-900 dark:text-gray-100" x-text="fmtMoney(totals.net)"></dd></div>
                 <template x-for="rate in vatRatesOf(current)" :key="rate">
-                  <div class="flex justify-between"><dt class="text-gray-500 dark:text-gray-400" x-text="@js(__('invoices.vat_at')).replace(':rate', rate)"></dt><dd class="tabular-nums text-gray-900 dark:text-gray-100" x-text="fmtMoney(totals.vatByRate[rate])"></dd></div>
+                  <div class="flex justify-between"><dt class="text-gray-500 dark:text-gray-400" x-text="$binding[0].replace(':rate', rate)" data-alpine-values="{{ json_encode([__('invoices.vat_at')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></dt><dd class="tabular-nums text-gray-900 dark:text-gray-100" x-text="fmtMoney(totals.vatByRate[rate])"></dd></div>
                 </template>
                 <div class="flex justify-between border-t border-gray-200 dark:border-gray-800 pt-1.5 font-semibold"><dt class="text-gray-900 dark:text-gray-100">{{ __('invoices.gross') }}</dt><dd class="tabular-nums text-gray-900 dark:text-gray-100" x-text="fmtMoney(totals.gross)"></dd></div>
               </dl>
@@ -2388,7 +2394,7 @@
             <div class="flex items-center justify-between gap-3">
               <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">{{ __('invoices.lines') }}</h2>
               <div class="flex items-center gap-4">
-                <button type="button" @click="$refs.csv.click()" :title="'{{ __('invoices.csv_hint') }}'" class="inline-flex items-center gap-1 text-xs font-medium text-gray-700 dark:text-gray-300 underline"><x-icon name="arrow-up-tray" class="h-3.5 w-3.5" />{{ __('invoices.csv_import') }}</button>
+                <button type="button" @click="$refs.csv.click()" :title="$binding[0]" class="inline-flex items-center gap-1 text-xs font-medium text-gray-700 dark:text-gray-300 underline" data-alpine-values="{{ json_encode([__('invoices.csv_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon name="arrow-up-tray" class="h-3.5 w-3.5" />{{ __('invoices.csv_import') }}</button>
                 <input x-ref="csv" type="file" accept=".csv,text/csv" class="hidden" @change="importClockify($event.target.files); $event.target.value = ''">
                 <button type="button" @click="addLine()" class="inline-flex items-center gap-1 text-xs font-medium text-gray-700 dark:text-gray-300 underline"><x-icon name="plus" class="h-3.5 w-3.5" />{{ __('invoices.add_line') }}</button>
               </div>
@@ -2444,7 +2450,7 @@
                   <span class="text-sm text-gray-500">{{ __('invoices.skonto_within') }}</span>
                   <input type="number" min="0" x-model.number="current.skonto.days" @input="saveSoon()" class="w-20 rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm tabular-nums" placeholder="0"><span class="text-sm text-gray-500">{{ __('invoices.skonto_days') }}</span>
                 </div>
-                <p class="mt-1 text-xs text-gray-400" x-show="computeTotals(current).skontoAmount > 0" x-text="'{{ __('invoices.skonto_hint') }}'.replace(':amount', fmtMoney(computeTotals(current).skontoAmount)).replace(':net', fmtMoney(computeTotals(current).skontoNet)).replace(':date', computeTotals(current).skontoDate || '')"></p>
+                <p class="mt-1 text-xs text-gray-400" x-show="computeTotals(current).skontoAmount > 0" x-text="$binding[0].replace(':amount', fmtMoney(computeTotals(current).skontoAmount)).replace(':net', fmtMoney(computeTotals(current).skontoNet)).replace(':date', computeTotals(current).skontoDate || '')" data-alpine-values="{{ json_encode([__('invoices.skonto_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
               </div>
             </div>
             {{-- live totals --}}
@@ -2452,7 +2458,7 @@
               <div class="flex justify-between py-0.5 text-gray-500"><span>{{ __('invoices.subtotal') }}</span><span class="tabular-nums" x-text="fmtMoney(computeTotals(current).subtotal)"></span></div>
               <div class="flex justify-between py-0.5 text-gray-500" x-show="computeTotals(current).discountAmount > 0"><span>{{ __('invoices.discount') }}</span><span class="tabular-nums" x-text="'−' + fmtMoney(computeTotals(current).discountAmount)"></span></div>
               <div class="flex justify-between py-0.5 text-gray-500"><span>{{ __('invoices.net') }}</span><span class="tabular-nums" x-text="fmtMoney(computeTotals(current).net)"></span></div>
-              <template x-for="rate in vatRatesOf(current)" :key="rate"><div class="flex justify-between py-0.5 text-gray-500"><span x-text="'{{ __('invoices.vat_at') }}'.replace(':rate', rate)"></span><span class="tabular-nums" x-text="fmtMoney(computeTotals(current).vatByRate[rate])"></span></div></template>
+              <template x-for="rate in vatRatesOf(current)" :key="rate"><div class="flex justify-between py-0.5 text-gray-500"><span x-text="$binding[0].replace(':rate', rate)" data-alpine-values="{{ json_encode([__('invoices.vat_at')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span><span class="tabular-nums" x-text="fmtMoney(computeTotals(current).vatByRate[rate])"></span></div></template>
               <div class="mt-1 flex justify-between border-t border-black/[0.08] dark:border-white/10 pt-1.5 font-semibold text-gray-900 dark:text-gray-100"><span>{{ __('invoices.gross') }}</span><span class="tabular-nums" x-text="fmtMoney(computeTotals(current).gross)"></span></div>
             </div>
           </div>
@@ -2922,7 +2928,7 @@
           <template x-if="importReview?.running">
             <div class="flex items-center justify-center gap-3 px-5 py-16 text-sm text-gray-500 dark:text-gray-400">
               <x-icon name="arrow-path" class="h-5 w-5 animate-spin" />
-              <span x-text="'{{ __('invoices.import_parsing') }}'.replace(':done', importReview?.done ?? 0).replace(':total', importReview?.total ?? 0)"></span>
+              <span x-text="$binding[0].replace(':done', importReview?.done ?? 0).replace(':total', importReview?.total ?? 0)" data-alpine-values="{{ json_encode([__('invoices.import_parsing')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             </div>
           </template>
 
@@ -2931,7 +2937,7 @@
             <div class="flex flex-col items-center justify-center gap-4 px-5 py-16">
               <div class="flex items-center gap-3 text-sm text-gray-600 dark:text-gray-300">
                 <x-icon name="arrow-path" class="h-5 w-5 animate-spin" />
-                <span x-text="'{{ __('invoices.import_saving') }}'.replace(':done', importReview?.saved ?? 0).replace(':total', importReview?.saveTotal ?? 0)"></span>
+                <span x-text="$binding[0].replace(':done', importReview?.saved ?? 0).replace(':total', importReview?.saveTotal ?? 0)" data-alpine-values="{{ json_encode([__('invoices.import_saving')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
               </div>
               <div class="h-2 w-64 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">
                 <div class="h-full ll-accent transition-all" :style="{ width: (importReview?.saveTotal ? Math.round(importReview.saved / importReview.saveTotal * 100) : 0) + '%' }"></div>
@@ -2947,10 +2953,10 @@
               <div class="flex items-center justify-between gap-3 border-b border-gray-100 dark:border-gray-800 px-5 py-2.5">
                 <div class="flex items-center gap-2">
                   <x-icon-button name="chevron-left" tone="gray" size="sm" @click="importPrev()" ::disabled="importReview.idx <= 0" aria-label="{{ __('common.back') }}" />
-                  <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400" x-text="'{{ __('invoices.import_step') }}'.replace(':i', importReview.idx + 1).replace(':n', importReview.items.length)"></span>
+                  <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400" x-text="$binding[0].replace(':i', importReview.idx + 1).replace(':n', importReview.items.length)" data-alpine-values="{{ json_encode([__('invoices.import_step')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                   <x-icon-button name="chevron-right" tone="gray" size="sm" @click="importNext()" ::disabled="importReview.idx >= importReview.items.length - 1" aria-label="{{ __('common.next') }}" />
                 </div>
-                <span x-show="importReview.failed" class="text-xs text-red-600 dark:text-red-400" x-text="'{{ __('invoices.import_failed_n') }}'.replace(':n', importReview.failed)"></span>
+                <span x-show="importReview.failed" class="text-xs text-red-600 dark:text-red-400" x-text="$binding[0].replace(':n', importReview.failed)" data-alpine-values="{{ json_encode([__('invoices.import_failed_n')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
               </div>
 
               <div class="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-2">
@@ -2965,7 +2971,7 @@
                     {{ __('invoices.import_include') }}
                   </label>
                   <template x-if="importCurrent._dupe">
-                    <x-alert variant="warning" class="mb-3"><span x-text="'{{ __('invoices.import_dupe') }}'.replace(':n', importCurrent.number || '')"></span></x-alert>
+                    <x-alert variant="warning" class="mb-3"><span x-text="$binding[0].replace(':n', importCurrent.number || '')" data-alpine-values="{{ json_encode([__('invoices.import_dupe')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span></x-alert>
                   </template>
                   <div class="space-y-3">
                     <div class="relative" x-data="{ open: false }" @click.outside="open = false">
@@ -3027,7 +3033,7 @@
                     {{-- Derived net + VAT preview --}}
                     <dl class="rounded-xl bg-gray-50 dark:bg-[#2c2c2e]/60 px-3 py-2 text-sm">
                       <div class="flex justify-between"><dt class="text-gray-500 dark:text-gray-400">{{ __('invoices.net') }}</dt><dd class="tabular-nums text-gray-700 dark:text-gray-200" x-text="fmtMoney(importNet(importCurrent), importCurrent.currency, 'de')"></dd></div>
-                      <div class="flex justify-between"><dt class="text-gray-500 dark:text-gray-400" x-text="'{{ __('invoices.vat_at') }}'.replace(':rate', importCurrent.vatRate)"></dt><dd class="tabular-nums text-gray-700 dark:text-gray-200" x-text="fmtMoney(importVat(importCurrent), importCurrent.currency, 'de')"></dd></div>
+                      <div class="flex justify-between"><dt class="text-gray-500 dark:text-gray-400" x-text="$binding[0].replace(':rate', importCurrent.vatRate)" data-alpine-values="{{ json_encode([__('invoices.vat_at')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></dt><dd class="tabular-nums text-gray-700 dark:text-gray-200" x-text="fmtMoney(importVat(importCurrent), importCurrent.currency, 'de')"></dd></div>
                     </dl>
                     <p class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.import_hint') }}</p>
                   </div>
@@ -3035,11 +3041,11 @@
               </div>
 
               <div class="flex items-center justify-between gap-3 border-t border-gray-100 dark:border-gray-800 px-5 py-3">
-                <span class="text-xs text-gray-400 dark:text-gray-500" x-text="'{{ __('invoices.import_summary') }}'.replace(':n', importReview.items.length)"></span>
+                <span class="text-xs text-gray-400 dark:text-gray-500" x-text="$binding[0].replace(':n', importReview.items.length)" data-alpine-values="{{ json_encode([__('invoices.import_summary')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                 <div class="flex items-center gap-3">
                   <x-button variant="secondary" @click="cancelImport()">{{ __('common.cancel') }}</x-button>
                   <x-button variant="primary" @click="confirmImport()" ::disabled="! importSelectedCount">
-                    <span x-text="'{{ __('invoices.import_confirm') }}'.replace(':n', importSelectedCount)"></span>
+                    <span x-text="$binding[0].replace(':n', importSelectedCount)" data-alpine-values="{{ json_encode([__('invoices.import_confirm')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                   </x-button>
                 </div>
               </div>

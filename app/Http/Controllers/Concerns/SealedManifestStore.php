@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Concerns;
 
 use App\Models\StoreHistory;
+use App\Models\User;
 use App\Rules\SealedPayload;
 use App\Support\BlobAudit;
 use App\Support\BlobWriteLock;
@@ -218,6 +219,9 @@ trait SealedManifestStore
             }
 
             $version = DB::transaction(function () use ($request, $ciphertext, $expectedVersion, $model, $key, $auditModule, $uid): ?int {
+                // Share the account transfer publication fence even when a
+                // normal writer creates a root in a different module.
+                User::query()->whereKey($uid)->lockForUpdate()->firstOrFail();
                 $row = $this->manifestScope($request, $model::query())->lockForUpdate()->first();
                 $current = (int) ($row?->version ?? 0);
                 if ($current !== $expectedVersion) {

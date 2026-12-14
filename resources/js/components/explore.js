@@ -107,18 +107,18 @@ export default (config = {}, labels = {}) => ({
 
     async init() {
         await this._boot();
-        this.$watch('$store.vault.unlocked', async (on) => {
+        this.$watch(() => this.$store.vault.unlocked, async (on) => {
             if (on && this.state !== 'ready') await this._boot();
             if (! on) this._onLock();
         });
         // Re-render map contents when the view flips or the data mutates.
-        this.$watch('view', () => {
+        this.$watch(() => this.view, () => {
             if (this.view !== 'tracks' && this.planning) this._exitPlan();
             this._renderView();
             if (this.view === 'detail') { this.$nextTick(() => { this.fitToData(); this.renderElevation(); }); }
         });
-        this.$watch('_mut', () => this._renderView());
-        this.$watch('selectedTrackId', () => { this.focusedPhotoId = null; this._renderView(); this.$nextTick(() => this.renderElevation()); });
+        this.$watch(() => this._mut, () => this._renderView());
+        this.$watch(() => this.selectedTrackId, () => { this.focusedPhotoId = null; this._renderView(); this.$nextTick(() => this.renderElevation()); });
     },
 
     async _boot() {

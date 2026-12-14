@@ -272,11 +272,12 @@ abstract class BlobStoreController extends Controller
         // Serialize against the ledger scope's lock so concurrent reconciles from
         // different members of the same shared scope don't race against each other.
         $this->withUserLock($lockId, function () use ($request, $live, $grace, $disk, $prefix, $lockId): void {
+            abort_unless($this->reconcileLockId($request) === $lockId, 409);
             if ($prefix === 'gallery') {
                 $version = GalleryStore::query()->whereKey($lockId)->first(['version'])?->version ?? 0;
                 abort_if((int) $version !== $request->integer('version'), 409, 'Gallery index changed');
             }
-            (clone $this->scopeLedger($request))
+            $this->reclaimableLedger($request)
                 ->where('created_at', '<', $grace)
                 ->orderBy('blob')
                 ->chunkById(500, function (Collection $rows) use ($live, $disk, $prefix, $lockId): void {
@@ -345,6 +346,7 @@ abstract class BlobStoreController extends Controller
         $model = $this->blobModel();
         $size = (int) $request->file('file')->getSize();
         $this->withUserLock($uid, function () use ($model, $request, $id, $size, $uid, $prefix): void {
+            abort_unless($this->ownerId($request) === $uid, 409);
             if ($this->quotaExceeded($uid, $size)) {
                 $this->disk()->delete($prefix.'/'.$id);
                 abort(413, __('files.quota_exceeded'));
@@ -462,6 +464,7 @@ abstract class BlobStoreController extends Controller
         $owner = $this->chunkOwnerId($request);
 
         return $this->withUserLock($owner, function () use ($request, $owner): JsonResponse {
+            abort_unless($this->chunkOwnerId($request) === $owner, 409);
             $s = $this->chunkSession($request);
             $cacheKey = $this->chunkKey($request->string('token')->toString());
             /** @var array<int, array{part: int|string, etag: string}> $input */
@@ -799,19 +802,52 @@ abstract class BlobStoreController extends Controller
         // Owner-scope the lookup and always answer identically (idempotent), so a
         // foreign or missing blob is indistinguishable — no 403-vs-200 ownership
         // oracle, mirroring raw()'s uniform-404 pattern.
-        $row = (clone $this->scopeLedger($request))->where('blob', $blob)->first();
-        if ($row !== null) {
+        $owner = $this->reconcileLockId($request);
+
+        return $this->withUserLock($owner, function () use ($request, $blob, $owner): JsonResponse {
+            abort_unless($this->reconcileLockId($request) === $owner, 409);
+            $row = $this->reclaimableLedger($request)->where('blob', $blob)->first();
+            if ($row === null) {
+                $retained = $this->scopeLedger($request)->where('blob', $blob)->exists();
+
+                return response()->json(['deleted' => ! $retained]);
+            }
             $size = $row->getAttribute('size');
-            $this->disk()->delete($this->module().'/'.$blob);
-            $row->delete();
+            abort_unless($row->delete() === true, 503);
+            $unlink = fn () => $this->disk()->delete($this->module().'/'.$blob);
+            if (DB::transactionLevel() > 0) {
+                DB::afterCommit($unlink);
+            } else {
+                $unlink();
+            }
             BlobAudit::record('delete', $this->module(), [
                 'blob' => $blob,
                 'size' => is_numeric($size) ? (int) $size : null,
                 'user_id' => $this->ownerId($request),
                 'reason' => 'client_delete',
             ]);
+
+            return response()->json(['deleted' => true]);
+        });
+    }
+
+    /**
+     * @return Builder<TModel>
+     */
+    private function reclaimableLedger(Request $request): Builder
+    {
+        $ledger = $this->scopeLedger($request);
+        $blob = $ledger->getModel()->qualifyColumn('blob');
+
+        $ledger->whereNotExists(DB::table('transfer_history_blobs')
+            ->where('module', $this->module())
+            ->whereColumn('blob', $blob));
+        if (in_array($this->module(), ['files', 'gallery'], true)) {
+            $ledger->whereNotExists(DB::table('public_share_blob_bindings')
+                ->where('module', $this->module())
+                ->whereColumn('blob', $blob));
         }
 
-        return response()->json(['deleted' => true]);
+        return $ledger;
     }
 }

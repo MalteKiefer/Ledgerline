@@ -3,6 +3,7 @@
 use App\Jobs\CloudHeartbeat;
 use App\Jobs\VerifyBackups;
 use App\Models\PublicShare;
+use App\Models\SharedVaultOwnershipOffer;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -28,6 +29,7 @@ Schedule::command('calendar:dispatch-reminders')
 // Reclaim stored file/gallery bytes on disk with no ownership record (leaked/
 // aborted uploads, or bytes orphaned by an interrupted erasure). The client
 // reconciles manifest-unreferenced blobs on its own; this is the crash net.
+Schedule::command('account-transfer:expire')->everyFiveMinutes()->onOneServer()->withoutOverlapping();
 Schedule::command('files:sweep-orphans')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('notes:sweep-orphans')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('passwords:sweep-orphans')->daily()->onOneServer()->withoutOverlapping();
@@ -78,3 +80,5 @@ Schedule::job(VerifyBackups::class)->name('backups:verify')->dailyAt('04:30')->o
 Schedule::call(function (): void {
     PublicShare::whereNotNull('expires_at')->where('expires_at', '<', now())->delete();
 })->hourly()->name('prune-expired-shares')->onOneServer()->withoutOverlapping();
+
+Schedule::command('model:prune', ['--model' => SharedVaultOwnershipOffer::class])->hourly()->onOneServer()->withoutOverlapping();

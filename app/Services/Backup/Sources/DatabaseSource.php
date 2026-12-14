@@ -11,12 +11,22 @@ use Generator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 final class DatabaseSource implements BackupSource
 {
+    private const TRANSIENT_TRANSFER_TABLES = [
+        'account_transfer_objects', 'account_transfer_runs', 'public_share_staged_blobs', 'public_share_handoffs',
+        'shared_vault_ownership_offers',
+    ];
+
     public function build(): BackupArtifact
     {
-        return $this->artifact($this->dumpConnection());
+        $config = $this->dumpConnection();
+
+        return ($config['driver'] ?? null) === 'sqlite'
+            ? new BackupArtifact($this->streamSqliteSnapshot($config), 'sqlite.gz')
+            : $this->artifact($config);
     }
 
     /**
@@ -63,6 +73,34 @@ final class DatabaseSource implements BackupSource
      */
     private function withSqliteSnapshot(array $config, Closure $consume)
     {
+        $copy = $this->sqliteSnapshot($config);
+        [$snapshot, $path] = $copy->current();
+
+        return $consume($snapshot, new BackupArtifact($this->sqlite($path), 'sqlite.gz'));
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return Generator<int, string>
+     */
+    private function streamSqliteSnapshot(array $config): Generator
+    {
+        foreach ($this->sqliteSnapshot($config) as [, $path]) {
+            yield from $this->sqlite($path);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return Generator<int, array{ConnectionInterface, string}>
+     */
+    private function sqliteSnapshot(array $config): Generator
+    {
+        $database = $config['database'] ?? null;
+        if (! is_string($database) || ! is_file($database)) {
+            throw new BackupFailure('SQLite database file not found.');
+        }
+
         $path = tempnam(sys_get_temp_dir(), 'ledgerline-db-');
         if ($path === false) {
             throw new BackupFailure('Could not allocate a SQLite snapshot.');
@@ -75,10 +113,25 @@ final class DatabaseSource implements BackupSource
             } finally {
                 DB::purge('backup-source');
             }
-            $config['database'] = $path;
+            $config = array_replace(array_diff_key($config, array_flip(['url', 'read', 'write'])), [
+                'database' => $path,
+                'journal_mode' => 'delete',
+            ]);
             $snapshot = DB::connectUsing('backup-snapshot', $config);
             try {
-                return $consume($snapshot, $this->artifact($config));
+                // Pending ciphertext is absent from the ownership snapshot. Keep
+                // the staging schema, but prevent restoring stale run state.
+                $snapshot->statement('PRAGMA secure_delete = ON');
+                $schema = Schema::connection('backup-snapshot');
+                $snapshot->transaction(function () use ($snapshot, $schema): void {
+                    foreach (self::TRANSIENT_TRANSFER_TABLES as $table) {
+                        if ($schema->hasTable($table)) {
+                            $snapshot->table($table)->delete();
+                        }
+                    }
+                });
+
+                yield [$snapshot, $path];
             } finally {
                 DB::purge('backup-snapshot');
             }
@@ -110,15 +163,30 @@ final class DatabaseSource implements BackupSource
         if (! is_string($database) || $database === '') {
             throw new BackupFailure('Missing database name.');
         }
-        if ($driver === 'sqlite') {
-            return new BackupArtifact($this->sqlite($database), 'sqlite.gz');
-        }
         if (! in_array($driver, ['pgsql', 'mysql', 'mariadb'], true)) {
             throw new BackupFailure('Unsupported database driver.');
         }
 
         $pg = $driver === 'pgsql';
         $command = $pg ? ['pg_dump', '--no-owner', '--no-acl', '--no-password'] : ['mysqldump', '--single-transaction', '--quick'];
+        $definitions = [];
+        $prefix = is_string($config['prefix'] ?? null) ? $config['prefix'] : '';
+        if ($pg) {
+            foreach (self::TRANSIENT_TRANSFER_TABLES as $table) {
+                $command[] = '--exclude-table-data=*."'.str_replace('"', '""', $prefix.$table).'"';
+            }
+        } else {
+            // MySQL's dump client cannot omit the data without omitting the
+            // table. Append only the transient tables' definitions afterwards.
+            foreach (self::TRANSIENT_TRANSFER_TABLES as $table) {
+                $command[] = '--ignore-table='.$database.'.'.$prefix.$table;
+            }
+            $definitions = $this->mysqlTransferSchemas($config, $prefix);
+            if (is_string($config['unix_socket'] ?? null) && $config['unix_socket'] !== '') {
+                $command[] = '--protocol=SOCKET';
+                $command[] = '--socket='.$config['unix_socket'];
+            }
+        }
         foreach (['host' => 'host', 'port' => 'port', 'username' => $pg ? 'username' : 'user'] as $field => $flag) {
             $value = $config[$field] ?? null;
             if (is_scalar($value) && (string) $value !== '') {
@@ -140,7 +208,55 @@ final class DatabaseSource implements BackupSource
             }
         }
 
-        return new BackupArtifact($this->dump($command, $env), 'sql.gz');
+        $contents = $this->dump($command, $env);
+
+        return new BackupArtifact($definitions === [] ? $contents : $this->withEmptyTransferSchema($contents, $definitions), 'sql.gz');
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return array<string, string>
+     */
+    private function mysqlTransferSchemas(#[\SensitiveParameter] array $config, string $prefix): array
+    {
+        $config = array_diff_key($config, array_flip(['url', 'read', 'write']));
+        $source = DB::connectUsing('backup-schema', $config);
+        try {
+            $schema = Schema::connection('backup-schema');
+            $definitions = [];
+            foreach (array_reverse(self::TRANSIENT_TRANSFER_TABLES) as $table) {
+                if (! $schema->hasTable($table)) {
+                    continue;
+                }
+                $name = '`'.str_replace('`', '``', $prefix.$table).'`';
+                $result = $source->selectOne('SHOW CREATE TABLE '.$name);
+                $definition = is_object($result) ? ($result->{'Create Table'} ?? null) : null;
+                if (! is_string($definition) || $definition === '') {
+                    throw new BackupFailure('Could not read the transfer table definition.');
+                }
+                $definitions[$name] = $definition;
+            }
+
+            return $definitions;
+        } finally {
+            DB::purge('backup-schema');
+        }
+    }
+
+    /**
+     * @param  Generator<int, string>  $contents
+     * @param  array<string, string>  $definitions
+     * @return Generator<int, string>
+     */
+    private function withEmptyTransferSchema(Generator $contents, array $definitions): Generator
+    {
+        yield from $contents;
+        foreach (array_reverse(array_keys($definitions)) as $table) {
+            yield "\nDROP TABLE IF EXISTS ".$table.";\n";
+        }
+        foreach ($definitions as $definition) {
+            yield $definition.";\n";
+        }
     }
 
     /** @return array<string, mixed> */

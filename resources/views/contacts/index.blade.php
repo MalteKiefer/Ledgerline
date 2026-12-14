@@ -1,30 +1,36 @@
 <x-layouts.app :title="__('contacts.title')">
-  <div data-ll-feature="contacts" data-load-error="{{ __('common.page_feature_failed') }}" x-data="contacts({
-        uploadUrl: '{{ route('contacts.upload') }}',
-        rawBase: '{{ url('/contacts/raw') }}',
-        blobBase: '{{ route('contacts.blob.destroy', ['blob' => '__id__']) }}',
-        reconcileUrl: '{{ route('contacts.blobs.reconcile') }}',
-        usageUrl: '{{ route('contacts.usage') }}',
-        birthdayChannels: @js(in_array('desktop', (array) \App\Models\UserSetting::for(auth()->id())->contact_birthday_channels, true) ? ['desktop'] : []),
-        anniversaryChannels: @js(in_array('desktop', (array) \App\Models\UserSetting::for(auth()->id())->contact_anniversary_channels, true) ? ['desktop'] : []),
-        token: '{{ csrf_token() }}',
-     }, {
-        bdayTitle: @js(__('contacts.bday_alert_title')),
-        bdayBody: @js(__('contacts.bday_alert_body')),
-        annivTitle: @js(__('contacts.anniv_alert_title')),
-        annivBody: @js(__('contacts.anniv_alert_body')),
-        unnamed: @js(__('contacts.unnamed')),
-        deleteConfirm: @js(__('contacts.delete_confirm')),
-        emptyTrashConfirm: @js(__('contacts.empty_trash_confirm')),
-        avatarFailed: @js(__('contacts.avatar_failed')),
-        replaceCard: @js(__('contacts.replace_card')),
-        imported: @js(__('contacts.imported')),
-        importFailed: @js(__('contacts.import_failed')),
-        typeHome: @js(__('contacts.type_home')),
-        typeWork: @js(__('contacts.type_work')),
-        typeCell: @js(__('contacts.type_cell')),
-        typeOther: @js(__('contacts.type_other')),
-     })">
+  @php
+      $viewBindings = [
+          [
+              'uploadUrl' => route('contacts.upload'),
+              'rawBase' => url('/contacts/raw'),
+              'blobBase' => route('contacts.blob.destroy', ['blob' => '__id__']),
+              'reconcileUrl' => route('contacts.blobs.reconcile'),
+              'usageUrl' => route('contacts.usage'),
+              'birthdayChannels' => in_array('desktop', (array) \App\Models\UserSetting::for(auth()->id())->contact_birthday_channels, true) ? ['desktop'] : [],
+              'anniversaryChannels' => in_array('desktop', (array) \App\Models\UserSetting::for(auth()->id())->contact_anniversary_channels, true) ? ['desktop'] : [],
+              'token' => csrf_token(),
+          ],
+          [
+              'bdayTitle' => __('contacts.bday_alert_title'),
+              'bdayBody' => __('contacts.bday_alert_body'),
+              'annivTitle' => __('contacts.anniv_alert_title'),
+              'annivBody' => __('contacts.anniv_alert_body'),
+              'unnamed' => __('contacts.unnamed'),
+              'deleteConfirm' => __('contacts.delete_confirm'),
+              'emptyTrashConfirm' => __('contacts.empty_trash_confirm'),
+              'avatarFailed' => __('contacts.avatar_failed'),
+              'replaceCard' => __('contacts.replace_card'),
+              'imported' => __('contacts.imported'),
+              'importFailed' => __('contacts.import_failed'),
+              'typeHome' => __('contacts.type_home'),
+              'typeWork' => __('contacts.type_work'),
+              'typeCell' => __('contacts.type_cell'),
+              'typeOther' => __('contacts.type_other'),
+          ],
+      ];
+  @endphp
+  <div data-ll-feature="contacts" data-load-error="{{ __('common.page_feature_failed') }}" x-data="contacts($binding[0], $binding[1])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Zero-knowledge gate: contacts decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -169,7 +175,7 @@
                                 <template x-for="doc in financeReceipts" :key="(doc.r.id || doc.r.blob) + doc.tx.id">
                                     <button type="button" @click="openFinanceReceipt(doc.r)" class="flex w-full items-center gap-2 rounded-lg border border-black/[0.06] dark:border-white/10 px-2.5 py-1.5 text-left hover:bg-accent/5">
                                         <x-icon name="document" class="h-4 w-4 shrink-0 text-gray-400" />
-                                        <span class="min-w-0 flex-1 truncate text-gray-800 dark:text-gray-200" x-text="doc.r.name || '{{ __('contacts.finance_receipt') }}'"></span>
+                                        <span class="min-w-0 flex-1 truncate text-gray-800 dark:text-gray-200" x-text="doc.r.name || $binding[0]" data-alpine-values="{{ json_encode([__('contacts.finance_receipt')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                         <span class="shrink-0 text-xs tabular-nums text-gray-400" x-text="doc.tx.date"></span>
                                     </button>
                                 </template>
@@ -276,7 +282,7 @@
                     <span class="text-xs font-semibold uppercase tracking-wide text-gray-400">{{ __('contacts.linked_person') }}</span>
                     <div x-show="current.personId" x-cloak class="mt-1 flex items-center gap-2 text-sm">
                         <x-icon name="user" class="h-4 w-4 text-gray-400" />
-                        <span class="text-accent" x-text="linkedPersonName || '{{ __('contacts.linked_person') }}'"></span>
+                        <span class="text-accent" x-text="linkedPersonName || $binding[0]" data-alpine-values="{{ json_encode([__('contacts.linked_person')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         <a :href="galleryHref(current)" class="text-gray-500 hover:underline">{{ __('contacts.show_photos') }}</a>
                         <button type="button" @click="unlinkPerson()" class="text-gray-400 hover:text-red-600">{{ __('contacts.unlink') }}</button>
                     </div>
@@ -301,7 +307,7 @@
                             <img x-show="_personCovers[(pp.faces?.[0]?.cropRef)]" :src="_personCovers[(pp.faces?.[0]?.cropRef)]" class="h-full w-full object-cover">
                             <span x-show="! _personCovers[(pp.faces?.[0]?.cropRef)]" x-text="personInitials(pp)"></span>
                         </span>
-                        <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="pp.name || '{{ __('contacts.unnamed') }}'"></span>
+                        <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="pp.name || $binding[0]" data-alpine-values="{{ json_encode([__('contacts.unnamed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                     </button>
                 </template>
             </div>
@@ -335,7 +341,7 @@
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('contacts.pick_image') }}</h3>
             {{-- Tabs --}}
             <div class="mt-3 flex gap-1 border-b border-gray-200 dark:border-gray-800 text-sm">
-                <template x-for="t in [['people','{{ __('contacts.tab_people') }}'],['albums','{{ __('contacts.tab_albums') }}'],['all','{{ __('contacts.tab_all') }}']]" :key="t[0]">
+                <template x-for="t in [['people',$binding[0]],['albums',$binding[1]],['all',$binding[2]]]" :key="t[0]" data-alpine-values="{{ json_encode([__('contacts.tab_people'), __('contacts.tab_albums'), __('contacts.tab_all')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                     <button type="button" @click="gSetTab(t[0])" :class="gTab === t[0] ? 'border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'" class="-mb-px border-b-2 px-3 py-2" x-text="t[1]"></button>
                 </template>
             </div>
@@ -352,7 +358,7 @@
                                 <img class="absolute inset-0 h-full w-full object-cover" alt="">
                                 <span x-text="gInitials(pp.name)"></span>
                             </span>
-                            <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="pp.name || '{{ __('contacts.unnamed') }}'"></span>
+                            <span class="mt-1 max-w-full truncate text-xs text-gray-700 dark:text-gray-300" x-text="pp.name || $binding[0]" data-alpine-values="{{ json_encode([__('contacts.unnamed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </button>
                     </template>
                 </div>
@@ -367,7 +373,7 @@
                             <span class="block aspect-square overflow-hidden rounded-md bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 group-hover:ring-gray-900 dark:group-hover:ring-gray-100" x-init="$nextTick(() => gAlbumCover(al).then(u => u && $el.querySelector('img')?.setAttribute('src', u)))">
                                 <img class="h-full w-full object-cover" alt="">
                             </span>
-                            <span class="mt-1 block truncate text-xs text-gray-700 dark:text-gray-300" x-text="al.name || '{{ __('contacts.unnamed') }}'"></span>
+                            <span class="mt-1 block truncate text-xs text-gray-700 dark:text-gray-300" x-text="al.name || $binding[0]" data-alpine-values="{{ json_encode([__('contacts.unnamed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </button>
                     </template>
                 </div>

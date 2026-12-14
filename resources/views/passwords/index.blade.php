@@ -1,74 +1,106 @@
 <x-layouts.app :title="__('passwords.title')">
-  <div data-ll-feature="passwords" data-load-error="{{ __('common.page_feature_failed') }}" x-data="passwords({
-        clipboardClearSeconds: 20,
-        tfaUrl: '{{ url('/passwords/tfa-directory') }}',
-     }, {
-        copied: @js(__('passwords.copied')),
-        iconsDone: @js(__('passwords.icons_done')),
-        emptyTrashConfirm: @js(__('passwords.empty_trash_confirm')),
-        save: @js(__('passwords.save')),
-        folderName: @js(__('passwords.folder_name')),
-        deleteFolderConfirm: @js(__('passwords.delete_folder_confirm')),
-        bulkPurgeConfirm: @js(__('passwords.bulk_purge_confirm')),
-        deleteConfirm: @js(__('passwords.delete_confirm')),
-        titleLabel: @js(__('passwords.title_label')),
-        customLabel: @js(__('passwords.custom_changed')),
-        saveConflict: @js(__('passwords.save_conflict')),
-        invalidList: @js(__('passwords.invalid_list')),
-        saveFailed: @js(__('passwords.save_failed')),
-        recipientNotFound: @js(__('passwords.recipient_not_found')),
-        fingerprintChangedWarn: @js(__('passwords.fingerprint_changed_warn')),
-        inviteSent: @js(__('passwords.invite_sent')),
-        alreadyMember: @js(__('passwords.already_member')),
-        inviteInvalid: @js(__('passwords.invite_invalid')),
-        manageMembers: @js(__('passwords.manage_members')),
-        members: @js(__('passwords.members')),
-        memberStatusPending: @js(__('passwords.member_status_pending')),
-        memberStatusActive: @js(__('passwords.member_status_active')),
-        removeMember: @js(__('passwords.remove_member')),
-        removeMemberConfirm: @js(__('passwords.remove_member_confirm')),
-        rotatingKeys: @js(__('passwords.rotating_keys')),
-        deleteVault: @js(__('passwords.delete_vault')),
-        deleteVaultConfirm: @js(__('passwords.delete_vault_confirm')),
-        memberRemoved: @js(__('passwords.member_removed')),
-        newSharedVaultName: @js(__('passwords.new_shared_vault_name')),
-        moveDenied: @js(__('passwords.move_denied')),
-        passkeyRemoveConfirm: @js(__('passwords.passkey_remove_confirm')),
-        types: {
-            login: @js(__('passwords.type_login')), password: @js(__('passwords.type_password')),
-            card: @js(__('passwords.type_card')), wifi: @js(__('passwords.type_wifi')),
-            license: @js(__('passwords.type_license')), server: @js(__('passwords.type_server')),
-            passkey: @js(__('passwords.type_passkey')),
-            identity: @js(__('passwords.type_identity')), secure_note: @js(__('passwords.type_secure_note')),
-        },
-        strengthVeryWeak: @js(__('passwords.strength_very_weak')),
-        strengthWeak: @js(__('passwords.strength_weak')),
-        strengthFair: @js(__('passwords.strength_fair')),
-        strengthGood: @js(__('passwords.strength_good')),
-        strengthStrong: @js(__('passwords.strength_strong')),
-        fields: {
-            username: @js(__('passwords.f_username')), password: @js(__('passwords.f_password')), url: @js(__('passwords.f_url')), urls: @js(__('passwords.f_urls')),
-            totp: @js(__('passwords.f_totp')), note: @js(__('passwords.f_note')), cardholder: @js(__('passwords.f_cardholder')),
-            number: @js(__('passwords.f_number')), brand: @js(__('passwords.f_brand')), expiry: @js(__('passwords.f_expiry')),
-            cvv: @js(__('passwords.f_cvv')), pin: @js(__('passwords.f_pin')), ssid: @js(__('passwords.f_ssid')),
-            security: @js(__('passwords.f_security')), hidden: @js(__('passwords.f_hidden')), product: @js(__('passwords.f_product')),
-            licensekey: @js(__('passwords.f_licensekey')), owner: @js(__('passwords.f_owner')), email: @js(__('passwords.f_email')),
-            host: @js(__('passwords.f_host')), port: @js(__('passwords.f_port')),
-            rpId: @js(__('passwords.f_rpId')), userName: @js(__('passwords.f_userName')), userDisplayName: @js(__('passwords.f_userDisplayName')),
-            firstName: @js(__('passwords.f_firstName')), lastName: @js(__('passwords.f_lastName')), phone: @js(__('passwords.f_phone')),
-            company: @js(__('passwords.f_company')), street: @js(__('passwords.f_street')), city: @js(__('passwords.f_city')),
-            state: @js(__('passwords.f_state')), zip: @js(__('passwords.f_zip')), country: @js(__('passwords.f_country')),
-        },
-        exportTransferEmpty: @js(__('passwords.export_transfer_empty')),
-        exportTransferLimit: @js(__('passwords.export_transfer_limit')),
-        exportDone: @js(__('passwords.export_done')),
-        exportFailed: @js(__('passwords.export_failed')),
-        resetConfirmWord: @js(__('passwords.reset_confirm_word')),
-        resetDone: @js(__('passwords.reset_done')),
-        resetFailed: @js(__('passwords.reset_failed')),
-        resetPartial: @js(__('passwords.reset_partial')),
-        defaultVaultName: @js(__('passwords.default_vault_name')),
-     })" @keydown.window="_hotkey($event)">
+  @php
+      $viewBindings = [
+          [
+              'clipboardClearSeconds' => 20,
+              'tfaUrl' => url('/passwords/tfa-directory'),
+          ],
+          [
+              'copied' => __('passwords.copied'),
+              'iconsDone' => __('passwords.icons_done'),
+              'emptyTrashConfirm' => __('passwords.empty_trash_confirm'),
+              'save' => __('passwords.save'),
+              'folderName' => __('passwords.folder_name'),
+              'deleteFolderConfirm' => __('passwords.delete_folder_confirm'),
+              'bulkPurgeConfirm' => __('passwords.bulk_purge_confirm'),
+              'deleteConfirm' => __('passwords.delete_confirm'),
+              'titleLabel' => __('passwords.title_label'),
+              'customLabel' => __('passwords.custom_changed'),
+              'saveConflict' => __('passwords.save_conflict'),
+              'invalidList' => __('passwords.invalid_list'),
+              'saveFailed' => __('passwords.save_failed'),
+              'recipientNotFound' => __('passwords.recipient_not_found'),
+              'fingerprintChangedWarn' => __('passwords.fingerprint_changed_warn'),
+              'inviteSent' => __('passwords.invite_sent'),
+              'alreadyMember' => __('passwords.already_member'),
+              'inviteInvalid' => __('passwords.invite_invalid'),
+              'manageMembers' => __('passwords.manage_members'),
+              'members' => __('passwords.members'),
+              'memberStatusPending' => __('passwords.member_status_pending'),
+              'memberStatusActive' => __('passwords.member_status_active'),
+              'removeMember' => __('passwords.remove_member'),
+              'removeMemberConfirm' => __('passwords.remove_member_confirm'),
+              'rotatingKeys' => __('passwords.rotating_keys'),
+              'deleteVault' => __('passwords.delete_vault'),
+              'deleteVaultConfirm' => __('passwords.delete_vault_confirm'),
+              'memberRemoved' => __('passwords.member_removed'),
+              'newSharedVaultName' => __('passwords.new_shared_vault_name'),
+              'moveDenied' => __('passwords.move_denied'),
+              'passkeyRemoveConfirm' => __('passwords.passkey_remove_confirm'),
+              'types' => [
+                  'login' => __('passwords.type_login'),
+                  'password' => __('passwords.type_password'),
+                  'card' => __('passwords.type_card'),
+                  'wifi' => __('passwords.type_wifi'),
+                  'license' => __('passwords.type_license'),
+                  'server' => __('passwords.type_server'),
+                  'passkey' => __('passwords.type_passkey'),
+                  'identity' => __('passwords.type_identity'),
+                  'secure_note' => __('passwords.type_secure_note'),
+              ],
+              'strengthVeryWeak' => __('passwords.strength_very_weak'),
+              'strengthWeak' => __('passwords.strength_weak'),
+              'strengthFair' => __('passwords.strength_fair'),
+              'strengthGood' => __('passwords.strength_good'),
+              'strengthStrong' => __('passwords.strength_strong'),
+              'fields' => [
+                  'username' => __('passwords.f_username'),
+                  'password' => __('passwords.f_password'),
+                  'url' => __('passwords.f_url'),
+                  'urls' => __('passwords.f_urls'),
+                  'totp' => __('passwords.f_totp'),
+                  'note' => __('passwords.f_note'),
+                  'cardholder' => __('passwords.f_cardholder'),
+                  'number' => __('passwords.f_number'),
+                  'brand' => __('passwords.f_brand'),
+                  'expiry' => __('passwords.f_expiry'),
+                  'cvv' => __('passwords.f_cvv'),
+                  'pin' => __('passwords.f_pin'),
+                  'ssid' => __('passwords.f_ssid'),
+                  'security' => __('passwords.f_security'),
+                  'hidden' => __('passwords.f_hidden'),
+                  'product' => __('passwords.f_product'),
+                  'licensekey' => __('passwords.f_licensekey'),
+                  'owner' => __('passwords.f_owner'),
+                  'email' => __('passwords.f_email'),
+                  'host' => __('passwords.f_host'),
+                  'port' => __('passwords.f_port'),
+                  'rpId' => __('passwords.f_rpId'),
+                  'userName' => __('passwords.f_userName'),
+                  'userDisplayName' => __('passwords.f_userDisplayName'),
+                  'firstName' => __('passwords.f_firstName'),
+                  'lastName' => __('passwords.f_lastName'),
+                  'phone' => __('passwords.f_phone'),
+                  'company' => __('passwords.f_company'),
+                  'street' => __('passwords.f_street'),
+                  'city' => __('passwords.f_city'),
+                  'state' => __('passwords.f_state'),
+                  'zip' => __('passwords.f_zip'),
+                  'country' => __('passwords.f_country'),
+              ],
+              'exportTransferEmpty' => __('passwords.export_transfer_empty'),
+              'exportTransferLimit' => __('passwords.export_transfer_limit'),
+              'exportDone' => __('passwords.export_done'),
+              'exportFailed' => __('passwords.export_failed'),
+              'resetConfirmWord' => __('passwords.reset_confirm_word'),
+              'resetDone' => __('passwords.reset_done'),
+              'resetFailed' => __('passwords.reset_failed'),
+              'resetPartial' => __('passwords.reset_partial'),
+              'defaultVaultName' => __('passwords.default_vault_name'),
+          ],
+      ];
+  @endphp
+  <div data-ll-feature="passwords" data-load-error="{{ __('common.page_feature_failed') }}" x-data="passwords($binding[0], $binding[1])" @keydown.window="_hotkey($event)" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Zero-knowledge gate: secrets decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -82,7 +114,7 @@
             <div class="flex items-center gap-2">
             <button type="button" @click="refreshAllIcons()" :disabled="iconRefreshing" title="{{ __('passwords.refresh_icons') }}" class="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800">
               <span :class="iconRefreshing ? 'animate-spin' : ''"><x-icon name="arrow-path" class="h-4 w-4" /></span>
-              <span class="hidden sm:inline" x-text="iconRefreshing ? (iconProgress.done + ' / ' + iconProgress.total) : '{{ __('passwords.refresh_icons') }}'"></span>
+              <span class="hidden sm:inline" x-text="iconRefreshing ? (iconProgress.done + ' / ' + iconProgress.total) : $binding[0]" data-alpine-values="{{ json_encode([__('passwords.refresh_icons')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             </button>
             <button type="button" @click="openGen(null)" title="{{ __('passwords.generate') }}" class="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"><x-icon name="key" class="h-4 w-4" /><span class="hidden sm:inline">{{ __('passwords.generate') }}</span></button>
             <button type="button" @click="openImport()" class="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"><x-icon name="arrow-up-tray" class="h-4 w-4" />{{ __('passwords.import') }}</button>
@@ -150,7 +182,7 @@
                       <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white shadow-sm" style="background:#59ad6b"><x-icon name="users" class="h-4 w-4" /></span>
                       <span class="min-w-0 flex-1">
                         <span class="block truncate" x-text="sv.name"></span>
-                        <span class="block text-[10px] text-gray-400" x-text="sv.role === 'read' ? '{{ __('passwords.role_read') }}' : (sv.role === 'edit' ? '{{ __('passwords.role_edit') }}' : '{{ __('passwords.role_manage') }}')"></span>
+                        <span class="block text-[10px] text-gray-400" x-text="sv.role === 'read' ? $binding[0] : (sv.role === 'edit' ? $binding[1] : $binding[2])" data-alpine-values="{{ json_encode([__('passwords.role_read'), __('passwords.role_edit'), __('passwords.role_manage')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                       </span>
                     </button>
                     <button type="button" x-show="sv.role === 'manage'" @click="openShareDialog(sv.id)" title="{{ __('passwords.share_vault') }}" class="shrink-0 text-gray-400 md:opacity-0 hover:text-gray-600 md:group-hover:opacity-100"><x-icon name="user-plus" class="h-3 w-3" /></button>
@@ -209,9 +241,9 @@
                 </select>
               </div>
               <div x-show="view === 'health'" x-cloak class="mb-2 flex items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-2">
-                <span class="text-xs text-gray-500 dark:text-gray-400" x-text="healthCount ? (healthCount + ' {{ __('passwords.health_issues') }}') : '{{ __('passwords.health_ok') }}'"></span>
+                <span class="text-xs text-gray-500 dark:text-gray-400" x-text="healthCount ? (healthCount + ' ' + $binding[0] + '') : $binding[1]" data-alpine-values="{{ json_encode([__('passwords.health_issues'), __('passwords.health_ok')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                 <input type="file" hidden x-ref="breachList" @change="checkBreaches($event.target.files[0]); $event.target.value = ''">
-                <x-button variant="primary" size="sm" @click="$refs.breachList.click()" ::disabled="breachChecking" class="shrink-0" x-text="breachChecking ? '{{ __('passwords.checking') }}' : '{{ __('passwords.check_breaches') }}'" />
+                <x-button variant="primary" size="sm" @click="$refs.breachList.click()" ::disabled="breachChecking" class="shrink-0" x-text="breachChecking ? $binding[0] : $binding[1]"  data-alpine-values="{{ json_encode([__('passwords.checking'), __('passwords.check_breaches')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"/>
               </div>
               {{-- Trash view header: count + empty-trash --}}
               <div x-show="view === 'trash'" x-cloak class="mb-2 flex items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-2">
@@ -226,7 +258,7 @@
               {{-- Bulk-select toolbar --}}
               <div x-show="selectedIds.length && (! isSharedVault(filterFolder) || canEditVault(filterFolder))" x-cloak class="mb-2 rounded-lg ll-accent text-white">
                 <div class="flex items-center justify-between gap-2 px-3 py-2">
-                  <span class="text-xs font-medium" x-text="selectedIds.length + ' {{ __('passwords.selected') }}'"></span>
+                  <span class="text-xs font-medium" x-text="selectedIds.length + ' ' + $binding[0] + ''" data-alpine-values="{{ json_encode([__('passwords.selected')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                   <div class="flex items-center gap-0.5">
                     <button type="button" @click="toggleSelectAll()" title="{{ __('passwords.select_all') }}" class="rounded-md p-1.5 hover:bg-white/15 dark:hover:bg-black/10"><x-icon name="check-circle" class="h-4 w-4" /></button>
                     <button type="button" x-show="! isSharedVault(filterFolder)" @click="bulkDelete()" title="{{ __('passwords.delete') }}" class="rounded-md p-1.5 hover:bg-white/15 dark:hover:bg-black/10"><x-icon name="trash" class="h-4 w-4" /></button>
@@ -329,7 +361,7 @@
                         <div class="mt-1">
                           <div class="flex items-center gap-1.5">
                             <input :type="reveal[k] ? 'text' : 'password'" x-model="draft.fields[k]" @input="k === 'password' && _updateStrength($event.target.value)" class="block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 font-mono text-sm focus:border-accent focus:ring-accent">
-                            <button type="button" @click="toggleReveal(k)" :aria-label="reveal[k] ? @js(__('passwords.hide')) : @js(__('passwords.reveal'))" class="shrink-0 rounded-md p-2 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal[k]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal[k]" name="eye-slash" class="h-4 w-4" /></button>
+                            <button type="button" @click="toggleReveal(k)" :aria-label="reveal[k] ? $binding[0] : $binding[1]" class="shrink-0 rounded-md p-2 text-gray-500 hover:bg-accent/5" data-alpine-values="{{ json_encode([__('passwords.hide'), __('passwords.reveal')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon x-show="!reveal[k]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal[k]" name="eye-slash" class="h-4 w-4" /></button>
                             <button type="button" x-show="k === 'password'" @click="openGen(k)" title="{{ __('passwords.generate') }}" class="shrink-0 rounded-md p-2 text-gray-500 hover:bg-accent/5"><x-icon name="arrow-path" class="h-4 w-4" /></button>
                           </div>
                           {{-- Strength bar (edit form, password field only) --}}
@@ -396,7 +428,7 @@
                           <template x-if="c.kind !== 'multiline'">
                             <div class="flex items-center gap-1.5">
                               <input :type="c.kind === 'secret' && ! reveal['c' + i] ? 'password' : 'text'" x-model="c.value" placeholder="{{ __('passwords.custom_value') }}" class="block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm focus:border-accent focus:ring-accent" :class="c.kind === 'secret' ? 'font-mono' : ''">
-                              <button type="button" x-show="c.kind === 'secret'" @click="toggleReveal('c' + i)" :aria-label="reveal['c' + i] ? @js(__('passwords.hide')) : @js(__('passwords.reveal'))" class="shrink-0 rounded-md p-2 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal['c' + i]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal['c' + i]" name="eye-slash" class="h-4 w-4" /></button>
+                              <button type="button" x-show="c.kind === 'secret'" @click="toggleReveal('c' + i)" :aria-label="reveal['c' + i] ? $binding[0] : $binding[1]" class="shrink-0 rounded-md p-2 text-gray-500 hover:bg-accent/5" data-alpine-values="{{ json_encode([__('passwords.hide'), __('passwords.reveal')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon x-show="!reveal['c' + i]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal['c' + i]" name="eye-slash" class="h-4 w-4" /></button>
                             </div>
                           </template>
                         </div>
@@ -413,7 +445,7 @@
                   <ul class="max-h-40 space-y-1.5 overflow-y-auto">
                     <template x-for="(vc, i) in (current ? versionChanges(current) : [])" :key="i">
                       <li class="flex items-center justify-between gap-3 text-xs">
-                        <span class="min-w-0 truncate text-gray-600 dark:text-gray-300" x-text="vc.changed.length ? vc.changed.join(', ') : @js(__('passwords.no_change'))"></span>
+                        <span class="min-w-0 truncate text-gray-600 dark:text-gray-300" x-text="vc.changed.length ? vc.changed.join(', ') : $binding[0]" data-alpine-values="{{ json_encode([__('passwords.no_change')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         <span class="shrink-0 tabular-nums text-gray-400" x-text="fmtDate(vc.at)"></span>
                       </li>
                     </template>
@@ -439,7 +471,7 @@
                   </span>
                   <div class="min-w-0 flex-1">
                     <h2 class="truncate text-lg font-semibold text-gray-900 dark:text-gray-100" x-text="current.title"></h2>
-                    <p class="text-xs text-gray-400" x-text="typeLabel(current.type) + (current.type === 'card' && cardBrand(current.fields.number) ? ' · ' + cardBrand(current.fields.number) : '') + ' · ' + @js(__('passwords.updated')) + ' ' + fmtDate(current.updated || current.created)"></p>
+                    <p class="text-xs text-gray-400" x-text="typeLabel(current.type) + (current.type === 'card' && cardBrand(current.fields.number) ? ' · ' + cardBrand(current.fields.number) : '') + ' · ' + $binding[0] + ' ' + fmtDate(current.updated || current.created)" data-alpine-values="{{ json_encode([__('passwords.updated')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                     <div x-show="(current.tags || []).length" x-cloak class="mt-1 flex flex-wrap gap-1">
                       <template x-for="t in (current.tags || [])" :key="t"><span class="rounded-full bg-gray-100 dark:bg-gray-800 px-2 py-0.5 text-[11px] text-gray-600 dark:text-gray-400" x-text="'#' + t"></span></template>
                     </div>
@@ -458,7 +490,7 @@
                 <x-alert variant="warning" x-show="hasIssue(current)" x-cloak class="mb-3 flex items-start gap-2">
                   <x-icon name="exclamation-triangle" class="mt-0.5 h-4 w-4 shrink-0" />
                   <div class="min-w-0 flex-1 space-y-0.5">
-                    <p x-show="issuesFor(current) && issuesFor(current).breach > 0" x-text="@js(__('passwords.breach_warn', ['count' => '{n}'])).replace('{n}', String((issuesFor(current) && issuesFor(current).breach) || 0))"></p>
+                    <p x-show="issuesFor(current) && issuesFor(current).breach > 0" x-text="$binding[0].replace('{n}', String((issuesFor(current) && issuesFor(current).breach) || 0))" data-alpine-values="{{ json_encode([__('passwords.breach_warn', ['count' => '{n}'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                     <div x-show="issuesFor(current) && issuesFor(current).reused">
                       <p>{{ __('passwords.reused_warn') }}</p>
                       <div class="mt-1.5 flex flex-wrap gap-1">
@@ -484,7 +516,7 @@
                       </div>
                     </div>
                     <p x-show="issuesFor(current) && issuesFor(current).expiring">{{ __('passwords.card_expiring_warn') }}</p>
-                    <button type="button" x-show="issuesFor(current) && issuesFor(current).breach === null" @click="$refs.breachList.click()" :disabled="breachChecking" class="text-xs font-medium underline disabled:opacity-50" x-text="breachChecking ? '{{ __('passwords.checking') }}' : '{{ __('passwords.check_breaches') }}'"></button>
+                    <button type="button" x-show="issuesFor(current) && issuesFor(current).breach === null" @click="$refs.breachList.click()" :disabled="breachChecking" class="text-xs font-medium underline disabled:opacity-50" x-text="breachChecking ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('passwords.checking'), __('passwords.check_breaches')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></button>
                   </div>
                 </x-alert>
 
@@ -565,7 +597,7 @@
                     <div class="px-4 py-2.5" x-show="k !== 'totp' && (ft === 'checkbox' ? true : (ft === 'urls' ? (current.fields[k] || []).some((u) => u) : (current.fields[k] !== '' && current.fields[k] != null)))">
                       <dt class="text-xs font-semibold text-blue-600 dark:text-blue-400" x-text="fieldLabel(k)"></dt>
                       <dd class="mt-0.5 flex items-start gap-2">
-                        <template x-if="ft === 'checkbox'"><span class="text-sm text-gray-900 dark:text-gray-100" x-text="current.fields[k] ? @js(__('passwords.yes')) : @js(__('passwords.no'))"></span></template>
+                        <template x-if="ft === 'checkbox'"><span class="text-sm text-gray-900 dark:text-gray-100" x-text="current.fields[k] ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('passwords.yes'), __('passwords.no')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span></template>
                         {{-- multi-url --}}
                         <template x-if="ft === 'urls'">
                           <div class="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -580,7 +612,7 @@
                         <template x-if="ft !== 'checkbox' && ft !== 'urls' && isSecret(k)">
                           <span class="flex min-w-0 flex-1 items-center gap-2">
                             <span class="min-w-0 flex-1 break-all font-mono text-sm text-gray-900 dark:text-gray-100 select-all" x-text="reveal[k] ? current.fields[k] : '••••••••••'"></span>
-                            <button type="button" @click="toggleReveal(k)" :aria-label="reveal[k] ? @js(__('passwords.hide')) : @js(__('passwords.reveal'))" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal[k]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal[k]" name="eye-slash" class="h-4 w-4" /></button>
+                            <button type="button" @click="toggleReveal(k)" :aria-label="reveal[k] ? $binding[0] : $binding[1]" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5" data-alpine-values="{{ json_encode([__('passwords.hide'), __('passwords.reveal')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon x-show="!reveal[k]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal[k]" name="eye-slash" class="h-4 w-4" /></button>
                             <button type="button" @click="showBig(current.fields[k])" title="{{ __('passwords.large_type') }}" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon name="arrows-pointing-out" class="h-4 w-4" /></button>
                             <button type="button" @click="copy(current.fields[k])" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon name="clipboard" class="h-4 w-4" /></button>
                           </span>
@@ -601,7 +633,7 @@
                       <dd class="mt-0.5 flex items-start gap-2">
                         <template x-if="customKind(c) === 'url'"><a :href="/^https?:\/\//.test(c.value) ? c.value : 'https://' + c.value" target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 break-all text-sm text-gray-900 dark:text-gray-100 underline hover:text-gray-600" x-text="c.value"></a></template>
                         <template x-if="customKind(c) !== 'url'"><span class="min-w-0 flex-1 break-all text-sm text-gray-900 dark:text-gray-100" :class="(customKind(c) === 'secret' ? 'font-mono ' : '') + (customKind(c) === 'multiline' ? 'whitespace-pre-wrap' : '')" x-text="(customKind(c) === 'secret' && ! reveal['c' + i]) ? '••••••••••' : c.value"></span></template>
-                        <button type="button" x-show="customKind(c) === 'secret'" @click="toggleReveal('c' + i)" :aria-label="reveal['c' + i] ? @js(__('passwords.hide')) : @js(__('passwords.reveal'))" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal['c' + i]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal['c' + i]" name="eye-slash" class="h-4 w-4" /></button>
+                        <button type="button" x-show="customKind(c) === 'secret'" @click="toggleReveal('c' + i)" :aria-label="reveal['c' + i] ? $binding[0] : $binding[1]" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5" data-alpine-values="{{ json_encode([__('passwords.hide'), __('passwords.reveal')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"><x-icon x-show="!reveal['c' + i]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal['c' + i]" name="eye-slash" class="h-4 w-4" /></button>
                         <button type="button" x-show="customKind(c) === 'secret'" @click="showBig(c.value)" title="{{ __('passwords.large_type') }}" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon name="arrows-pointing-out" class="h-4 w-4" /></button>
                         <button type="button" @click="copy(c.value)" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon name="clipboard" class="h-4 w-4" /></button>
                       </dd>
@@ -613,7 +645,7 @@
                 <div x-show="(current.versions || []).length" x-cloak class="mt-4">
                   <button type="button" @click="historyOpen = ! historyOpen" class="flex w-full items-center gap-2 rounded-lg px-1 py-2 text-left text-xs font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200">
                     <span class="transition-transform" :class="historyOpen ? 'rotate-90' : ''"><x-icon name="chevron-right" class="h-4 w-4" /></span>
-                    <span class="flex-1" x-text="@js(__('passwords.updated')) + ' ' + fmtDate(current.updated || current.created)"></span>
+                    <span class="flex-1" x-text="$binding[0] + ' ' + fmtDate(current.updated || current.created)" data-alpine-values="{{ json_encode([__('passwords.updated')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                     <span class="rounded-full bg-gray-100 px-1.5 text-[11px] text-gray-500 dark:bg-gray-800 dark:text-gray-400" x-text="(current.versions || []).length"></span>
                   </button>
                   <ul x-show="historyOpen" x-cloak class="mt-1 space-y-1.5 border-l border-gray-100 pl-3 dark:border-gray-800">
@@ -656,7 +688,7 @@
             <div class="mt-5 flex justify-end gap-2">
               <button type="button" @click="closeShareDialog()" class="rounded-md px-4 py-2 text-sm font-medium text-gray-500 hover:bg-accent/5">{{ __('passwords.cancel') }}</button>
               <x-button variant="primary" x-show="shareDialog.resolved && shareDialog.fingerprintStatus !== 'changed'" @click="confirmShare()" ::disabled="shareDialog.sharing">
-                <span x-text="shareDialog.sharing ? '…' : '{{ __('passwords.share') }}'"></span>
+                <span x-text="shareDialog.sharing ? '…' : $binding[0]" data-alpine-values="{{ json_encode([__('passwords.share')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
               </x-button>
             </div>
           </div>
@@ -732,7 +764,7 @@
 
             <div class="mt-5 flex justify-end gap-2">
               <button type="button" @click="gen.open = false" class="rounded-md px-4 py-2 text-sm font-medium text-gray-500 hover:bg-accent/5">{{ __('passwords.cancel') }}</button>
-              <x-button variant="primary" @click="applyGen()" x-text="gen.target ? '{{ __('passwords.generate_apply') }}' : '{{ __('passwords.copy') }}'" />
+              <x-button variant="primary" @click="applyGen()" x-text="gen.target ? $binding[0] : $binding[1]"  data-alpine-values="{{ json_encode([__('passwords.generate_apply'), __('passwords.copy')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"/>
             </div>
           </div>
         </x-dialog>
@@ -768,7 +800,7 @@
               <input type="file" accept=".json,.csv,text/csv,application/json" @change="importFile($event)" :disabled="importing || (importFormat === 'ledgerline_encrypted' && !importPassphrase.trim())" aria-label="{{ __('passwords.import_file') }}" class="block w-full text-sm text-gray-600 dark:text-gray-300 file:mr-3 file:rounded-md file:border-0 file:ll-accent file:px-3 file:py-2 file:text-sm file:font-medium">
             </div>
             <p x-show="importing" x-cloak class="mt-3 text-sm text-gray-500 dark:text-gray-400">{{ __('passwords.import_running') }}</p>
-            <p x-show="importResult && importResult.ok" x-cloak class="mt-3 text-sm text-green-600 dark:text-green-400" x-text="@js(__('passwords.import_done', ['count' => '{n}'])).replace('{n}', importResult ? importResult.count : 0)"></p>
+            <p x-show="importResult && importResult.ok" x-cloak class="mt-3 text-sm text-green-600 dark:text-green-400" x-text="$binding[0].replace('{n}', importResult ? importResult.count : 0)" data-alpine-values="{{ json_encode([__('passwords.import_done', ['count' => '{n}'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
             <p x-show="importResult && !importResult.ok && !importResult.unsupported && !importResult.pending" x-cloak class="mt-3 text-sm text-red-600 dark:text-red-400">{{ __('passwords.import_failed') }}</p>
             <p x-show="importResult?.pending" x-cloak role="alert" class="mt-3 text-sm text-amber-700 dark:text-amber-400">{{ __('passwords.import_ledgerline_pending') }}</p>
             <p x-show="importResult?.unsupported" x-cloak role="alert" class="mt-3 text-sm text-red-600 dark:text-red-400">{{ __('passwords.import_ledgerline_unsupported') }}</p>
@@ -815,7 +847,7 @@
               </label>
               <template x-if="exportTransferOnly">
                 <p class="mt-2 text-xs text-gray-600 dark:text-gray-400" role="status"
-                   x-text="@js(__('passwords.export_transfer_counts')).replace(':included', exportTransferCounts.included).replace(':omitted', exportTransferCounts.omitted)"></p>
+                   x-text="$binding[0].replace(':included', exportTransferCounts.included).replace(':omitted', exportTransferCounts.omitted)" data-alpine-values="{{ json_encode([__('passwords.export_transfer_counts')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
               </template>
               <div class="mt-2 flex items-center gap-2">
                 <input type="password" x-model="exportPassphrase" placeholder="{{ __('passwords.export_passphrase') }}" class="block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm focus:border-accent focus:ring-accent">
@@ -849,7 +881,7 @@
             </label>
             <div class="mt-4 flex justify-end gap-2">
               <button type="button" @click="_closeReset()" class="rounded-md px-4 py-2 text-sm font-medium text-gray-500 hover:bg-accent/5">{{ __('passwords.close') }}</button>
-              <button type="button" @click="resetVault()" :disabled="resetWorking || resetConfirmText !== @js(__('passwords.reset_confirm_word'))" class="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-40">
+              <button type="button" @click="resetVault()" :disabled="resetWorking || resetConfirmText !== $binding[0]" class="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-40" data-alpine-values="{{ json_encode([__('passwords.reset_confirm_word')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                 <x-icon name="trash" class="h-4 w-4" />{{ __('passwords.reset_button') }}
               </button>
             </div>
@@ -899,10 +931,10 @@
                           </div>
                           <span class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
                                 :class="m.role === 'manager' ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300' : (m.role === 'editor' ? 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300' : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400')"
-                                x-text="m.role === 'manager' ? '{{ __('passwords.role_manager') }}' : (m.role === 'editor' ? '{{ __('passwords.role_editor') }}' : '{{ __('passwords.role_viewer') }}')"></span>
+                                x-text="m.role === 'manager' ? $binding[0] : (m.role === 'editor' ? $binding[1] : $binding[2])" data-alpine-values="{{ json_encode([__('passwords.role_manager'), __('passwords.role_editor'), __('passwords.role_viewer')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                           <span class="shrink-0 text-[10px]"
                                 :class="m.status === 'active' ? 'text-green-600 dark:text-green-400' : 'text-amber-500'"
-                                x-text="m.status === 'active' ? '{{ __('passwords.member_status_active') }}' : '{{ __('passwords.member_status_pending') }}'"></span>
+                                x-text="m.status === 'active' ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('passwords.member_status_active'), __('passwords.member_status_pending')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                           <button type="button"
                                   @click="removeMember(m.id, m.user_id)"
                                   title="{{ __('passwords.remove_member') }}"

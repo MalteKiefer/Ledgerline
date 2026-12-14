@@ -4,37 +4,12 @@
 
         {{-- Avatar: upload with square crop (max 10 MB), or remove --}}
         <div class="mt-5 ll-card flex flex-wrap items-center gap-4"
-             x-data="{
-                get src() { return this.$store.privateAvatar.src; },
-                get has() { return !!this.src; },
-                busy: false,
-                error: '',
-                maxBytes: 10 * 1024 * 1024,
-                async pick(e) {
-                    const file = e.target.files && e.target.files[0];
-                    e.target.value = '';
-                    if (!file) return;
-                    this.error = '';
-                    if (!/^image\//.test(file.type)) { this.error = @js(__('pages.profile.avatar_not_image')); return; }
-                    if (file.size > this.maxBytes) { this.error = @js(__('pages.profile.avatar_too_big')); return; }
-                    const bytes = await window.llCrop(file);
-                    if (!bytes) return; // cancelled
-                    this.busy = true;
-                    try {
-                        await this.$store.privateAvatar.save(bytes);
-                        window.llToast?.(@js(__('pages.profile.avatar_saved')));
-                    } catch { this.error = @js(__('pages.profile.avatar_failed')); }
-                    finally { this.busy = false; }
-                },
-                async remove() {
-                    if (!await this.$store.confirm.ask(@js(__('pages.profile.avatar_remove_confirm')))) return;
-                    this.busy = true;
-                    try {
-                        await this.$store.privateAvatar.save(null);
-                    } catch { this.error = @js(__('pages.profile.avatar_failed')); }
-                    finally { this.busy = false; }
-                },
-             }">
+             x-data="accountAvatar"
+             data-avatar-failed="{{ __('pages.profile.avatar_failed') }}"
+             data-avatar-not-image="{{ __('pages.profile.avatar_not_image') }}"
+             data-avatar-remove-confirm="{{ __('pages.profile.avatar_remove_confirm') }}"
+             data-avatar-saved="{{ __('pages.profile.avatar_saved') }}"
+             data-avatar-too-big="{{ __('pages.profile.avatar_too_big') }}">
             <div class="relative h-20 w-20 shrink-0 overflow-hidden rounded-full bg-accent/10 ring-1 ring-black/[0.06] dark:ring-white/10">
                 <img x-show="has" :src="src" alt="" class="h-full w-full object-cover">
                 <span x-show="!has" class="flex h-full w-full items-center justify-center text-2xl font-semibold text-accent">{{ strtoupper(mb_substr($user->name ?: $user->email, 0, 1)) }}</span>
@@ -47,7 +22,8 @@
                 <div x-show="$store.vault.unlocked" class="mt-2 flex flex-wrap gap-2">
                     <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:opacity-90" :class="busy ? 'pointer-events-none opacity-60' : ''">
                         <x-icon name="arrow-up-tray" class="h-4 w-4" />
-                        <span x-text="has ? @js(__('pages.profile.avatar_change')) : @js(__('pages.profile.avatar_upload'))"></span>
+                        <span x-show="has">{{ __('pages.profile.avatar_change') }}</span>
+                        <span x-show="!has">{{ __('pages.profile.avatar_upload') }}</span>
                         <input type="file" accept="image/*" class="hidden" @change="pick($event)">
                     </label>
                     <x-button variant="secondary" size="sm" x-show="has" ::disabled="busy" @click="remove()">{{ __('common.delete') }}</x-button>

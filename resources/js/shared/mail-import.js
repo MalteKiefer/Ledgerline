@@ -3,7 +3,7 @@ import { splitMessage } from './mime.js';
 
 // Derive a domain-separated MAC key. A plain SHA256 would let the server test
 // whether a known message was imported. Retries must survive a vault rewrap.
-async function mailTag(vaultKey, bytes) {
+export async function mailTag(vaultKey, bytes) {
     const key = await crypto.subtle.importKey('raw', vaultKey, 'HKDF', false, ['deriveKey']);
     const mac = await crypto.subtle.deriveKey({
         name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(),

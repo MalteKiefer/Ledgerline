@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+* Offer and accept the ownership of a shared space from the account transfer
+  page. Keep existing collaborator grants, invitations and ciphertext in place.
+* Stream encrypted account archives to a user-selected file when browser
+  support is available. Continue accepting the existing archive format.
+* Transfer up to 16 GiB of encrypted objects with a direct archive. Stage
+  files and gallery objects in private multipart storage and extend active
+  transfer reservations without exposing incomplete objects.
+* Use compact snapshot references and batched publication for larger
+  transfers with up to 20,000 archive objects.
+
+* Exclude temporary account transfer leases from database backup artifacts.
+* Reclaim expired transfer objects in bounded batches that can resume after
+  an object storage failure.
+* Use one ownership check and ciphertext reader for public links on the web
+  and device API.
+* Transfer an existing public link between accounts on the same installation.
+  Keep the original URL and copy its published ciphertext after both accounts
+  have confirmed the transfer.
+
+* Prepare the 3.0.0 application and extension version. Device clients must
+  follow OpenAPI for sensitive account operations and versioned shares.
+* Serve public album and file shares with the CSP build of Alpine. Restrict
+  permitted script execution to same-origin code and block inline script attributes.
+* Add an isolated PostgreSQL and S3 Cloud restore drill with scheduled worker
+  dispatch, measured recovery objectives and exact encrypted object verification.
+* Apply the strict default policy to API and routing errors, including rate
+  limit responses, while preserving the encrypted download sandbox.
+* Move vault panel behavior to the JavaScript module and keep translated vault,
+  navigation and prompt labels out of executable Alpine expressions.
+* Use the CSP build on the encryption profile and verify passphrase recovery
+  and rotation under its WebAssembly-only evaluation policy.
+* Move supported private vault content to an independent account through an
+  encrypted archive. Include retained snapshots, sealed media and archived
+  mail. Publish only after verifying the destination copies and keep their
+  encrypted attachments until the corresponding imported snapshots expire.
+* Compile authenticated view bindings during the asset build and remove
+  JavaScript string evaluation throughout the workspace. Carry translated labels
+  and server values in escaped JSON attributes.
+* Apply the strict script policy to account details, device pairing,
+  account export, two-factor settings and session management. These
+  routes also block frames and plugin objects.
+* Give password confirmation its own rate limit so regular device polling
+  does not exhaust credential confirmation attempts.
+
 * Bound raw blob batches by bytes and time, and emit only complete frames.
 * Aggregate backup history in the database and briefly cache storage gauges.
 * Deliver calendar phone pushes on a retryable queue independently of the bell.

@@ -1,5 +1,5 @@
 <x-layouts.app :title="__('account.delete_heading')">
-    <div class="mx-auto w-full max-w-[1700px]" x-data="{ del: {{ ($errors->has('confirmation') || $errors->has('current_password')) ? 'true' : 'false' }} }">
+    <div class="mx-auto w-full max-w-[1700px]" x-data="{ del: $binding[0] }" data-alpine-values="{{ json_encode([($errors->has('confirmation') || $errors->has('current_password')) ? true : false], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
         @include('profile._header', ['title' => __('account.delete_heading')])
 
         <div class="mt-5 ll-card border-red-300 dark:border-red-800">

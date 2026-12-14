@@ -3,33 +3,38 @@
 
     <x-page-heading :title="__('mail.title')" :subtitle="__('mail.subheading')" />
 
-    <div class="mt-5" data-ll-feature="mailArchive" data-load-error="{{ __('common.page_feature_failed') }}" x-data="mailArchive({
-            importUrl: '{{ route('mail.messages.import') }}',
-            importSummary: @js(__('mail.import_summary')),
-            messagesUrl: '{{ route('mail.messages.index') }}',
-            rawBase: '{{ route('mail.raw', ['blob' => '__id__']) }}',
-            envelopeBase: '{{ route('mail.messages.envelope', ['message' => '__id__']) }}',
-            trashBase: '{{ route('mail.messages.trash') }}',
-            restoreBase: '{{ route('mail.messages.restore') }}',
-            seenFailed: @js(__('mail.seen_failed')),
-            loadFailed: @js(__('mail.load_failed')),
-            decryptFailed: @js(__('mail.decrypt_failed')),
-            unknown: @js(__('mail.unknown')),
-            noSubject: @js(__('mail.no_subject')),
-            trashConfirm: @js(__('mail.trash_confirm')),
-            trashDone: @js(__('mail.trash_done')),
-            restoreDone: @js(__('mail.restore_done')),
-            trashFailed: @js(__('mail.trash_failed')),
-            csrf: '{{ csrf_token() }}',
-            filesUploadUrl: '{{ url('/files/upload') }}',
-            filesReconcileUrl: '{{ url('/files/blobs/reconcile') }}',
-            galleryUploadUrl: '{{ url('/gallery/upload') }}',
-            galleryReconcileUrl: '{{ url('/gallery/blobs/reconcile') }}',
-            reindexDoneMsg: @js(__('mail.reindex_done')),
-            savedToFiles: @js(__('mail.saved_to_files')),
-            savedToGallery: @js(__('mail.saved_to_gallery')),
-            saveFailed: @js(__('mail.save_failed')),
-         })">
+    @php
+        $viewBindings = [
+            [
+                'importUrl' => route('mail.messages.import'),
+                'importSummary' => __('mail.import_summary'),
+                'messagesUrl' => route('mail.messages.index'),
+                'rawBase' => route('mail.raw', ['blob' => '__id__']),
+                'envelopeBase' => route('mail.messages.envelope', ['message' => '__id__']),
+                'trashBase' => route('mail.messages.trash'),
+                'restoreBase' => route('mail.messages.restore'),
+                'seenFailed' => __('mail.seen_failed'),
+                'loadFailed' => __('mail.load_failed'),
+                'decryptFailed' => __('mail.decrypt_failed'),
+                'unknown' => __('mail.unknown'),
+                'noSubject' => __('mail.no_subject'),
+                'trashConfirm' => __('mail.trash_confirm'),
+                'trashDone' => __('mail.trash_done'),
+                'restoreDone' => __('mail.restore_done'),
+                'trashFailed' => __('mail.trash_failed'),
+                'csrf' => csrf_token(),
+                'filesUploadUrl' => url('/files/upload'),
+                'filesReconcileUrl' => url('/files/blobs/reconcile'),
+                'galleryUploadUrl' => url('/gallery/upload'),
+                'galleryReconcileUrl' => url('/gallery/blobs/reconcile'),
+                'reindexDoneMsg' => __('mail.reindex_done'),
+                'savedToFiles' => __('mail.saved_to_files'),
+                'savedToGallery' => __('mail.saved_to_gallery'),
+                'saveFailed' => __('mail.save_failed'),
+            ],
+        ];
+    @endphp
+    <div class="mt-5" data-ll-feature="mailArchive" data-load-error="{{ __('common.page_feature_failed') }}" x-data="mailArchive($binding[0])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
         <div x-show="!unlocked" x-cloak>
             <x-alert variant="info">
@@ -111,14 +116,14 @@
 
             {{-- Content-index banner: some messages have no full-text index yet --}}
             <div x-show="searchBody && (unindexedCount > 0 || reindexing)" x-cloak class="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
-                <span x-show="!reindexing" x-text="'{{ __('mail.reindex_hint') }}'.replace(':n', unindexedCount)"></span>
+                <span x-show="!reindexing" x-text="$binding[0].replace(':n', unindexedCount)" data-alpine-values="{{ json_encode([__('mail.reindex_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                 <span x-show="reindexing" x-cloak class="tabular-nums" x-text="`${reindexDone}/${reindexTotal}`"></span>
                 <x-button variant="secondary" size="sm" x-show="!reindexing" @click="reindexContent()">{{ __('mail.reindex_build') }}</x-button>
             </div>
 
             {{-- Bulk action bar --}}
             <div x-show="selectedCount > 0" x-cloak class="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-accent/10 px-3 py-2 text-sm">
-                <span class="font-medium text-accent" x-text="'{{ __('mail.bulk_selected') }}'.replace(':n', selectedCount)"></span>
+                <span class="font-medium text-accent" x-text="$binding[0].replace(':n', selectedCount)" data-alpine-values="{{ json_encode([__('mail.bulk_selected')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                 <div class="flex flex-wrap gap-2">
                     <x-button variant="secondary" size="sm" @click="bulkMarkSeen(true)">{{ __('mail.mark_read') }}</x-button>
                     <x-button variant="secondary" size="sm" @click="bulkMarkSeen(false)">{{ __('mail.mark_unread') }}</x-button>
@@ -163,14 +168,14 @@
                             <tbody class="divide-y divide-black/[0.06] dark:divide-white/10">
                                 <template x-for="r in pageRows" :key="r.id">
                                     <tr class="cursor-pointer hover:bg-accent/5" :class="{ 'opacity-50': !r.ok, 'bg-accent/5': isSelected(r.id) }" @click="openMessage(r)">
-                                        <td class="px-3 py-2.5" @click.stop><input type="checkbox" :aria-label="r.subject || @js(__('mail.no_subject'))" :checked="isSelected(r.id)" @change="toggleSelect(r.id)" class="rounded border-gray-300 dark:border-gray-700 text-accent focus:ring-accent"></td>
+                                        <td class="px-3 py-2.5" @click.stop><input type="checkbox" :aria-label="r.subject || $binding[0]" :checked="isSelected(r.id)" @change="toggleSelect(r.id)" class="rounded border-gray-300 dark:border-gray-700 text-accent focus:ring-accent" data-alpine-values="{{ json_encode([__('mail.no_subject')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></td>
                                         <td class="truncate px-3 py-2.5"><x-badge variant="gray" x-text="r.folder"></x-badge></td>
                                         <td class="truncate px-3 py-2.5 text-gray-500" x-text="r.mailbox" :title="r.mailbox"></td>
                                         <td class="truncate px-3 py-2.5" x-text="r.from" :title="r.from"></td>
                                         <td class="truncate px-3 py-2.5 text-gray-500" x-text="r.to" :title="r.to"></td>
                                         <td class="truncate px-3 py-2.5 text-gray-900 dark:text-gray-100" :class="r.seen ? 'font-medium' : 'font-bold'" :title="r.subject">
                                             <span x-show="r.spam" x-cloak class="mr-1 align-middle"><x-badge variant="error">{{ __('mail.spam') }}</x-badge></span>
-                                            <button type="button" class="max-w-full truncate text-left align-middle hover:underline focus-visible:underline" @click.stop="openMessage(r)" x-text="r.subject || @js(__('mail.no_subject'))"></button>
+                                            <button type="button" class="max-w-full truncate text-left align-middle hover:underline focus-visible:underline" @click.stop="openMessage(r)" x-text="r.subject || $binding[0]" data-alpine-values="{{ json_encode([__('mail.no_subject')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></button>
                                         </td>
                                         <td class="truncate px-3 py-2.5 text-gray-500 tabular-nums" x-text="r.dateLabel" :title="r.dateLabel"></td>
                                         <td class="px-3 py-2.5 text-center">
@@ -186,7 +191,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] dark:border-white/10 px-4 py-3 text-sm">
                         <span class="text-gray-500">
                             <span x-text="`${filtered.length} · ${page}/${lastPage}`"></span>
-                            <span x-show="unreadCount > 0" x-cloak class="ml-2 font-medium text-accent" x-text="'{{ __('mail.unread_count', ['n' => ':c']) }}'.replace(':c', unreadCount)"></span>
+                            <span x-show="unreadCount > 0" x-cloak class="ml-2 font-medium text-accent" x-text="$binding[0].replace(':c', unreadCount)" data-alpine-values="{{ json_encode([__('mail.unread_count', ['n' => ':c'])], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         </span>
                         <div class="flex gap-2" x-show="lastPage > 1">
                             <x-button variant="secondary" size="sm" ::disabled="page <= 1" @click="goto(page - 1)">{{ __('common.previous') }}</x-button>
@@ -266,7 +271,7 @@
 
                             {{-- Body: sandboxed local HTML or plain text --}}
                             <iframe x-show="bodyFrame" x-cloak :srcdoc="bodyFrame" sandbox="" referrerpolicy="no-referrer" class="h-[62vh] w-full rounded-lg border border-black/[0.06] dark:border-white/10 bg-white"></iframe>
-                            <pre x-show="!bodyFrame" class="whitespace-pre-wrap break-words font-sans text-sm text-gray-800 dark:text-gray-200" x-text="bodyText || @js(__('mail.no_body'))"></pre>
+                            <pre x-show="!bodyFrame" class="whitespace-pre-wrap break-words font-sans text-sm text-gray-800 dark:text-gray-200" x-text="bodyText || $binding[0]" data-alpine-values="{{ json_encode([__('mail.no_body')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></pre>
                         </div>
                         </template>
                     </div>

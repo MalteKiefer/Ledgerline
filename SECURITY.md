@@ -10,12 +10,22 @@ Review Rector suggestions manually for sensitive paths. Execution errors block C
 Record the exact Git commit, scope, independent cryptography reviewer, signed
 report location, unresolved issues and accountable approver. Cover browser
 delivery integrity, recovery, key wrapping, sharing and revocation. A missing
-review leaves approval pending. The application security owner must recheck
-the Alpine unsafe-eval exception for the authenticated shell and share pages
-at each release. The credential entry pages use a separate policy without
-dynamic script evaluation. Compare the deployed
-application and isolated download headers against SecurityHeadersTest. Verify
-the approved inline script hash and the separate restrictive download policy.
+review leaves approval pending. Credential pages, public shares, all
+authenticated modules, and all API responses prohibit JavaScript string
+evaluation. Authenticated views load the fingerprinted bindings compiled from
+the repository's Blade sources during the Vite build. The browser only runs
+registered bindings. Server values are serialized as escaped JSON data.
+Shared Blade component variants come from static repository call sites.
+Sensitive profile pages prohibit embedded frames and plugin objects. Password confirmation
+retains six attempts per minute in an account-specific bucket.
+Global HTTP middleware applies the strict default to API and routing errors.
+The shared vault panel reads error text and setup state from HTML-escaped
+data attributes. Public share viewers permit WebAssembly compilation for
+client cryptography and blob frames for PDF previews. The encryption profile
+permits WebAssembly for recovery and rotation and retains the theme bootstrap
+hash. Compare the deployed application and isolated download headers against
+SecurityHeadersTest. Verify the approved inline script hash and the separate
+restrictive download policy.
 
 The `main` and `develop` branch rules require a pull request, verified
 signatures, resolution of review threads and green GitHub Actions checks
@@ -69,8 +79,17 @@ window. Immediate revocation still ends all access.
 
 Public link updates require a matching revision. Preview-only album links contain
 encrypted previews and omit original references. Web and device API both validate
-the published allowlist and ownership. Visible previews can still be saved by
-their recipients.
+the published allowlist and ownership through the same ciphertext reader.
+Visible previews can still be saved by their recipients.
+
+On the same installation, both accounts confirm their credentials before
+an existing link changes owner. The service copies only the immutable
+ciphertext already authorized by that link. Publication switches ownership and
+the storage bindings together after every copy succeeds. The existing token,
+sealed manifest, expiration and download policy stay with the link. Pending
+copies are inaccessible, expire separately and are omitted from backups.
+The source browser still controls any fragment or local share-editing material
+it generated. A deployment on a different origin cannot preserve the old URL.
 
 ## Recovery
 
@@ -94,6 +113,13 @@ the approved limits. A mirror only represents current state. Refresh older
 mirrors before relying on inventory verification. Record missing evidence as
 pending.
 
+The offline Cloud drill verifies the oldest of two synthetic archive batches
+using real PostgreSQL, a database-backed worker and readback from private
+object storage. It reports synthetic recovery timings and both native Vault
+unlock paths. Keep the accompanying client smoke results, infrastructure
+access review and business recovery targets as separate evidence. Use the
+exact run ID to clean up if the drill is stopped externally.
+
 ## Operational data and retention
 
 | Flow | Recipient and fields | Retention and verification |
@@ -113,11 +139,65 @@ Gallery ZIP exports decrypt on the unlocked device and contain plaintext origina
 The browser keeps the archive within its size limits and discards it if an original is unavailable.
 
 Profile transfer guidance distinguishes signing in to the same vault from moving
-supported module data into a different vault. File and gallery ZIP exports are
-plaintext. The supported password import opens an independently protected
-Ledgerline export in the browser and saves the records into the destination
-vault. Shared content, passkeys in password exports and account credentials
-are not silently migrated.
+private records into a separately initialized vault. Account archives use
+Argon2id and an authenticated manifest. The browser verifies the encrypted
+objects, rewraps their keys and prepares the destination roots. An authenticated,
+password-confirmed transfer stages unowned ciphertext. An owner-scoped receipt
+confirms publication of those roots, ownership records and archived mail in one
+transaction in an empty destination. Unpublished ciphertext is inaccessible
+through normal object routes. Only one physical staging allocation per account
+is permitted. The expiry command reclaims abandoned objects before another
+run can start. Each cleanup batch checks that its objects are still unowned
+and commits separately, so a failed batch keeps its reservations for retry.
+Finished receipts expire separately from their owned objects.
+Secret fields in the transfer forms stay out of native browser submissions.
+After account deletion, the general orphan sweeps reclaim any remaining
+unowned staging bytes after their configured grace period. Source data stays
+in the source account. Retained snapshots with unavailable objects block the
+export. For imported snapshots the server records the association between the
+opaque snapshot and its encrypted object IDs. Automatic and individual blob
+deletion keep those objects until the last corresponding snapshot is pruned.
+Full account removal still removes owned objects.
+Transfers lock and recheck the account before reserving, writing or publishing
+ciphertext, so no publication can run once account erasure has started.
+
+Database backup artifacts keep the transfer table schemas and omit
+staged transfer objects, active runs, pending shared space or public link
+offers, and cached receipts. Published roots, owned blobs, current ownership
+and retained versions remain part of the backup. Start a new import
+from the encrypted archive after recovering an interrupted transfer.
+
+Shared spaces can change ownership in place on the same instance. The
+destination first accepts a manager invitation with its own hybrid identity
+wrap. Both parties confirm their current account password and verify the
+space with their unlocked vaults. The server requires the active manager role,
+the registered recipient fingerprint and the same store version and wrapped key
+at acceptance. The sender can cancel an offer until acceptance. Offers expire
+after 30 minutes. The transfer preserves the
+space, ciphertext, other member grants and pending invitations, and charges
+shared folder bytes to the new owner. The prior owner loses membership. It is
+possible for prior authorized readers to retain earlier material and knowledge
+of its key. Grants from third-party owners remain controlled by those issuers.
+
+An account archive excludes Ledgerline sign-in credentials and device or
+integration authorizations. Shared-space ownership uses a separate account
+handoff. The browser download supports 256 MiB. Streaming archives can hold
+up to 16 GiB, with up to 2 GiB per file or gallery object when private
+S3-compatible multipart storage is available. Direct staging has a 128 MiB
+object ceiling and respects each module's upload limit. The current workflow
+also bounds direct browser archives to 20,000 objects, including a separate
+25,000-object staging ceiling for rebuilt shards, 2,000 archived messages
+and a 16 MiB server root index. The original buffered archive supports
+5,000 objects. Compact snapshot references select only authenticated staging
+IDs from the same atomic publication. Up to 500,000 snapshot references are
+accepted. Private multipart uploads reserve quota before
+creating an upload. Active writes renew the run lease. Incomplete uploads
+stay unowned.
+Download the archive to a trusted device and use a separate strong passphrase.
+The optional direct-to-disk export writes ciphertext incrementally to a
+browser-selected destination and seals its manifest at the end. Failed
+verification aborts the writable file. Both archive formats verify each
+ciphertext hash and authentication tag before staging data for import.
 
 Gallery scan intents are stored inside the encrypted photo index. The unlocked
 browser resumes these jobs and decrypts images locally. The mail ledger exposes

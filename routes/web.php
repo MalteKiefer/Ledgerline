@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\AccountController;
+use App\Http\Controllers\AccountTransferController;
 use App\Http\Controllers\Api\CalendarReminderController;
 use App\Http\Controllers\ClientOnlyController;
 use App\Http\Controllers\ContactBlobController;
@@ -37,6 +38,7 @@ use App\Http\Controllers\PasswordsStoreController;
 use App\Http\Controllers\PreferencesController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PublicShareController;
+use App\Http\Controllers\PublicShareHandoffController;
 use App\Http\Controllers\Settings\BackupController as SettingsBackupController;
 use App\Http\Controllers\Settings\CompanyController as SettingsCompanyController;
 use App\Http\Controllers\Settings\ContactsController as SettingsContactsController;
@@ -51,6 +53,7 @@ use App\Http\Controllers\Settings\UsersController as SettingsUsersController;
 use App\Http\Controllers\SharedFolderBlobController;
 use App\Http\Controllers\SharedVaultController;
 use App\Http\Controllers\SharedVaultMemberController;
+use App\Http\Controllers\SharedVaultOwnershipController;
 use App\Http\Controllers\SharedVaultStoreController;
 use App\Http\Controllers\ThemeController;
 use App\Http\Controllers\TwoFactorDirectoryController;
@@ -109,12 +112,50 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/profile/appearance', [ProfileController::class, 'appearance'])->name('profile.appearance');
     Route::get('/profile/calendar', [ProfileController::class, 'calendar'])->middleware('module:calendar')->name('profile.calendar');
     Route::get('/profile/export', [ProfileController::class, 'exportPage'])->name('profile.export');
+    Route::get('/profile/public-link-transfers', [PublicShareHandoffController::class, 'index'])->name('profile.public-link-transfers');
+    Route::post('/account/public-links/{token}/offer', [PublicShareHandoffController::class, 'offer'])
+        ->middleware(['throttle:5,1,public-handoff-offer:', RequireCurrentPassword::class])->name('account.public-handoffs.offer');
+    Route::post('/account/public-link-transfers/{id}/accept', [PublicShareHandoffController::class, 'accept'])
+        ->whereUuid('id')->middleware(['throttle:5,1,public-handoff-accept:', RequireCurrentPassword::class])->name('account.public-handoffs.accept');
+    Route::post('/account/public-link-transfers/{id}/advance', [PublicShareHandoffController::class, 'advance'])
+        ->whereUuid('id')->middleware('throttle:120,1,public-handoff-copy:')->name('account.public-handoffs.advance');
+    Route::delete('/account/public-link-transfers/{id}', [PublicShareHandoffController::class, 'cancel'])
+        ->whereUuid('id')->middleware('throttle:20,1,public-handoff-cancel:')->name('account.public-handoffs.cancel');
     Route::get('/profile/danger', [ProfileController::class, 'danger'])->name('profile.danger');
     Route::get('/profile/avatar', ClientOnlyController::class)->name('profile.avatar');
     Route::post('/profile/avatar', ClientOnlyController::class)->middleware('throttle:30,1')->name('profile.avatar.store');
     Route::delete('/profile/avatar', ClientOnlyController::class)->middleware('throttle:30,1')->name('profile.avatar.destroy');
     // Self-service account: GDPR export, session revocation, account erasure.
     Route::get('/account/export', [AccountController::class, 'export'])->middleware('throttle:6,1')->name('account.export');
+    Route::get('/account/transfer', [AccountTransferController::class, 'snapshot'])->middleware('throttle:8,1,account-transfer-snapshot:')->name('account.transfer.snapshot');
+    Route::post('/account/transfer/begin', [AccountTransferController::class, 'begin'])
+        ->middleware(['throttle:3,1,account-transfer-begin:', RequireCurrentPassword::class])->name('account.transfer.begin');
+    Route::get('/account/transfer/{run}', [AccountTransferController::class, 'status'])
+        ->whereUuid('run')->middleware('throttle:15,1,account-transfer-status:')->name('account.transfer.status');
+    Route::post('/account/transfer/{run}', [AccountTransferController::class, 'receive'])
+        ->whereUuid('run')->middleware('throttle:6,1,account-transfer-receive:')->name('account.transfer.receive');
+    Route::post('/account/transfer/{run}/objects/{module}', [AccountTransferController::class, 'stage'])
+        ->whereUuid('run')->whereIn('module', ['files', 'gallery', 'notes', 'passwords', 'invoices', 'contacts', 'explore', 'mail'])
+        ->middleware('throttle:3000,1,account-transfer-stage:')->name('account.transfer.stage');
+    Route::get('/account/transfer/{run}/objects/{blob}', [AccountTransferController::class, 'staged'])
+        ->whereUuid(['run', 'blob'])->middleware('throttle:3000,1,account-transfer-read:')->name('account.transfer.staged');
+    Route::get('/account/shared-ownership', [SharedVaultOwnershipController::class, 'index'])
+        ->middleware('throttle:30,1,shared-ownership-index:')->name('account.shared-ownership.index');
+    Route::post('/account/shared-ownership/vault/{vault}', [SharedVaultOwnershipController::class, 'offer'])
+        ->middleware(['throttle:12,1,shared-ownership-change:', RequireCurrentPassword::class])->name('account.shared-ownership.offer');
+    Route::post('/account/shared-ownership/offer/{offer}', [SharedVaultOwnershipController::class, 'accept'])
+        ->whereUuid('offer')->middleware(['throttle:12,1,shared-ownership-change:', RequireCurrentPassword::class])->name('account.shared-ownership.accept');
+    Route::post('/account/transfer/{run}/multipart/{module}/begin', [AccountTransferController::class, 'multipartBegin'])
+        ->whereUuid('run')->whereIn('module', ['files', 'gallery'])
+        ->middleware('throttle:120,1,account-transfer-multipart-start:')->name('account.transfer.multipart.begin');
+    Route::post('/account/transfer/{run}/multipart/{blob}/parts/{part}', [AccountTransferController::class, 'multipartPart'])
+        ->whereUuid(['run', 'blob'])->where('part', '[1-9][0-9]{0,2}')
+        ->middleware('throttle:3000,1,account-transfer-multipart-part:')->name('account.transfer.multipart.part');
+    Route::post('/account/transfer/{run}/multipart/{blob}/complete', [AccountTransferController::class, 'multipartComplete'])
+        ->whereUuid(['run', 'blob'])
+        ->middleware('throttle:120,1,account-transfer-multipart-complete:')->name('account.transfer.multipart.complete');
+    Route::delete('/account/shared-ownership/offer/{offer}', [SharedVaultOwnershipController::class, 'cancel'])
+        ->whereUuid('offer')->middleware(['throttle:12,1,shared-ownership-change:', RequireCurrentPassword::class])->name('account.shared-ownership.cancel');
     Route::delete('/account/other-devices', [AccountController::class, 'revokeOtherDevices'])->middleware('throttle:5,1,device-loss:')->name('account.devices.revoke-others');
     Route::delete('/account/sessions/{id}', [AccountController::class, 'revokeSession'])->name('account.sessions.revoke');
     Route::delete('/account', [AccountController::class, 'destroy'])->middleware(['throttle:10,1,account-delete:', RequireCurrentPassword::class])->name('account.destroy');

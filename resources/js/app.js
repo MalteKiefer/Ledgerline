@@ -1,15 +1,15 @@
+import Alpine, { loadViewBindings } from './shared/alpine-expressions';
 import './shared/secret-link';
-import Alpine from 'alpinejs';
 import dialog from './shared/dialog';
 import intersect from '@alpinejs/intersect';
 import { Vault, ShareCrypto } from './vault';
 import privateAvatar from './components/private-avatar';
+import accountAvatar from './components/account-avatar';
+import vaultPanel from './components/vault-panel';
 import { buildModuleStores } from './shared/module-store';
 import { makeShardedStore } from './shared/sharded-store';
 import health from './components/health';
 import mailKeys from './components/mail-keys';
-import publicShare from './components/public-share';
-import fileShare from './components/file-share';
 import todos from './components/todos';
 import notes from './components/notes';
 import bookmarks from './components/bookmarks';
@@ -37,6 +37,10 @@ window.addEventListener('vite:preloadError', () => {
     }
 });
 
+await loadViewBindings().catch(error => {
+    window.dispatchEvent(new Event('vite:preloadError'));
+    throw error;
+});
 
 // Zero-knowledge encryption vault (client-side crypto for the Files module).
 // Exposed globally so the vault UI + files component can lock/unlock/encrypt.
@@ -153,6 +157,9 @@ document.addEventListener('alpine:init', () => {
             this.input = opts.value || ''; this.placeholder = opts.placeholder || ''; this.okLabel = opts.ok || '';
             this.open = true;
             return new Promise((resolve) => { this._resolve = resolve; });
+        },
+        focusPrompt(element) {
+            if (this.open && this.isPrompt) Alpine.nextTick(() => element.focus());
         },
         yes() {
             const val = this.isPrompt ? this.input : true;
@@ -320,6 +327,9 @@ function toast(message, url = null) {
 window.llToast = toast;
 
 const pageModules = {
+    accountTransfer: () => import('./components/account-transfer'),
+    publicLinkHandoff: () => import('./components/public-link-handoff'),
+    sharedOwnership: () => import('./components/shared-ownership'),
     vaultGallery: () => import('./components/gallery'),
     vaultFiles: () => import('./components/files'),
     calendar: () => import('./components/calendar'),
@@ -373,8 +383,17 @@ Alpine.data('tagSelect', tagSelect);
 
 Alpine.data('companySettings', companySettings);
 Alpine.store('privateAvatar', privateAvatar());
+Alpine.data('accountAvatar', accountAvatar);
 
 Alpine.data('notificationBell', notificationBell);
+Alpine.data('syncSummary', () => ({
+    disconnected: !navigator.onLine,
+    sync: Object.create(null),
+    get failed() { return Object.values(this.sync).includes('failed'); },
+    get pending() { return Object.values(this.sync).includes('pending'); },
+    updateSync({ scope, status }) { this.sync[scope] = status; },
+}));
+Alpine.data('vaultPanel', vaultPanel);
 
 /**
  * Mail archive settings (accounts + sync status only): IMAP account CRUD,
@@ -401,14 +420,12 @@ Alpine.data('notificationBell', notificationBell);
  * comes from the URL fragment and unwraps each blob's per-file key from the
  * sealed manifest. No key or plaintext ever goes to the server.
  */
-Alpine.data('publicShare', publicShare);
 
 /**
  * Public file/folder share viewer (/s/{token}). Like publicShare but lists files
  * (a single file or a folder subtree) with preview + download; the share key from
  * the fragment unwraps each blob's per-file key. No key/plaintext hits the server.
  */
-Alpine.data('fileShare', fileShare);
 
 
 /* ---- Zero-knowledge file browser (manifest model) ----

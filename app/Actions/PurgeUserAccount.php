@@ -19,6 +19,13 @@ class PurgeUserAccount
 {
     public function handle(User $user): void
     {
+        // Mark erasure before removing any bytes. Ownership handoffs lock this
+        // row and refuse to transfer data while either account is being erased.
+        DB::transaction(function () use ($user): void {
+            $locked = User::query()->whereKey($user->getKey())->lockForUpdate()->firstOrFail();
+            $locked->forceFill(['purge_started_at' => now()])->saveOrFail();
+        });
+
         // Contributors delete IRREVERSIBLE disk bytes alongside their ledger rows.
         // They must NOT run inside a database transaction: a rollback (deadlock /
         // lock-timeout / a later cascade error) would restore the ledger rows while

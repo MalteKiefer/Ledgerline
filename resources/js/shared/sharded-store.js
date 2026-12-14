@@ -116,17 +116,69 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
 
         newId() { return _newId(); },
 
+        assertTransferData(data) {
+            const names = [recordKey, ...collections.map(collection => collection.key)];
+            if (!data || data.v !== 3 || names.some(name => !Array.isArray(data[name]))
+                || Object.keys(data).some(name => name !== 'v' && !names.includes(name))) {
+                throw new Error('Unsupported collection in portable store');
+            }
+        },
+
+        _assertTransferPointers(root) {
+            const fields = new Set(['v', 'suite', 'shardBits', 'shards', 'caps']);
+            for (const { rootRef, rootKey, rootHash } of collections) {
+                fields.add(rootRef);
+                fields.add(rootKey);
+                fields.add(rootHash);
+                if (Boolean(root[rootRef]) !== Boolean(root[rootKey]) || root[rootHash] && !root[rootRef]) {
+                    throw new Error('A sealed collection has incomplete pointers');
+                }
+            }
+            if (Object.keys(root).some(field => !fields.has(field)) || root.caps && Object.keys(root.caps).length
+                || root.shards.some(shard => !shard || !shard.ref || !shard.key
+                    || Object.keys(shard).some(field => !['bucket', 'ref', 'key', 'hash', 'count'].includes(field)))) {
+                throw new Error('Unsupported pointer or capability in sealed store');
+            }
+        },
+
+        // Account transfer uses detached instances so reading history or
+        // staging destination shards cannot mutate a live page's manifest.
+        async readTransferRoot(snapshot) {
+            const detached = makeShardedStore({ prefix, recordKey, collections });
+            const state = await detached._fetchServerState(snapshot, root => detached._assertTransferPointers(root));
+            if (detached.degraded) throw new Error('The saved snapshot contains unavailable shards');
+            return state.data;
+        },
+
+        async prepareTransferRoot(data, guard, stageBlob) {
+            this.assertTransferData(data);
+            const detached = makeShardedStore({ prefix, recordKey, collections });
+            detached._sealBlob = async bytes => {
+                guard();
+                const enc = window.Vault.encryptContent(bytes, { name: 'shard.enc', mime: 'application/octet-stream' });
+                const ref = await stageBlob(prefix.slice(1), await padBlob(enc.blob));
+                return { ref, key: enc.encFileKey };
+            };
+            const root = await detached._buildRoot(data);
+            guard();
+            return {
+                ciphertext: window.Vault.sealManifest({ scope: 'shard' + prefix, data: root }),
+                refs: detached.shardRefs(),
+            };
+        },
+
         // Fetch + decrypt the current server root into a plain state object WITHOUT
         // touching this.data — reused by load() and the 409 rebase. Sets the store's
         // shard descriptors + degraded flags (a load-like read). Returns
         // { version, data:{v,recordKey:[],<collections>}, shards, shardBits, collDesc }.
-        async _fetchServerState() {
-            const d = await getJson(prefix + '/store');
+        async _fetchServerState(snapshot = null, verifyRoot = null) {
+            const d = snapshot ?? await getJson(prefix + '/store');
             if (!Number.isSafeInteger(d?.version) || d.version < 0 || (!d.ciphertext && d.version !== 0)) throw new Error('Invalid sealed root response');
             const root = d.ciphertext ? readRoot('shard' + prefix, window.Vault.openManifest(d.ciphertext)) : this._blank();
             const state = { version: d.version ?? 0, data: this._blank(), shards: [], shardBits: 0, collDesc: {} };
             if (!d.ciphertext) return state;
             if (root.v !== 3 || !Array.isArray(root.shards)) throw new Error('Invalid sealed root');
+            if (verifyRoot) verifyRoot(root);
             state.shardBits = root.shardBits ?? 0;
             this.degraded = false;
             this._missingShards = 0;

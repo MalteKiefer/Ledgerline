@@ -22,7 +22,7 @@
             panel.style.maxWidth = Math.max(0, viewportWidth - 16) + 'px';
             panel.style.maxHeight = Math.max(0, viewportHeight - 16) + 'px';
             const { width, height } = panel.getBoundingClientRect();
-            const x = {{ $align === 'left' ? 'trigger.left' : 'trigger.right - width' }};
+            const x = $binding[0] ? trigger.left : trigger.right - width;
             const below = trigger.bottom + 4;
             const maxTop = viewportHeight - height - 8;
             panel.style.inset = 'auto';
@@ -55,7 +55,7 @@
                 });
             });
         }
-     }">
+     }" data-alpine-values="{{ json_encode([$align === 'left'], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
     <x-icon-button x-ref="amTrigger" :name="$icon" tone="gray" size="sm" @click="toggleMenu()" ::aria-expanded="menuOpen"
         @keydown.escape="if (menuOpen) { $event.stopPropagation(); closeMenu(true) }"
         {{ $attributes->only('aria-label') }} />
