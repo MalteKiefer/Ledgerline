@@ -31,6 +31,9 @@ it('refreshes matching ICS UIDs only after approval and within the selected cale
         calendars: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], $store: { confirm: { ask } } });
     const importTitle = title => page.importIcs([new Blob([['BEGIN:VCALENDAR','BEGIN:VEVENT','UID:xyz','DTSTART:20260708T150000Z','SUMMARY:' + title,'END:VEVENT','END:VCALENDAR'].join('\r\n')])]);
     const conflicting = ['first', 'second'].map(title => new Blob([['BEGIN:VCALENDAR','BEGIN:VEVENT','UID:xyz','DTSTART:20260708T150000Z','SUMMARY:' + title,'END:VEVENT','END:VCALENDAR'].join('\r\n')]));
+    const noId = new Blob([['BEGIN:VCALENDAR','BEGIN:VEVENT','DTSTART:20260708T150000Z','SUMMARY:Same','END:VEVENT','END:VCALENDAR'].join('\r\n')]);
+    await page.importIcs([noId, noId]);
+    expect(page.events).toHaveLength(0);
     await page.importIcs(conflicting);
     expect(page.events).toHaveLength(0);
     await importTitle('one');
