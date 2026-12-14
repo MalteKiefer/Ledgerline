@@ -761,7 +761,7 @@ export default (labels = {}) => ({
                 if (!events.length) throw new Error();
                 for (const event of events) {
                     const id = key(event);
-                    if (incoming.has(id) && JSON.stringify(incoming.get(id)) !== JSON.stringify(event)) {
+                    if (incoming.has(id) && (!event.uid || JSON.stringify(incoming.get(id)) !== JSON.stringify(event))) {
                         window.llToast?.(this.labels.ambiguousEvents);
                         return;
                     }
