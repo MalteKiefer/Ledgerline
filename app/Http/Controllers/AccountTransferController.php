@@ -351,8 +351,7 @@ final class AccountTransferController extends Controller
     {
         abort_if(ModuleStore::query()->where('user_id', $owner)->exists()
             || StoreHistory::query()->where('user_id', $owner)->exists()
-            || MailMessage::query()->where('user_id', $owner)->exists()
-            || SharedVault::query()->where('owner_id', $owner)->exists(), 409);
+            || MailMessage::query()->where('user_id', $owner)->exists(), 409);
         foreach (self::SHARDED as $model) {
             abort_if($model::query()->where('user_id', $owner)->exists(), 409);
         }

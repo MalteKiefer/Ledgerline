@@ -53,6 +53,7 @@ use App\Http\Controllers\Settings\UsersController as SettingsUsersController;
 use App\Http\Controllers\SharedFolderBlobController;
 use App\Http\Controllers\SharedVaultController;
 use App\Http\Controllers\SharedVaultMemberController;
+use App\Http\Controllers\SharedVaultOwnershipController;
 use App\Http\Controllers\SharedVaultStoreController;
 use App\Http\Controllers\ThemeController;
 use App\Http\Controllers\TwoFactorDirectoryController;
@@ -138,6 +139,12 @@ Route::middleware('auth')->group(function (): void {
         ->middleware('throttle:3000,1,account-transfer-stage:')->name('account.transfer.stage');
     Route::get('/account/transfer/{run}/objects/{blob}', [AccountTransferController::class, 'staged'])
         ->whereUuid(['run', 'blob'])->middleware('throttle:3000,1,account-transfer-read:')->name('account.transfer.staged');
+    Route::get('/account/shared-ownership', [SharedVaultOwnershipController::class, 'index'])
+        ->middleware('throttle:30,1,shared-ownership-index:')->name('account.shared-ownership.index');
+    Route::post('/account/shared-ownership/vault/{vault}', [SharedVaultOwnershipController::class, 'offer'])
+        ->middleware(['throttle:12,1,shared-ownership-change:', RequireCurrentPassword::class])->name('account.shared-ownership.offer');
+    Route::post('/account/shared-ownership/offer/{offer}', [SharedVaultOwnershipController::class, 'accept'])
+        ->whereUuid('offer')->middleware(['throttle:12,1,shared-ownership-change:', RequireCurrentPassword::class])->name('account.shared-ownership.accept');
     Route::delete('/account/other-devices', [AccountController::class, 'revokeOtherDevices'])->middleware('throttle:5,1,device-loss:')->name('account.devices.revoke-others');
     Route::delete('/account/sessions/{id}', [AccountController::class, 'revokeSession'])->name('account.sessions.revoke');
     Route::delete('/account', [AccountController::class, 'destroy'])->middleware(['throttle:10,1,account-delete:', RequireCurrentPassword::class])->name('account.destroy');

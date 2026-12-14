@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Offer and accept the ownership of a shared space from the account transfer
+  page. Keep existing collaborator grants, invitations and ciphertext in place.
+
 * Exclude temporary account transfer leases from database backup artifacts.
 * Reclaim expired transfer objects in bounded batches that can resume after
   an object storage failure.

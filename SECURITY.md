@@ -163,6 +163,17 @@ staged transfer objects, active runs and cached receipts. Published roots,
 owned blobs and retained versions remain part of the backup. Start a new import
 from the encrypted archive after recovering an interrupted transfer.
 
+Shared spaces can change ownership in place on the same instance. The
+destination first accepts a manager invitation with its own hybrid identity
+wrap. Both parties confirm their current account password and verify the
+space with their unlocked vaults. The server requires the active manager role,
+the registered recipient fingerprint and the same store version and wrapped key
+at acceptance. An offer expires after 30 minutes. The transfer preserves the
+space, ciphertext, other member grants and pending invitations, and charges
+shared folder bytes to the new owner. The prior owner loses membership. It is
+possible for prior authorized readers to retain earlier material and knowledge
+of its key. Grants from third-party owners remain controlled by those issuers.
+
 An account archive excludes Ledgerline sign-in credentials and device or
 integration authorizations. Reissue grants and public links using the new
 account. An owned shared space blocks export. Keep the source account to retain

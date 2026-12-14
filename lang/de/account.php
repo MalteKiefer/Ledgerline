@@ -169,4 +169,17 @@ return [
     'public_link_copying' => 'Verschlüsselte Objekte werden kopiert. Noch :count.',
     'public_link_failed' => 'Der Link konnte nicht übertragen werden. Eine begonnene Übertragung lässt sich aus dem Angebot fortsetzen.',
     'public_link_recipient_unavailable' => 'Das Zielkonto ist nicht verfügbar.',
+
+    'ownership_heading' => 'Geteilte Bereiche übertragen',
+    'ownership_description' => 'Lade das Zielkonto als Manager in den Bereich ein und nimm die Einladung dort an. Sobald beide Konten hier bestätigen, gehört derselbe Bereich dem Zielkonto. Andere Mitglieder und offene Einladungen behalten ihren Zugang. Das bisherige Eigentümerkonto verliert seinen Zugang.',
+    'ownership_send' => 'Eigentum anbieten',
+    'ownership_receive' => 'Eigentum übernehmen',
+    'ownership_empty_send' => 'Es gibt noch keine aktiven Manager für eine Übertragung.',
+    'ownership_empty_receive' => 'Keine offenen Angebote zur Übertragung.',
+    'ownership_offer' => 'Übertragung anbieten',
+    'ownership_accept' => 'Eigentum übernehmen',
+    'ownership_offered' => 'Das Angebot wurde gesendet. Das Zielkonto kann es 30 Minuten lang annehmen.',
+    'ownership_accepted' => 'Eigentum übertragen.',
+    'ownership_unlock' => 'Entsperre deinen Tresor, um den geteilten Bereich zu prüfen.',
+    'ownership_failed' => 'Die Übertragung konnte nicht geprüft oder abgeschlossen werden. Lade die Seite vor einem erneuten Versuch neu.',
 ];

@@ -3,6 +3,7 @@
 use App\Jobs\CloudHeartbeat;
 use App\Jobs\VerifyBackups;
 use App\Models\PublicShare;
+use App\Models\SharedVaultOwnershipOffer;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -79,3 +80,5 @@ Schedule::job(VerifyBackups::class)->name('backups:verify')->dailyAt('04:30')->o
 Schedule::call(function (): void {
     PublicShare::whereNotNull('expires_at')->where('expires_at', '<', now())->delete();
 })->hourly()->name('prune-expired-shares')->onOneServer()->withoutOverlapping();
+
+Schedule::command('model:prune', ['--model' => SharedVaultOwnershipOffer::class])->hourly();

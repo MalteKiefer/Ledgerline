@@ -169,4 +169,17 @@ return [
     'public_link_copying' => 'Copying encrypted objects. :count remaining.',
     'public_link_failed' => 'The link could not be transferred. A pending transfer can be resumed from its offer.',
     'public_link_recipient_unavailable' => 'The receiving account is unavailable.',
+
+    'ownership_heading' => 'Transfer shared spaces',
+    'ownership_description' => 'Invite the destination account as a manager in the space and accept the invitation there. After both accounts confirm here, the destination owns the same space. Other members and pending invitations keep their access. The old owner loses access.',
+    'ownership_send' => 'Offer ownership',
+    'ownership_receive' => 'Receive ownership',
+    'ownership_empty_send' => 'No active managers can receive a space yet.',
+    'ownership_empty_receive' => 'No pending ownership offers.',
+    'ownership_offer' => 'Send ownership offer',
+    'ownership_accept' => 'Accept ownership',
+    'ownership_offered' => 'Ownership offer sent. The destination has 30 minutes to accept.',
+    'ownership_accepted' => 'Ownership transferred.',
+    'ownership_unlock' => 'Unlock your vault to verify the shared space.',
+    'ownership_failed' => 'The transfer could not be verified or completed. Reload the page before trying again.',
 ];

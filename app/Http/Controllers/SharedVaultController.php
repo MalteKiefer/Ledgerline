@@ -213,6 +213,7 @@ class SharedVaultController extends Controller
                 ->lockForUpdate()
                 ->first();
 
+            $vault->refresh();
             $this->authorize('manage', $vault);
 
             // Verify remove_member_id belongs to this vault (inside the lock to prevent races).
@@ -342,12 +343,13 @@ class SharedVaultController extends Controller
      */
     public function destroy(Request $request, SharedVault $vault): Response
     {
-        $this->authorize('manage', $vault);
-        // Destroying the whole vault is OWNER-only — a co-manager must not be able to
-        // delete the owner's vault (and everyone else's access) out from under them.
-        abort_unless((int) $vault->owner_id === (int) $this->requireUser($request)->id, 403);
-
-        $vault->delete();
+        DB::transaction(function () use ($request, $vault): void {
+            $vault->store()->lockForUpdate()->firstOrFail();
+            $vault->refresh();
+            $this->authorize('manage', $vault);
+            abort_unless((int) $vault->owner_id === (int) $this->requireUser($request)->id, 403);
+            $vault->delete();
+        });
 
         AuditLog::record('vault.shared.deleted', null, ['vault_id' => $vault->id]);
 

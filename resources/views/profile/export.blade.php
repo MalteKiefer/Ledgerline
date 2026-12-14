@@ -63,6 +63,8 @@
             <p role="status" aria-live="polite" class="mt-2 text-sm" x-text="status"></p>
         </section>
 
+        @include('profile._shared-ownership')
+
         <section class="mt-5 ll-card">
             <h2 class="text-lg font-semibold">{{ __('account.transfer_heading') }}</h2>
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ __('account.transfer_device') }}</p>

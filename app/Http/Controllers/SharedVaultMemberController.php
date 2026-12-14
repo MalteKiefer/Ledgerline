@@ -159,6 +159,8 @@ class SharedVaultMemberController extends Controller
             $vault->store()->lockForUpdate()->firstOrFail();
             $this->authorize('manage', $vault);
             $row = $vault->members()->whereKey($member->id)->firstOrFail();
+            $vault->refresh();
+            abort_if((int) $row->user_id === (int) $vault->owner_id, 403);
             $row->role = $newRole;
             $row->save();
         });

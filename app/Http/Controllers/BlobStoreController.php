@@ -272,6 +272,7 @@ abstract class BlobStoreController extends Controller
         // Serialize against the ledger scope's lock so concurrent reconciles from
         // different members of the same shared scope don't race against each other.
         $this->withUserLock($lockId, function () use ($request, $live, $grace, $disk, $prefix, $lockId): void {
+            abort_unless($this->reconcileLockId($request) === $lockId, 409);
             if ($prefix === 'gallery') {
                 $version = GalleryStore::query()->whereKey($lockId)->first(['version'])?->version ?? 0;
                 abort_if((int) $version !== $request->integer('version'), 409, 'Gallery index changed');
@@ -345,6 +346,7 @@ abstract class BlobStoreController extends Controller
         $model = $this->blobModel();
         $size = (int) $request->file('file')->getSize();
         $this->withUserLock($uid, function () use ($model, $request, $id, $size, $uid, $prefix): void {
+            abort_unless($this->ownerId($request) === $uid, 409);
             if ($this->quotaExceeded($uid, $size)) {
                 $this->disk()->delete($prefix.'/'.$id);
                 abort(413, __('files.quota_exceeded'));
@@ -462,6 +464,7 @@ abstract class BlobStoreController extends Controller
         $owner = $this->chunkOwnerId($request);
 
         return $this->withUserLock($owner, function () use ($request, $owner): JsonResponse {
+            abort_unless($this->chunkOwnerId($request) === $owner, 409);
             $s = $this->chunkSession($request);
             $cacheKey = $this->chunkKey($request->string('token')->toString());
             /** @var array<int, array{part: int|string, etag: string}> $input */
@@ -799,7 +802,10 @@ abstract class BlobStoreController extends Controller
         // Owner-scope the lookup and always answer identically (idempotent), so a
         // foreign or missing blob is indistinguishable — no 403-vs-200 ownership
         // oracle, mirroring raw()'s uniform-404 pattern.
-        return $this->withUserLock($this->reconcileLockId($request), function () use ($request, $blob): JsonResponse {
+        $owner = $this->reconcileLockId($request);
+
+        return $this->withUserLock($owner, function () use ($request, $blob, $owner): JsonResponse {
+            abort_unless($this->reconcileLockId($request) === $owner, 409);
             $row = $this->reclaimableLedger($request)->where('blob', $blob)->first();
             if ($row === null) {
                 $retained = $this->scopeLedger($request)->where('blob', $blob)->exists();
