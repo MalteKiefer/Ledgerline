@@ -62,7 +62,10 @@ final class SecurityHeaders
         // Encrypted blob responses already carry a stricter sandbox policy.
         $hot = app()->environment('local') && Vite::isRunningHot();
         if (! $hot && ! $response->headers->has('Content-Security-Policy')) {
-            $appShell = $html && $response->isSuccessful() ? $request->attributes->get('ledgerline.app-shell') : null;
+            $shell = $request->attributes->get('ledgerline.app-shell');
+            $appShell = $html && $response->isSuccessful() && is_string($shell) && in_array($shell, ['classic', 'strict'], true)
+                ? $shell
+                : null;
             $publicShare = $html && $response->isSuccessful() && $request->routeIs('public.share.show');
             $response->headers->set(
                 'Content-Security-Policy',
