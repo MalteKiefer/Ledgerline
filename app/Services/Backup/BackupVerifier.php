@@ -153,15 +153,21 @@ final class BackupVerifier
     }
 
     /**
-     * @return array{ok: bool, message: string}
+     * @param  (callable(): void)|null  $checkCancel
+     * @return array{ok: true, message: string}
      */
-    private function verifyMirror(Filesystem $fs, string $prefix, ?string $digest): array
+    public function verifyMirror(Filesystem $fs, string $prefix, ?string $digest, ?callable $checkCancel = null): array
     {
         if ($digest === null) {
             throw new BackupFailure('No mirror inventory. Run a fresh backup before verification.');
         }
         $objects = new BackupIndex;
+        $nextCheck = time() + 2;
         foreach ($fs->listContents(rtrim($prefix, '/'), true) as $item) {
+            if ($checkCancel !== null && time() >= $nextCheck) {
+                $checkCancel();
+                $nextCheck = time() + 2;
+            }
             if ($item instanceof FileAttributes && str_starts_with($item->path(), $prefix)) {
                 $objects->add(substr($item->path(), strlen($prefix)), $item->fileSize() ?? $fs->fileSize($item->path()));
             }
@@ -176,6 +182,10 @@ final class BackupVerifier
             }
             hash_update($hash, $header);
             while (($line = fgets($stream, 1024)) !== false) {
+                if ($checkCancel !== null && time() >= $nextCheck) {
+                    $checkCancel();
+                    $nextCheck = time() + 2;
+                }
                 hash_update($hash, $line);
                 $entry = json_decode($line, true, 4, JSON_THROW_ON_ERROR);
                 if (! is_array($entry) || ! is_string($entry[0] ?? null) || ! is_int($entry[1] ?? null)

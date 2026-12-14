@@ -17,6 +17,7 @@ use App\Support\BlobRegistry;
 use App\Support\BlobStore;
 use App\Support\Bytes;
 use Carbon\Carbon;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Str;
 use League\Flysystem\FileAttributes;
@@ -60,14 +61,19 @@ final class BackupManager
         $batch = (string) Str::uuid();
         $failure = null;
         $runs = [];
+        $snapshot = new BackupSnapshot;
         $deferred = ($job->mode ?? 'mirror') === 'mirror' ? new BackupIndex : null;
         foreach (BackupJob::SOURCES as $source) {
-            $last = $this->runSource($job, $source, $batch, $deferred);
+            $last = $this->runSource($job, $source, $batch, $deferred, $snapshot);
             $runs[$source] = $last;
             if ($last->status === 'cancelled') {
                 return $last;
             }
             if ($last->status === 'failed') {
+                if ($source === 'database') {
+                    // Without the database artifact there is no restorable batch.
+                    return $last;
+                }
                 $failure ??= $last;
             }
         }
@@ -76,18 +82,8 @@ final class BackupManager
             return $failure;
         }
 
-        // A partial batch must never advance retention. Check all replacements
-        // before removing anything, including the database part of a mirror.
-        $verifier = app(BackupVerifier::class);
-        foreach ($runs as $run) {
-            $result = $verifier->verify($run, $job->effectivePassphrase());
-            if (! $result['ok']) {
-                $run->update(['status' => 'failed', 'message' => $result['message']]);
-                $this->notifier->notify($job, false, $result['message']);
-
-                return $run;
-            }
-        }
+        // A partial batch must never advance retention. Each source is
+        // read back and checked before it is marked successful.
         try {
             $this->pruneBatch($job, $runs, $deferred);
         } catch (\Throwable) {
@@ -145,7 +141,7 @@ final class BackupManager
     }
 
     /** Run one concrete source end to end (creates + returns its own BackupRun; never throws). */
-    private function runSource(BackupJob $job, string $source, ?string $batch = null, ?BackupIndex $deferred = null): BackupRun
+    private function runSource(BackupJob $job, string $source, ?string $batch = null, ?BackupIndex $deferred = null, ?BackupSnapshot $snapshot = null): BackupRun
     {
         $run = $job->runs()->create(['source' => $source, 'batch_id' => $batch, 'status' => 'running', 'started_at' => Carbon::now()]);
         // Stop at the next checkpoint if the operator requested cancellation
@@ -176,8 +172,10 @@ final class BackupManager
         $archiveHash = null;
         $uploadedArchive = null;
         $fs = null;
+        $verification = [];
 
         try {
+            $snapshotInventory = $source !== 'database' ? $snapshot?->inventory($source) : null;
             $step(sprintf('Backup #%d started (source: %s).', $job->id, $source));
             // Unencrypted backups are allowed (operator opt-out, Security-Register) —
             // for a database source that means the non-ZK rows + wrapped vault keys
@@ -230,23 +228,28 @@ final class BackupManager
                 $needFull = $state === null || $reconcileHours === 0
                     || Carbon::parse($state['full'])->lt(Carbon::now()->subHours($reconcileHours));
                 // Bound the cursor before listing. Writes racing this run must be retried.
-                $cursor = $ledger::query()->max('created_at');
+                $cursor = $snapshotInventory !== null ? $snapshotInventory['cursor'] : $ledger::query()->max('created_at');
 
                 // Capture the exact keys and sizes. An inventory is necessary because
                 // unrelated, stale objects can mask omissions in a total-byte check.
-                $inventory = new BackupIndex;
-                $bytes = 0;
-                foreach ($ledger::query()->select('blob', 'size')->toBase()->lazyById(1000, 'blob') as $offset => $row) {
-                    if ($offset % 1000 === 0) {
-                        $checkCancel();
+                if ($snapshotInventory !== null) {
+                    $inventory = $snapshotInventory['files'];
+                    $bytes = $snapshotInventory['bytes'];
+                } else {
+                    $inventory = new BackupIndex;
+                    $bytes = 0;
+                    foreach ($ledger::query()->select('blob', 'size')->toBase()->lazyById(1000, 'blob') as $offset => $row) {
+                        if ($offset % 1000 === 0) {
+                            $checkCancel();
+                        }
+                        if (! is_string($row->blob)) {
+                            throw new BackupFailure('Invalid blob ledger entry.');
+                        }
+                        $path = $diskPrefix.'/'.$row->blob;
+                        $size = is_numeric($row->size) ? (int) $row->size : BlobStore::disk()->size($path);
+                        $inventory->add($path, $size);
+                        $bytes += $size;
                     }
-                    if (! is_string($row->blob)) {
-                        throw new BackupFailure('Invalid blob ledger entry.');
-                    }
-                    $path = $diskPrefix.'/'.$row->blob;
-                    $size = is_numeric($row->size) ? (int) $row->size : BlobStore::disk()->size($path);
-                    $inventory->add($path, $size);
-                    $bytes += $size;
                 }
                 $hash = hash_init('sha256');
                 foreach ($inventory->inventory() as $line) {
@@ -257,7 +260,7 @@ final class BackupManager
 
                 if ($needFull) {
                     $step('Full reconcile of '.$source.'…');
-                    $r = $this->mirror->mirror($fs, $diskPrefix, $prefix, $step, $checkCancel, $this->checkedFiles($sourceObj), $deferred);
+                    $r = $this->mirror->mirror($fs, $diskPrefix, $prefix, $step, $checkCancel, $this->checkedFiles($sourceObj, $snapshotInventory['files'] ?? null), $deferred);
                     $full = Carbon::now()->toIso8601String();
                     $summary = sprintf('%s (%s, %d uploaded, %d stale, full reconcile)', $source, Bytes::format($bytes), $r['uploaded'], $r['removed']);
                 } else {
@@ -265,11 +268,17 @@ final class BackupManager
                     // Gallery and contacts round to the hour. Recheck that whole
                     // boundary when membership changes, but skip remote HEAD calls
                     // entirely for a byte-for-byte identical inventory.
-                    $newBlobs = $changed ? $ledger::query()
-                        ->select('blob')
-                        ->when($since !== null, fn ($q) => $q->where('created_at', '>=', $since))
-                        ->toBase()->lazyById(1000, 'blob')
-                        ->map(static fn (object $row): string => is_string($row->blob) ? $row->blob : '') : [];
+                    $newBlobs = [];
+                    if ($changed && $snapshotInventory !== null) {
+                        $newBlobs = $since === null
+                            ? $snapshotInventory['files']->paths($diskPrefix.'/')
+                            : $snapshotInventory['delta']->paths();
+                    } elseif ($changed) {
+                        $newBlobs = $ledger::query()->select('blob')
+                            ->when($since !== null, fn ($q) => $q->where('created_at', '>=', $since))
+                            ->toBase()->lazyById(1000, 'blob')
+                            ->map(static fn (object $row): string => is_string($row->blob) ? $row->blob : '');
+                    }
                     $r = $this->mirror->delta($fs, $diskPrefix, $prefix, $newBlobs, $step, $checkCancel);
                     if ($r['missing'] > 0) {
                         throw new BackupFailure('Mirror incomplete: could not read '.$r['missing'].' ledger object(s).');
@@ -292,50 +301,65 @@ final class BackupManager
                     }
                 }
                 $checkpoints[$source] = ['inventory' => $archiveHash, 'target' => $target, 'full' => $full, 'cursor' => is_string($cursor) ? $cursor : null];
+                if ($batch !== null) {
+                    $verified = app(BackupVerifier::class)->verifyMirror($fs, $filename, $archiveHash, $checkCancel);
+                    $step($verified['message']);
+                    $verification = $this->verificationMetadata($verified['message']);
+                }
                 $job->forceFill(['mirror_checkpoints' => $checkpoints])->save();
             } else {
                 $step('Building '.$source.' archive…');
-                $artifact = $sourceObj instanceof DiskArchiveSource && $sourceObj instanceof MirrorableSource
-                    ? $sourceObj->build($this->checkedFiles($sourceObj))
-                    : $sourceObj->build();
-                $chunks = $artifact->chunks();
-                $extension = $artifact->extension;
-                if ($job->encrypt) {
-                    $passphrase = $job->effectivePassphrase();
-                    if ($passphrase === null) {
-                        throw new BackupFailure('Encryption is enabled but no passphrase is set.');
+                $base = $prefix.'/'.Carbon::now()->format('Y-m-d_His').'-'.sprintf('%020d', $run->id);
+                $upload = function (BackupArtifact $artifact) use ($job, $fs, $base, $step, $checkCancel, &$uploadedArchive): array {
+                    $chunks = $artifact->chunks();
+                    $filename = $base.'.'.$artifact->extension;
+                    if ($job->encrypt) {
+                        $passphrase = $job->effectivePassphrase();
+                        if ($passphrase === null) {
+                            throw new BackupFailure('Encryption is enabled but no passphrase is set.');
+                        }
+                        $chunks = $this->cipher->encrypt($chunks, $passphrase);
+                        $filename .= '.enc';
                     }
-                    $chunks = $this->cipher->encrypt($chunks, $passphrase);
-                    $extension .= '.enc';
-                }
 
-                $filename = $prefix.'/'.Carbon::now()->format('Y-m-d_His').'-'.sprintf('%020d', $run->id).'.'.$extension;
-                $step('Streaming archive to destination…');
-                [$bytes, $archiveHash] = ArchiveUpload::send($fs, $filename, $chunks, $checkCancel);
-                $uploadedArchive = $filename;
-                $step('Upload complete.');
+                    $step('Streaming archive to destination…');
+                    [$bytes, $hash] = ArchiveUpload::send($fs, $filename, $chunks, $checkCancel);
+                    $uploadedArchive = $filename;
+
+                    return [$filename, $bytes, $hash];
+                };
+                if ($sourceObj instanceof DatabaseSource && $snapshot !== null) {
+                    [$filename, $bytes, $archiveHash] = $sourceObj->withSnapshot(
+                        function (ConnectionInterface $connection, BackupArtifact $dump) use ($snapshot, $job, $checkCancel, $upload): array {
+                            $snapshot->capture($connection, $job, $checkCancel);
+
+                            return $upload($dump);
+                        }
+                    );
+                } else {
+                    $artifact = $sourceObj instanceof DiskArchiveSource && $sourceObj instanceof MirrorableSource
+                        ? $sourceObj->build($this->checkedFiles($sourceObj, $snapshotInventory['files'] ?? null))
+                        : $sourceObj->build();
+                    [$filename, $bytes, $archiveHash] = $upload($artifact);
+                }
+                $step('Verifying the uploaded archive before retention…');
+                try {
+                    $verified = app(BackupVerifier::class)->verifyArchive($fs, $filename, $archiveHash, $job->effectivePassphrase(), $checkCancel);
+                } catch (BackupCancelled $e) {
+                    throw $e;
+                } catch (\Throwable $e) {
+                    try {
+                        $fs->delete($filename);
+                    } catch (\Throwable) {
+                        // Preserve the original failure.
+                    }
+                    $run->update(['verified_at' => Carbon::now(), 'verify_status' => 'failed']);
+                    throw $e;
+                }
+                $step($verified['message']);
+                $verification = $this->verificationMetadata($verified['message']);
 
                 if ($batch === null) {
-                    $step('Verifying the uploaded archive before retention…');
-                    try {
-                        $verified = app(BackupVerifier::class)->verifyArchive($fs, $filename, $archiveHash, $job->effectivePassphrase(), $checkCancel);
-                    } catch (BackupCancelled $e) {
-                        throw $e;
-                    } catch (\Throwable $e) {
-                        try {
-                            $fs->delete($filename);
-                        } catch (\Throwable) {
-                            // Preserve the original failure.
-                        }
-                        $run->update(['verified_at' => Carbon::now(), 'verify_status' => 'failed']);
-                        throw $e;
-                    }
-                    $step($verified['message']);
-                    $run->update([
-                        'verified_at' => Carbon::now(),
-                        'verify_status' => 'ok',
-                        'verify_message' => $verified['message'],
-                    ]);
                     $deleted = $this->prune($fs, $prefix, $job->retention, $filename);
                     $log[] = Carbon::now()->format('H:i:s').'  Retention: removed '.$deleted.' old version(s).';
                 }
@@ -353,7 +377,7 @@ final class BackupManager
                 'filename' => $filename,
                 'archive_sha256' => $archiveHash,
                 'log' => implode("\n", $log),
-            ]);
+            ] + $verification);
             if ($batch === null) {
                 $this->notifier->notify($job, true, $summary);
             }
@@ -380,11 +404,17 @@ final class BackupManager
         return $run->refresh();
     }
 
+    /** @return array{verified_at: Carbon, verify_status: string, verify_message: string} */
+    private function verificationMetadata(string $message): array
+    {
+        return ['verified_at' => Carbon::now(), 'verify_status' => 'ok', 'verify_message' => $message];
+    }
+
     /**
      * Refuse to prune a working backup if the source disk is empty or incomplete.
      * Pass this same listing to the writer so a second scan cannot hide a missing blob.
      */
-    private function checkedFiles(MirrorableSource $source): BackupIndex
+    private function checkedFiles(MirrorableSource $source, ?BackupIndex $expected = null): BackupIndex
     {
         $prefix = $source->diskPrefix();
         $disk = BlobStore::disk();
@@ -401,21 +431,36 @@ final class BackupManager
                 $files->add($file, $disk->size($file));
             }
         }
+        if ($expected !== null) {
+            foreach ($expected as $path => $size) {
+                $this->checkFile($prefix, $files->size($path), $size);
+            }
+
+            return $expected;
+        }
+
         $ledger = $source->ledgerModel();
         // Page by the unique blob key. PDO may buffer an entire cursor, and
         // integrity checks only need two scalar fields, not hydrated models.
         foreach ($ledger::query()->select('blob', 'size')->toBase()->lazyById(1000, 'blob') as $row) {
-            $blob = $row->blob;
-            if (! is_string($blob) || ($actual = $files->size($prefix.'/'.$blob)) === null) {
-                throw new BackupFailure('Incomplete '.$prefix.' source: a registered blob is missing.');
-            }
-            $size = $row->size;
-            if (is_numeric($size) && $actual !== (int) $size) {
-                throw new BackupFailure('Incomplete '.$prefix.' source: a registered blob has the wrong size.');
-            }
+            $this->checkFile(
+                $prefix,
+                is_string($row->blob) ? $files->size($prefix.'/'.$row->blob) : null,
+                is_numeric($row->size) ? (int) $row->size : null
+            );
         }
 
         return $files;
+    }
+
+    private function checkFile(string $prefix, ?int $actual, ?int $expected): void
+    {
+        if ($actual === null) {
+            throw new BackupFailure('Incomplete '.$prefix.' source: a registered blob is missing.');
+        }
+        if ($expected !== null && $actual !== $expected) {
+            throw new BackupFailure('Incomplete '.$prefix.' source: a registered blob has the wrong size.');
+        }
     }
 
     private function source(string $source): BackupSource

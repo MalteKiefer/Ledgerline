@@ -26,6 +26,13 @@ of the original key.
 
 ## Recovery
 
+A complete backup uses the same database snapshot for the dump and its
+expected object inventory. PostgreSQL exports the snapshot to pg_dump.
+SQLite uses a transactionally consistent temporary image. A blob deleted
+before the worker can copy it fails the generation if no valid mirrored
+copy is available. The worker leaves the prior generation in place.
+Single-source archives are also read back and verified before retention.
+
 Backup workers need pdo_sqlite and writable temporary space for disposable
 object metadata. Record approved recovery time and maximum tolerable loss
 before the exercise. In isolation, time a scheduled encrypted archive of all

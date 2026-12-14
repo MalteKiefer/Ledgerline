@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Use the database dump snapshot for every object inventory in a complete
+  backup. Keep the prior generation when an expected object cannot be copied.
+  Verify each source before recording its success.
+
 * Read back and verify a single-source archive before deleting older backups.
 
 * Use the current PHPUnit option to keep isolated restore runs out of test history.

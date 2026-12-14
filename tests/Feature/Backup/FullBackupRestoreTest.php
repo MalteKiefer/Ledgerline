@@ -15,6 +15,8 @@ use App\Support\BlobRegistry;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use League\Flysystem\Filesystem;
+use League\Flysystem\Local\LocalFilesystemAdapter;
 use PDO;
 use PharData;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -25,6 +27,66 @@ class FullBackupRestoreTest extends TestCase
     public static function modes(): array
     {
         return [['mirror'], ['archive']];
+    }
+
+    #[DataProvider('modes')]
+    public function test_deletion_after_dump_does_not_displace_a_complete_generation(string $mode): void
+    {
+        $database = Storage::fake('backup-database')->path('source.sqlite');
+        touch($database);
+        config([
+            'database.default' => 'backup_fixture',
+            'database.connections.backup_fixture' => ['driver' => 'sqlite', 'database' => $database],
+            'files.disk' => 'files',
+        ]);
+        $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+        $files = Storage::fake('files');
+        $remote = Storage::fake('backup-remote');
+        $fs = new class(new LocalFilesystemAdapter($remote->path(''))) extends Filesystem
+        {
+            public ?\Closure $afterDump = null;
+
+            public function writeStream(string $location, $contents, array $config = []): void
+            {
+                parent::writeStream($location, $contents, $config);
+                if ($this->afterDump !== null && str_ends_with($location, '.sqlite.gz')) {
+                    ($this->afterDump)();
+                    $this->afterDump = null;
+                }
+            }
+        };
+        $this->partialMock(BackupDestinationFactory::class)->shouldReceive('make')->andReturn($fs);
+
+        $user = User::factory()->create();
+        $destination = BackupDestination::create(['name' => 'Local', 'driver' => 's3', 'config' => []]);
+        $job = BackupJob::create([
+            'name' => 'Complete', 'source' => 'all', 'mode' => $mode,
+            'backup_destination_id' => $destination->id, 'cron' => '0 3 * * *',
+            'retention' => 1, 'encrypt' => false, 'notify_channels' => [],
+        ]);
+
+        $manager = app(BackupManager::class);
+        $previous = $manager->run($job->refresh());
+        $this->assertSame('success', $previous->status);
+        $previousDumps = $remote->files('complete-'.$job->id.'/sources/database');
+
+        $id = (string) Str::uuid();
+        $key = 'gallery/'.$id;
+        $files->put($key, 'another gallery upload');
+        $blob = BlobRegistry::model('gallery')::create(['blob' => $id, 'user_id' => $user->id, 'size' => $files->size($key)]);
+        $fs->afterDump = static function () use ($files, $key, $blob): void {
+            $files->delete($key);
+            $blob->delete();
+        };
+
+        $attempt = $manager->run($job->refresh());
+        $this->assertSame('failed', $attempt->status, (string) $attempt->log);
+        $this->assertSame('gallery', $attempt->source);
+        $this->assertSame([$previous->batch_id], $job->refresh()->completeBatchIds(5));
+        foreach ($previousDumps as $dump) {
+            $this->assertTrue($remote->exists($dump));
+        }
+        DB::disconnect('backup_fixture');
     }
 
     #[DataProvider('modes')]
