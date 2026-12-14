@@ -22,7 +22,10 @@ use App\Models\User;
 use App\Services\Backup\ArchiveCipher;
 use App\Services\Backup\BackupDestinationFactory;
 use App\Services\Backup\BackupManager;
+use App\Services\Ops\SystemStatus;
 use App\Support\BlobRegistry;
+use App\Support\BlobWriteLock;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -98,6 +101,23 @@ final class EncryptedPostgresRestoreTest extends TestCase
             }
             $expected[$name] = $record['digest'];
         }
+        $sizes = app(SystemStatus::class)->snapshot()['storage'];
+        foreach ($refs as $name => $blob) {
+            $this->assertSame($files->size(BlobRegistry::prefix($name).'/'.$blob), $sizes[$name]);
+        }
+        $this->assertSame($sizes['total'], array_sum(array_diff_key($sizes, ['total' => true])));
+
+        // A second worker must still be excluded once the cache lease is gone.
+        config(['database.connections.competitor' => config('database.connections.pgsql')]);
+        $peer = DB::connection('competitor');
+        $key = 'gallery-write:'.$user->id;
+        $probe = static fn () => $peer->scalar('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))', [$key]);
+        BlobWriteLock::run('gallery', $user->id, function () use ($key, $probe): void {
+            Cache::lock($key)->forceRelease();
+            $this->assertFalse($probe());
+        });
+        $this->assertTrue($probe());
+        DB::disconnect('competitor');
         foreach ($modules as $module) {
             $this->putJson(route('module-store.save', $module), [
                 'version' => 0, 'ciphertext' => $seed['modules'][$module]['root'],
@@ -134,6 +154,16 @@ final class EncryptedPostgresRestoreTest extends TestCase
         $this->assertEqualsCanonicalizing(['database', ...array_keys($refs)], $runs->pluck('source')->all());
         $this->assertCount(1, $runs->pluck('batch_id')->filter()->unique());
         $this->artisan('backups:verify', ['--require-full' => true])->assertSuccessful();
+        // Advance the live dataset and restore the oldest promised generation,
+        // including an object no longer present in the new generation.
+        $oldKey = 'files/'.$refs['files'];
+        FilesStore::where('user_id', $user->id)->delete();
+        $files->delete($oldKey);
+        BlobRegistry::model('files')::where('blob', $refs['files'])->delete();
+        $newest = app(BackupManager::class)->run($job->refresh());
+        $this->assertSame('success', $newest->status, (string) $newest->log);
+        $this->assertCount(2, $job->completeBatchIds(2));
+        $this->assertFalse($files->exists($oldKey));
         DB::disconnect();
         $restored = Storage::fake('restored');
         $archives = Storage::fake('archives');

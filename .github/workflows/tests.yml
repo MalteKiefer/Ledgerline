@@ -42,7 +42,23 @@ jobs:
       - run: node tests/js/vault-crypto.mjs
       - run: npm run build
       - run: npm run build:ext
-      - run: composer test
+      - name: Check that Compose and Docker use the same PHP image
+        run: |
+          test "$(sed -n 's/^ARG PHP_BASE=//p' Dockerfile)" = "$(sed -n 's/^ *PHP_BASE: //p' docker-compose.yml)"
+      - name: Run tests and fail on new warnings
+        run: |
+          touch .env.testing
+          set -o pipefail
+          result=0
+          composer test -- --fail-on-warning --display-warnings --no-ansi 2>&1 | tee "$RUNNER_TEMP/php-tests.log" || result=$?
+          {
+            echo '### PHP test warnings (baseline 0)'
+            echo 'Grouped by message. Any new warning fails this check.'
+            echo '~~~'
+            grep -E '(^|[[:space:]])(WARN|Warning:|PHP Warning:|[0-9]+ warnings?)' "$RUNNER_TEMP/php-tests.log" | sort | uniq -c || true
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
       - run: npm run test:ocr
       - run: npm run test:clip
       - name: Check encrypted gallery and document processing in Chrome

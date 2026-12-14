@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 return [
+    'cleanup_failed' => 'Cleanup paused. Reload the gallery and check again. Cleanup is unavailable above 100,000 references.',
     'selected' => ':count selected',
     'select_all' => 'Select all',
     'info_date' => 'Date',
@@ -43,7 +44,7 @@ return [
     'jobs_done' => 'Up to date',
     'jobs_run' => 'Run',
     'bulk_date' => 'Set date & time for the selection',
-    'search_place' => 'Coordinates (latitude, longitude)',
+    'search_place' => 'Coordinates or place',
     'no_place_results' => 'No places found.',
     'library' => 'Library',
     'albums' => 'Albums',

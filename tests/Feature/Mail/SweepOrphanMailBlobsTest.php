@@ -131,4 +131,17 @@ class SweepOrphanMailBlobsTest extends TestCase
         $disk->assertExists('mail/'.$inside);
         $this->assertNotNull(MailBlob::query()->where('blob', $inside)->first());
     }
+
+    public function test_interrupted_upload_is_reclaimed_only_after_grace(): void
+    {
+        $disk = Storage::fake(config('files.disk'));
+        $old = 'mail/'.Str::uuid();
+        $new = 'mail/'.Str::uuid();
+        $disk->put($old, 'staged');
+        $disk->put($new, 'staged');
+        touch($disk->path($old), now()->subDays(3)->timestamp);
+        $this->artisan('mail:sweep-orphans')->assertSuccessful();
+        $disk->assertMissing($old);
+        $disk->assertExists($new);
+    }
 }

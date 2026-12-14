@@ -10,7 +10,7 @@ return [
         'passwords' => 'Пароли',
         'contacts' => 'Контакты',
         'invoices' => 'Счета',
-        'mail' => 'Почта',
+        'mail' => 'Почтовый архив',
         'finance' => 'Финансы',
         'files' => 'Файлы',
         'gallery' => 'Галерея',

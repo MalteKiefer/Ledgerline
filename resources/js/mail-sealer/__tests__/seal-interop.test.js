@@ -5,6 +5,7 @@
 // KEM half. If either drifts, the server could seal a mail the browser can't open.
 
 import { describe, it, expect } from 'vitest';
+import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import { sealMessage } from '../seal.mjs';
 import { mlkemKeypair, hybridUnwrap } from '../../shared/pq-kem.js';
@@ -78,7 +79,7 @@ describe('mail sealer ↔ client interop', () => {
         const out = execFileSync(
             'node',
             ['resources/js/mail-sealer/seal.mjs', b64(x.publicKey), ek],
-            { input: raw, maxBuffer: 1 << 26 },
+            { input: raw, maxBuffer: 1 << 26, timeout: 12000 },
         );
 
         // Framing: first line (up to the first 0x0A) = sealedKey JSON; rest = blob.
@@ -89,8 +90,8 @@ describe('mail sealer ↔ client interop', () => {
 
         const key = await hybridUnwrap(JSON.parse(sealedKey), b64(x.privateKey), seed, '');
         const opened = await ShareCrypto.decrypt(blob, key);
-        expect(sodium.to_hex(opened)).toBe(sodium.to_hex(raw));
-    });
+        expect(Buffer.from(opened).equals(raw)).toBe(true);
+    }, 15000);
 
     it('fails closed: a WRONG ML-KEM seed cannot open the sealed key', async () => {
         await sodium.ready;

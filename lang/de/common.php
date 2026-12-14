@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    'reload_confirm' => 'Ein Teil der Anwendung konnte nicht geladen werden. Jetzt neu laden? Ungespeicherte Eingaben können verloren gehen.',
+    'show_more' => 'Mehr anzeigen',
     'load_failed' => 'Die Daten konnten nicht geladen werden.',
     'retry' => 'Erneut versuchen',
     'paperless_export' => [

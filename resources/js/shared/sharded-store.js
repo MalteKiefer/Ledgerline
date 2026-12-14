@@ -59,6 +59,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         // our delta (base -> current) onto the winning server records so a concurrent
         // writer's records in the SAME shard survive (merge-safety spec §2/§3b).
         _base: null,
+        _committedRefs: [],
 
         _blank() {
             const b = { v: 3, [recordKey]: [] };
@@ -203,6 +204,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             this._collDesc = s.collDesc;
             this.data = s.data;
             this._base = this._snapshotFrom(s.base ?? this.data);
+            this._committedRefs = this.shardRefs();
             this.loaded = true;
             this.ready = true;
             return this.data;
@@ -212,7 +214,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             journal.reset(); this.offline = false;
             this._generation++; clearTimeout(this._timer); this._timer = null;
             this.data = null; this.version = 0; this.ready = false; this.loaded = false;
-            this._shards = []; this._collDesc = {}; this._shardBits = 0; this._base = null;
+            this._shards = []; this._collDesc = {}; this._shardBits = 0; this._base = null; this._committedRefs = [];
             this.degraded = false; this._missingShards = 0; this._missingRefs = [];
         },
 
@@ -241,6 +243,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             // baking our still-un-pushed delta into _base would hide it from the next
             // 409 rebase and drop it.
             this._base = this._snapshotFrom(s.data);
+            this._committedRefs = this.shardRefs();
             await journal.commit(s, {}).catch(() => {});
             if (generation !== this._generation) return false;
             if (this._afterRebase) this._afterRebase();
@@ -376,6 +379,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     this._shards = server.shards;
                     this._shardBits = server.shardBits;
                     this._collDesc = server.collDesc;
+                    this._committedRefs = this.shardRefs();
                     // The in-place splice replaced every record object with a fresh clone;
                     // let a component re-resolve any element it holds by reference (e.g. an
                     // open editor's this.current) so edits after the rebase aren't lost.
@@ -398,6 +402,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     // Committed: the base is exactly what we SENT (captured pre-await),
                     // not the live this.data — see the `sent` snapshot above.
                     this._base = sent;
+                    this._committedRefs = this.shardRefs();
                     this.offline = false;
                     await journal.commit({
                         version: this.version, data: { v: 3, ...sent }, shards: this._shards,

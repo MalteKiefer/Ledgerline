@@ -15,21 +15,23 @@ abstract class DiskArchiveSource implements BackupSource
 {
     abstract protected function prefix(): string;
 
-    /** @param  array<string, int>|null  $files */
-    public function build(?array $files = null): BackupArtifact
+    /** @param  iterable<string, int>|null  $files */
+    public function build(?iterable $files = null): BackupArtifact
     {
         return new BackupArtifact($this->tar($files), 'tar.gz');
     }
 
     /**
-     * @param  array<string, int>|null  $files
+     * @param  iterable<string, int>|null  $files
      * @return Generator<int, string>
      */
-    private function tar(?array $files): Generator
+    private function tar(?iterable $files): Generator
     {
         $disk = BlobStore::disk();
         $files ??= array_fill_keys($disk->allFiles($this->prefix()), null);
+        $empty = true;
         foreach ($files as $file => $expected) {
+            $empty = false;
             ArchiveName::safe('', $file);
             if (! str_starts_with($file, $this->prefix().'/')) {
                 throw new BackupFailure('Unexpected archive entry prefix.');
@@ -49,7 +51,7 @@ abstract class DiskArchiveSource implements BackupSource
                 yield str_repeat("\0", 512 - $size % 512);
             }
         }
-        if ($files === []) {
+        if ($empty) {
             yield $this->header('.ledgerline-empty', 0);
         }
         yield str_repeat("\0", 1024);

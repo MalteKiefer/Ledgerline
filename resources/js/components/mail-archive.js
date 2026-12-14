@@ -1,3 +1,4 @@
+import { galleryReconcile } from '../shared/gallery-reconcile';
 // Mail archive LIST view. Zero-knowledge: the server lists only the
 // metadata ledger (id / account / folder / size / archived-at / sealed_key).
 // This component pulls the WHOLE ledger for the current account scope, decrypts
@@ -60,6 +61,7 @@ export default (config) => ({
     selected: [],
     importing: false,
     importResult: '',
+    failedFiles: [], pendingFiles: [],
     // filters
     fAccount: '',
     fFolder: 'INBOX', // default the archive view to the INBOX folder
@@ -94,6 +96,7 @@ export default (config) => ({
             window.LLModuleStore.mailstate.reset();
             window.LLModuleStore.mailkeys?.reset();
             this.importResult = '';
+            this.failedFiles = []; this.pendingFiles = [];
             this.selected = [];
             this.fText = this.fFrom = this.fTo = '';
             this.fFolder = 'INBOX';
@@ -185,10 +188,12 @@ export default (config) => ({
         this.importResult = '';
         this.progress = 0;
         this.progressTotal = files.length;
+        this.failedFiles = []; this.pendingFiles = [];
         let added = 0, duplicates = 0;
         try {
             for (const file of files) {
                 if (!active()) break;
+                let accepted = false;
                 try {
                     const body = await sealEml(file, window.Vault);
                     if (!active()) break;
@@ -209,14 +214,21 @@ export default (config) => ({
                     const result = await res.json();
                     if (result.duplicate === true) duplicates++;
                     else if (result.id) added++;
+                    accepted = result.duplicate === true || !!result.id;
                 } catch { /* Count this failure and continue with the other files. */ }
-                finally { if (active()) this.progress++; }
+                finally {
+                    if (active()) {
+                        if (!accepted) this.failedFiles.push(file);
+                        this.progress++;
+                    }
+                }
             }
         } finally {
             if (active()) {
                 this.importing = false;
+                this.pendingFiles = files.slice(this.progress);
                 this.importResult = this.config.importSummary.replace(':added', added).replace(':duplicates', duplicates)
-                    .replace(':failed', files.length - added - duplicates);
+                    .replace(':failed', this.failedFiles.length).replace(':pending', this.pendingFiles.length);
             }
         }
         if (added && active()) {
@@ -865,17 +877,13 @@ export default (config) => ({
     // Full Gallery live-set (every photo's blob refs + shard refs) so the fresh
     // blob survives the orphan sweep. Mirrors gallery.js reconcileBlobs.
     async _reconcileGallery() {
-        const blobs = [];
-        for (const p of window.LLGalleryStore.data.photos) {
-            for (const ref of [p.originalRef, p.thumbRef, p.mediumRef, p.motionRef, p.metaRef]) if (ref) blobs.push(ref);
-            for (const ref of (p.faceCropRefs || [])) if (ref) blobs.push(ref);
-        }
-        for (const ref of window.LLGalleryStore.shardRefs()) blobs.push(ref);
+        const payload = galleryReconcile(window.LLGalleryStore);
+        if (!payload || payload.blobs.length > 100000) return;
         try {
             await fetch(this.config.galleryReconcileUrl, {
                 method: 'POST',
                 headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': this.config.csrf },
-                body: JSON.stringify({ blobs: [...new Set(blobs)], allow_empty: 1 }),
+                body: JSON.stringify(payload),
             });
         } catch { /* best effort */ }
     },

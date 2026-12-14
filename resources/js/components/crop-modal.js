@@ -41,10 +41,13 @@ export default () => ({
         this.scale = Math.max(this.minScale, Math.min(this.minScale * this.maxScale, +v));
         this.tx = c - sx * this.scale; this.ty = c - sy * this.scale; this._clamp();
     },
-    startDrag(e) { this._drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty }; },
-    onDrag(e) { if (! this._drag) return; this.tx = this._drag.tx + (e.clientX - this._drag.x); this.ty = this._drag.ty + (e.clientY - this._drag.y); this._clamp(); },
+    startDrag(e) { this._drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, ratio: this.VP / e.currentTarget.getBoundingClientRect().width }; },
+    onDrag(e) { if (! this._drag) return; this.tx = this._drag.tx + (e.clientX - this._drag.x) * this._drag.ratio; this.ty = this._drag.ty + (e.clientY - this._drag.y) * this._drag.ratio; this._clamp(); },
     endDrag() { this._drag = null; },
-    imgStyle() { return `width:${Math.round(this.natW * this.scale)}px;height:${Math.round(this.natH * this.scale)}px;transform:translate(${Math.round(this.tx)}px,${Math.round(this.ty)}px);`; },
+    imgStyle() {
+        const pct = (n) => (n / this.VP) * 100 + '%';
+        return `width:${pct(this.natW * this.scale)};height:${pct(this.natH * this.scale)};left:${pct(this.tx)};top:${pct(this.ty)};`;
+    },
 
     cancel() { this._finish(null); },
     confirm() {

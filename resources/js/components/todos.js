@@ -10,7 +10,12 @@ export default (labels = {}) => ({
     editorOpen: false,
     editing: null,
 
-    async init() { await this._initZk(); },
+    async init() { await this._initZk();
+        if (this.state === 'ready' && location.hash === '#new' && sessionStorage.getItem('new-todos')) {
+            sessionStorage.removeItem('new-todos');
+            history.replaceState(null, '', location.pathname + location.search);
+            this.newTask();
+        } },
 
     listName(id) { return (this.lists.find((l) => l.id === id) || {}).name || ''; },
 

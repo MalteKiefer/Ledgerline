@@ -27,38 +27,42 @@ class DiskMirror
      *
      * @param  callable(string):void  $step  progress logger
      * @param  (callable():void)|null  $checkCancel  throws to abort mid-mirror
-     * @param  array<string, int>|null  $sourceSet
      * @return array{source:int, uploaded:int, removed:int}
      */
-    public function mirror(Filesystem $dest, string $sourcePrefix, string $destPrefix, callable $step, ?callable $checkCancel = null, ?array $sourceSet = null): array
+    public function mirror(Filesystem $dest, string $sourcePrefix, string $destPrefix, callable $step, ?callable $checkCancel = null, ?BackupIndex $sourceSet = null, ?BackupIndex $deferred = null): array
     {
         $disk = BlobStore::disk();
 
         $step('Listing source objects…');
-        $sourceSet ??= array_fill_keys($disk->allFiles($sourcePrefix), true);
+        if ($sourceSet === null) {
+            $sourceSet = new BackupIndex;
+            foreach ($disk->allFiles($sourcePrefix) as $path) {
+                $sourceSet->add($path, $disk->size($path));
+            }
+        }
         $step('Source has '.count($sourceSet).' object(s).');
 
         // Existing destination objects (keys relative to the mirror folder).
-        $existing = [];
+        $existing = new BackupIndex;
         foreach ($dest->listContents($destPrefix.'/'.$sourcePrefix, true) as $item) {
             if ($item->isFile() && str_starts_with($item->path(), $destPrefix.'/'.$sourcePrefix.'/')) {
                 $key = substr($item->path(), strlen($destPrefix) + 1);
-                $expectedSize = $sourceSet[$key] ?? null;
+                $expectedSize = $sourceSet->size($key);
                 if (is_int($expectedSize) && $item instanceof FileAttributes
                     && $item->fileSize() !== null && $item->fileSize() !== $expectedSize) {
                     throw new \RuntimeException('Mirror object size differs from the source.');
                 }
-                $existing[$key] = true;
+                $existing->add($key);
             }
         }
 
         $uploaded = 0;
         // Objects this run wrote — removed again if the run is cancelled, so a
         // half-finished mirror leaves no orphaned blobs at the destination.
-        $written = [];
+        $written = new BackupIndex;
         try {
             foreach ($sourceSet as $key => $size) {
-                if (isset($existing[$key])) {
+                if ($existing->size($key) !== null) {
                     continue; // immutable blob already mirrored → skip (no size() HEAD)
                 }
                 $read = $disk->readStream($key);
@@ -66,12 +70,12 @@ class DiskMirror
                     throw new \RuntimeException('Could not read a listed mirror object.');
                 }
                 try {
-                    $chunks = BackupArtifact::read($read, is_int($size) ? $size : $disk->size($key));
+                    $chunks = BackupArtifact::read($read, $size);
                     ArchiveUpload::send($dest, $destPrefix.'/'.$key, $chunks, $checkCancel ?? static fn () => null);
                 } finally {
                     fclose($read);
                 }
-                $written[] = $destPrefix.'/'.$key;
+                $written->add($destPrefix.'/'.$key);
                 $uploaded++;
                 if ($uploaded % 50 === 0) {
                     $step("Uploaded {$uploaded} new object(s)…");
@@ -83,7 +87,7 @@ class DiskMirror
         } catch (BackupCancelled $e) {
             // Roll back this run's uploads. Don't call $step here — it re-checks
             // the cancel flag and would re-throw before the cleanup completes.
-            foreach ($written as $path) {
+            foreach ($written as $path => $_) {
                 $dest->delete($path);
             }
             throw $e;
@@ -91,14 +95,18 @@ class DiskMirror
 
         // Remove destination objects whose source is gone.
         $removed = 0;
-        foreach (array_keys($existing) as $key) {
-            if (! isset($sourceSet[$key])) {
-                $dest->delete($destPrefix.'/'.$key);
+        foreach ($existing as $key => $_) {
+            if ($sourceSet->size($key) === null) {
+                if ($deferred === null) {
+                    $dest->delete($destPrefix.'/'.$key);
+                } else {
+                    $deferred->add($destPrefix.'/'.$key);
+                }
                 $removed++;
             }
         }
 
-        $step(sprintf('Mirror complete: %d object(s), %d uploaded, %d removed.', count($sourceSet), $uploaded, $removed));
+        $step(sprintf('Mirror complete: %d object(s), %d uploaded, %d stale.', count($sourceSet), $uploaded, $removed));
 
         return ['source' => count($sourceSet), 'uploaded' => $uploaded, 'removed' => $removed];
     }
@@ -119,7 +127,7 @@ class DiskMirror
         $disk = BlobStore::disk();
         $uploaded = 0;
         $missing = 0;
-        $written = [];
+        $written = new BackupIndex;
         try {
             foreach ($blobIds as $blob) {
                 $key = $sourcePrefix.'/'.$blob;
@@ -146,7 +154,7 @@ class DiskMirror
                 } finally {
                     fclose($read);
                 }
-                $written[] = $destPrefix.'/'.$key;
+                $written->add($destPrefix.'/'.$key);
                 $uploaded++;
                 if ($uploaded % 50 === 0) {
                     $step("Uploaded {$uploaded} new object(s)…");
@@ -156,7 +164,7 @@ class DiskMirror
                 }
             }
         } catch (BackupCancelled $e) {
-            foreach ($written as $path) {
+            foreach ($written as $path => $_) {
                 $dest->delete($path);
             }
             throw $e;

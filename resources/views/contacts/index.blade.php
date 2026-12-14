@@ -17,6 +17,7 @@
         deleteConfirm: @js(__('contacts.delete_confirm')),
         emptyTrashConfirm: @js(__('contacts.empty_trash_confirm')),
         avatarFailed: @js(__('contacts.avatar_failed')),
+        replaceCard: @js(__('contacts.replace_card')),
         imported: @js(__('contacts.imported')),
         importFailed: @js(__('contacts.import_failed')),
         typeHome: @js(__('contacts.type_home')),

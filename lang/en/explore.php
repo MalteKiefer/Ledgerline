@@ -152,4 +152,6 @@ return [
     'unit_km' => 'km',
     'unit_m' => 'm',
     'unit_kmh' => 'km/h',
+    'original_saved' => 'Original saved',
+    'original_missing' => 'Original missing. Import the same file again.',
 ];

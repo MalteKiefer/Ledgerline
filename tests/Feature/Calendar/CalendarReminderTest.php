@@ -6,6 +6,7 @@ namespace Tests\Feature\Calendar;
 
 use App\Console\Commands\DispatchCalendarReminders;
 use App\Models\AppNotification;
+use App\Models\AppSettings;
 use App\Models\CalendarReminder;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -83,5 +84,32 @@ class CalendarReminderTest extends TestCase
         $note = AppNotification::query()->where('user_id', $user->id)->first();
         $this->assertNotNull($note);
         $this->assertSame('Calendar reminder', $note->title);
+    }
+
+    public function test_failed_bell_is_retried_and_history_is_pruned(): void
+    {
+        $user = User::factory()->create();
+        $due = $this->reminder($user, 'new', Carbon::now()->subMinute());
+        $old = $this->reminder($user, 'old', Carbon::now()->subDays(9), Carbon::now()->subDays(8));
+        $failure = true;
+        AppNotification::creating(static function () use (&$failure): bool {
+            return ! $failure;
+        });
+        $this->artisan(DispatchCalendarReminders::class)->assertFailed();
+        $this->assertNull($due->fresh()->delivered_at);
+        $this->assertNull($old->fresh());
+        $failure = false;
+        $this->artisan(DispatchCalendarReminders::class)->assertSuccessful();
+        $this->artisan(DispatchCalendarReminders::class)->assertSuccessful();
+        $this->assertDatabaseCount('app_notifications', 1);
+    }
+
+    public function test_failed_push_reports_partial_delivery_without_repeating_the_bell(): void
+    {
+        $this->reminder(User::factory()->create(), 'new', Carbon::now()->subMinute());
+        AppSettings::current()->forceFill(['ntfy_enabled' => true, 'ntfy_url' => null])->save();
+        $this->artisan(DispatchCalendarReminders::class)->assertFailed();
+        $this->artisan(DispatchCalendarReminders::class)->assertSuccessful();
+        $this->assertDatabaseCount('app_notifications', 1);
     }
 }

@@ -7,6 +7,7 @@
     {{-- Apply the dark class before first paint; hash-allowed in the CSP. --}}
     <script>{!! \App\Support\ThemeBootstrap::SCRIPT !!}</script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="reload-confirm" content="{{ __('common.reload_confirm') }}">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     {{-- Binds the cached vault key to this login so it can't outlive a logout/re-login. --}}
     <meta name="vault-owner" content="{{ auth()->id() ? sha1(auth()->id().'|'.session()->getId()) : '' }}">
@@ -142,12 +143,12 @@
                 <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('contacts.crop_title') }}</h3>
                 <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('contacts.crop_hint') }}</p>
                 <div class="mx-auto mt-3 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 select-none touch-none"
-                     style="width:300px;height:300px;position:relative;cursor:grab"
+                     style="width:min(300px,100%);aspect-ratio:1;position:relative;cursor:grab"
                      @pointerdown="startDrag($event); $event.target.setPointerCapture?.($event.pointerId)" @pointermove="onDrag($event)" @pointerup="endDrag()" @pointercancel="endDrag()">
                     <img :src="url" :style="'position:absolute;left:0;top:0;max-width:none;'+imgStyle()" draggable="false" alt="">
                     <div class="pointer-events-none absolute inset-0 rounded-full ring-1 ring-black/10"></div>
                 </div>
-                <input type="range" min="1" max="8" step="0.01" :value="scale/minScale" @input="setScale(minScale * $event.target.value)" class="mt-3 w-full">
+                <input aria-label="{{ __('contacts.crop_hint') }}" type="range" min="1" max="8" step="0.01" :value="scale/minScale" @input="setScale(minScale * $event.target.value)" class="mt-3 w-full">
                 <div class="mt-3 flex justify-end gap-2">
                     <x-button variant="secondary" type="button" @click="cancel()">{{ __('common.cancel') }}</x-button>
                     <x-button type="button" @click="confirm()">{{ __('common.save') }}</x-button>

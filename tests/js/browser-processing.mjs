@@ -41,6 +41,8 @@ export async function checkProcessing(page, visit, imagePath, secrets) {
     await page.locator('[data-open-map]').click();
     await page.locator('[x-ref="locmap"] img.leaflet-tile-loaded').first().waitFor();
     await page.locator('[x-ref="locmap"] .leaflet-marker-icon').waitFor();
+    assert.equal(await page.locator('[x-dialog="loc.open"] form:visible').count(), 0);
+    assert.equal(await page.evaluate(() => window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]')).loc.readOnly), true);
     await page.keyboard.press('Escape');
     await page.locator('[data-scan-photo]').click();
     await page.waitForFunction(() => {

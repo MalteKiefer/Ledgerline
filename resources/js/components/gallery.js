@@ -1,3 +1,5 @@
+import { canSearchPlace, searchPlaces } from '../shared/place-search';
+import { galleryReconcile } from '../shared/gallery-reconcile';
 import { photoWindow } from '../shared/gallery-window';
 import { adaptiveConcurrency } from '../shared/concurrency';
 import { nearestCity } from '../shared/nearest-city';
@@ -59,6 +61,7 @@ return {
     busy: 0,
     uploads: [], // { name, state, progress }
     // Settled (finished) uploads — for the always-visible overall counter.
+    get uploadErrorCount() { return this.uploads.filter((u) => u.state === 'error').length; },
     get uploadsDone() { return this.uploads.filter((u) => u.state === 'done' || u.state === 'duplicate' || u.state === 'error').length; },
     uploadBatches: 0,
     progress: { active: false, done: 0, total: 0 }, // backlog processing
@@ -77,6 +80,7 @@ return {
             if (on && this.state !== 'ready') this.load();
             if (! on) {
                 this.state = 'locked';
+                this.closeLocPicker();
                 this.closeViewer();
                 this._revokeThumbs();
                 this.clearSelection();
@@ -98,6 +102,7 @@ return {
     },
 
     destroy() {
+        this.closeLocPicker();
         window.removeEventListener('online', this._online);
         this._revokeThumbs();
     },
@@ -1037,16 +1042,18 @@ return {
     _locMarker: null,
     geoQuery: '',
     geoResults: [],
-    geoBusy: false,
+    _geoRequest: null,
+    geoFailed: false,
+    get canSearchGeo() { return canSearchPlace(this.geoQuery); },
     geoSearched: false,
     // Single photo (viewer) location.
-    openLocPicker(p) {
+    openLocPicker(p, readOnly = false) {
         if (! p) return;
         // p.lat/p.lng are dec-strings on the record; the working `loc` + Leaflet
         // need Numbers, so parse them here.
         const plat = p.lat != null ? parseFloat(p.lat) : null;
         const plng = p.lng != null ? parseFloat(p.lng) : null;
-        this.loc = { open: true, bulk: false, target: p, lat: plat, lng: plng };
+        this.loc = { open: true, bulk: false, readOnly, target: p, lat: plat, lng: plng };
         this._mountLocMap(plat ?? 48.2082, plng ?? 16.3738, plat != null);
     },
     // Set one location on every selected photo.
@@ -1066,6 +1073,7 @@ return {
             addStreetMap(L, this._locMap, () => { this.locationTileError = true; });
             if (hasMarker) this._locMarker = L.marker([startLat, startLng]).addTo(this._locMap);
             this._locMap.on('click', (e) => {
+                if (this.loc.readOnly) return;
                 this.loc.lat = e.latlng.lat; this.loc.lng = e.latlng.lng;
                 if (this._locMarker) this._locMarker.setLatLng(e.latlng);
                 else this._locMarker = L.marker(e.latlng).addTo(this._locMap);
@@ -1074,6 +1082,7 @@ return {
         });
     },
     saveLoc() {
+        if (this.loc.readOnly) return;
         if (this.loc.lat != null) {
             if (this.loc.bulk) {
                 const dlat = dec6(this.loc.lat); const dlng = dec6(this.loc.lng);
@@ -1094,6 +1103,7 @@ return {
         this.closeLocPicker();
     },
     clearLoc() {
+        if (this.loc.readOnly) return;
         if (this.loc.bulk) {
             this._eachSelected((p) => { p.lat = null; p.lng = null; p.geoEdited = true; p.geoChecked = true; });
             this.selected = [];
@@ -1114,14 +1124,42 @@ return {
         if (this._locMap) { this._locMap.remove(); this._locMap = null; }
         this._locMarker = null;
         this.loc = { open: false, bulk: false, target: null, lat: null, lng: null };
-        this.geoQuery = ''; this.geoResults = []; this.geoBusy = false; this.geoSearched = false;
+        this.geoQuery = '';
+        this.resetGeo();
+    },
+    resetGeo() {
+        this._geoRequest?.abort();
+        this._geoRequest = null;
+        this.geoResults = [];
+        this.geoFailed = false;
+        this.geoSearched = false;
+    },
+    async searchGeoOnline() {
+        if (this.state !== 'ready' || !this.loc.open || this.loc.readOnly || this._geoRequest || !this.canSearchGeo) return;
+        this.resetGeo();
+        const controller = new AbortController();
+        this._geoRequest = controller;
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+            const results = await searchPlaces(this.geoQuery, controller.signal);
+            if (this._geoRequest !== controller || this.state !== 'ready') return;
+            this.geoResults = results;
+            this.geoSearched = true;
+        } catch {
+            if (this._geoRequest === controller) this.geoFailed = true;
+        } finally {
+            clearTimeout(timer);
+            if (this._geoRequest === controller) this._geoRequest = null;
+        }
     },
     geoSearch() {
+        this.resetGeo();
         this.geoResults = localCoordinates(this.geoQuery.trim());
         this.geoSearched = !!this.geoQuery.trim();
     },
     // Drop the map marker on a chosen search result.
     pickGeoResult(r) {
+        if (this.loc.readOnly) return;
         if (r == null || r.lat == null || r.lng == null) return;
         this.loc.lat = r.lat; this.loc.lng = r.lng;
         this.geoResults = []; this.geoSearched = false;
@@ -2457,21 +2495,21 @@ return {
         if (this.state !== 'ready') return;
         if (Date.now() - _galleryReconAt < 60000) return;
         _galleryReconAt = Date.now();
-        const blobs = [];
-        for (const p of this.index.photos) {
-            for (const ref of [p.originalRef, p.thumbRef, p.mediumRef, p.motionRef, p.metaRef]) if (ref) blobs.push(ref);
-            for (const ref of (p.faceCropRefs || [])) if (ref) blobs.push(ref);
-        }
-        // The shard blobs hold the photo records themselves — keep them too, or the
-        // sweep would treat the whole library index as orphaned.
-        for (const ref of window.LLGalleryStore.shardRefs()) blobs.push(ref);
+        const payload = galleryReconcile(window.LLGalleryStore);
+        if (!payload) return;
+        this.cleanupFailed = payload.blobs.length > 100000;
+        if (this.cleanupFailed) return;
         try {
-            const u = await postForm(config.reconcileUrl, { blobs: [...new Set(blobs)], allow_empty: 1 });
+            const u = await postForm(config.reconcileUrl, payload);
             if (u) this.usage = u;
-        } catch { /* best effort — 429/transient swallowed */ }
+        } catch { this.cleanupFailed = true; }
     },
+    cleanupFailed: false,
 
     fmtBytes: formatBytes,
+    photoLabel(p) {
+        return [p.caption || p.name || p.id, formatDate(p.taken_at || p.created)].filter(Boolean).join(', ');
+    },
     fmtDate: formatDate,
     placeText(place) {
         if (! place) return '';

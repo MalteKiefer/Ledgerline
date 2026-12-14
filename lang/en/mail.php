@@ -3,12 +3,12 @@
 declare(strict_types=1);
 
 return [
-    'title' => 'Mail',
+    'title' => 'Mail archive',
     'subheading' => 'Read, filter and search mail encrypted on your device.',
     'import_eml' => 'Import EML',
     'export_eml' => 'Download EML',
-    'import_hint' => 'Up to 32 MiB per message. Only encrypted messages are uploaded.',
-    'import_summary' => ':added imported, :duplicates duplicates, :failed skipped or failed.',
+    'import_hint' => 'Up to 32 MiB per message. Only encrypted messages are uploaded. Import new messages again. Changes in this archive leave the source mailbox untouched.',
+    'import_summary' => ':added imported, :duplicates duplicates, :failed failed, :pending pending.',
 
     // List
     'loading' => 'Loading accounts…',
@@ -43,7 +43,7 @@ return [
     'delete_origin' => 'Delete from server',
     'bulk_selected' => ':n selected',
     'bulk_clear' => 'Clear',
-    'trash_confirm' => 'Move this message to the trash? Archived mail is never deleted, only hidden.',
+    'trash_confirm' => 'Move this message to the trash? Trash hides this message. The encrypted original remains in the archive.',
     'trash_done' => ':n message(s) moved to trash.',
     'restore_done' => ':n message(s) restored.',
     'trash_failed' => 'Action failed.',
@@ -58,7 +58,7 @@ return [
     'unread_count' => ':n unread',
     'trash_toggle' => 'Trash',
     'archive_toggle' => 'Archive',
-    'trash_immutable' => 'Archived mail is never deleted — only hidden.',
+    'trash_immutable' => 'Trash hides this message. The encrypted original remains in the archive.',
     'col_read' => 'Read',
     'push_back' => 'Push back to server',
     'push_done' => 'Pushed back to the server.',
@@ -135,4 +135,6 @@ return [
     'save_failed' => 'Could not save the account. Check the fields and try again.',
     'delete_confirm' => 'Delete this account? Its archived messages are removed as well. This cannot be undone.',
     'delete_failed' => 'Could not delete the account.',
+    'failed_files' => 'Failed',
+    'pending_files' => 'Pending',
 ];

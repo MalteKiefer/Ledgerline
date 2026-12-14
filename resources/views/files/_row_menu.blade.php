@@ -1,4 +1,5 @@
 <x-action-menu :aria-label="__('files.actions')">
+    <x-action-menu-item icon="arrow-down-tray" x-show="row.kind === 'folder' && !row.shared && !_isSharedContext()" @click="downloadFolder(row)">{{ __('files.folder_zip') }}</x-action-menu-item>
     <x-action-menu-item icon="arrow-down-tray" x-show="row.kind === 'file'" @click="download(row)">{{ __('files.download') }}</x-action-menu-item>
     <x-action-menu-item icon="arrow-down-tray" x-show="row.kind === 'file' && ! row.sharedVaultId && ! _isSharedContext()" @click="exportDocument(row)">{{ __('common.paperless_export.label') }}</x-action-menu-item>
     <x-action-menu-item icon="info" @click="openInfo(row)">{{ __('files.info') }}</x-action-menu-item>

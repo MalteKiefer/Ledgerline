@@ -1,5 +1,5 @@
 <x-layouts.app :title="__('messages.nav.dashboard')">
-<div x-data="dashboard({ rawBase: '{{ url('/gallery/raw') }}' }, {})">
+<div x-data="dashboard({ modules: @js(auth()->user()->allowedModules()), rawBase: '{{ url('/gallery/raw') }}' }, {})">
 
     {{-- Zero-knowledge gate --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -18,8 +18,15 @@
                 </p>
             </div>
 
+            @foreach (['todos', 'contacts', 'health', 'bookmarks', 'files', 'notes', 'passwords', 'invoices'] as $module)
+                <div role="alert" x-cloak x-show="failed.{{ $module }}" class="mb-3 flex items-center gap-3 text-sm text-amber-800 dark:text-amber-300">
+                    {{ __('messages.nav.'.$module) }} · {{ __('gallery.load_failed') }}
+                    <button class="underline" type="button" @click="loadWidget('{{ $module }}')">{{ __('common.retry') }}</button>
+                </div>
+            @endforeach
+
             {{-- Running-fast banner (always shown while a fast is active) --}}
-            <template x-if="activeFast">
+            <template x-if="enabled('health') && !failed.health && activeFast">
               <a href="/health"
                  class="mb-4 flex items-center gap-3 rounded-2xl border border-accent/30 bg-accent/5 px-4 py-3 transition hover:bg-accent/10">
                   <span class="ll-chip flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style="background:#e2915a">
@@ -50,7 +57,7 @@
             <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
 
                 {{-- ── Todos widget ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('todos') && !failed.todos" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.todos_title') }}
@@ -70,6 +77,8 @@
                             <p class="text-sm text-gray-400 dark:text-gray-500">
                                 {{ __('dashboard.todos_empty') }}
                             </p>
+                            <a class="mt-2 text-sm text-accent underline" href="{{ route('todos.index') }}#new"
+                               @click="sessionStorage.setItem('new-todos', '1')">{{ __('todos.new_task') }}</a>
                         </div>
                     </template>
 
@@ -107,69 +116,69 @@
                         </h2>
                     </div>
                     <ul class="!p-0 -mx-4 divide-y divide-black/[0.06] dark:divide-white/10">
-                        <li>
+                        <li x-show="enabled('notes')">
                             <a href="{{ route('notes.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#3fae9f">
                                     <x-icon name="pencil" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.notes_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.notes"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.notes ? '—' : counts.notes"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
-                        <li>
+                        <li x-show="enabled('passwords')">
                             <a href="{{ route('passwords.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#7066f5">
                                     <x-icon name="key" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.passwords_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.passwords"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.passwords ? '—' : counts.passwords"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
-                        <li>
+                        <li x-show="enabled('contacts')">
                             <a href="{{ route('contacts.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#3b9fd6">
                                     <x-icon name="contacts" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.contacts_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.contacts"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.contacts ? '—' : counts.contacts"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
-                        <li>
+                        <li x-show="enabled('bookmarks')">
                             <a href="{{ route('bookmarks.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#d9a441">
                                     <x-icon name="bookmark" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.bookmarks_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.bookmarks"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.bookmarks ? '—' : counts.bookmarks"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
-                        <li>
+                        <li x-show="enabled('finance')">
                             <a href="{{ route('finance.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#e2915a">
                                     <x-icon name="document-text" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.invoices_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.invoices"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.invoices ? '—' : counts.invoices"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
-                        <li>
+                        <li x-show="enabled('files')">
                             <a href="{{ route('files.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#6b7280">
                                     <x-icon name="files" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.files_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.files"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.files ? '—' : counts.files"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
@@ -177,7 +186,7 @@
                 </div>
 
                 {{-- ── Recent notes ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('notes') && !failed.notes" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.notes_title') }}
@@ -197,6 +206,8 @@
                             <p class="text-sm text-gray-400 dark:text-gray-500">
                                 {{ __('dashboard.notes_empty') }}
                             </p>
+                            <a class="mt-2 text-sm text-accent underline" href="{{ route('notes.index') }}#new"
+                               @click="sessionStorage.setItem('new-notes', '1')">{{ __('notes.new_note') }}</a>
                         </div>
                     </template>
 
@@ -218,7 +229,7 @@
                 </div>
 
                 {{-- ── Birthdays & anniversaries widget ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('contacts') && !failed.contacts" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.birthdays_title') }}
@@ -245,7 +256,7 @@
                         <ul class="divide-y divide-black/[0.06] dark:divide-white/10 -mx-4 px-0">
                             <template x-for="b in birthdays" :key="b.id + b.kind">
                                 <li>
-                                    <a href="{{ route('contacts.index') }}"
+                                    <a :href="'{{ route('contacts.index') }}#c=' + encodeURIComponent(b.id)"
                                         class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                         <span class="ll-chip h-8 w-8 shrink-0 rounded-lg"
                                             :style="'--chip:' + (b.kind === 'anniversary' ? '#9e70fa' : '#d16ba5')">
@@ -276,7 +287,7 @@
                 </div>
 
                 {{-- ── Health widget ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('health') && !failed.health" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.health_title') }}
@@ -398,7 +409,7 @@
                 </template>
 
                 {{-- ── Storage widget ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('files') || enabled('gallery')" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.storage_title') }}
@@ -407,7 +418,7 @@
 
                     <div class="space-y-4">
                         {{-- Files storage --}}
-                        <div>
+                        <div x-show="enabled('files')">
                             <div class="flex items-center justify-between mb-1.5">
                                 <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
                                     {{ __('dashboard.storage_files') }}
@@ -436,7 +447,7 @@
                         </div>
 
                         {{-- Gallery storage --}}
-                        <div>
+                        <div x-show="enabled('gallery')">
                             <div class="flex items-center justify-between mb-1.5">
                                 <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
                                     {{ __('dashboard.storage_gallery') }}
@@ -467,7 +478,7 @@
                 </div>
 
                 {{-- ── Password Health widget ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('passwords') && !failed.passwords" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.pw_health_title') }}

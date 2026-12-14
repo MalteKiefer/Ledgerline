@@ -8,6 +8,7 @@ use App\Models\GalleryBlob;
 use App\Models\GalleryStore;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -98,5 +99,20 @@ class GalleryStoreTest extends TestCase
         $this->actingAs(User::factory()->create());
         $this->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('a'), 'version' => 0])
             ->assertOk()->assertJson(['version' => 1]);
+    }
+
+    public function test_revalidation_does_not_read_the_ciphertext(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $this->putJson(route('gallery.store.save'), ['ciphertext' => self::sealed('data'), 'version' => 0])->assertOk();
+        $tag = $this->getJson(route('gallery.store.show'))->headers->get('ETag');
+        $db = DB::connection();
+        $db->enableQueryLog();
+        $this->getJson(route('gallery.store.show'), ['If-None-Match' => $tag])->assertStatus(304);
+        $reads = collect($db->getQueryLog())->pluck('query')->filter(fn ($q) => str_contains($q, 'gallery_store'));
+        $this->assertCount(1, $reads);
+        $this->assertStringContainsString('version', $reads->first());
+        $this->assertStringNotContainsString('*', $reads->first());
+        $this->assertStringNotContainsString('ciphertext', $reads->first());
     }
 }

@@ -176,4 +176,7 @@ return [
     'convert_confirm' => 'Diesen Ordner mit anderen teilen? Der Inhalt wird in einen geteilten Ordner verschoben — bei großen Ordnern kann das einen Moment dauern.',
     'share_enable' => 'Teilen aktivieren',
     'tags_placeholder' => 'Tag hinzufügen…',
+    'folder_zip' => 'Originale als ZIP sichern',
+    'zip_warning' => 'Die aktuellen Dateien dieses Ordners werden unverschlüsselt gespeichert. Papierkorb und frühere Versionen sind ausgeschlossen. Fortfahren?',
+    'zip_limit' => 'Maximal 128 MiB und 10 000 Einträge. Bitte Unterordner oder einzelne Dateien laden.',
 ];

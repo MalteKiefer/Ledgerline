@@ -92,8 +92,9 @@ return [
     'import' => 'vCard importieren',
     'export' => 'vCard exportieren',
     'export_all' => 'Alle exportieren',
-    'imported' => ':n Kontakt(e) importiert',
+    'imported' => ':n neu, :same unverändert, :changed abweichend, :updated aktualisiert',
     'import_failed' => 'vCard-Datei konnte nicht gelesen werden.',
     'finance_receipts' => 'Finanzbelege',
     'finance_receipt' => 'Beleg',
+    'replace_card' => 'Abweichende Kontaktfelder übernehmen? Abbrechen behält die bisherigen Daten.',
 ];

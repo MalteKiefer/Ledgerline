@@ -327,7 +327,7 @@
                         <div class="mt-1">
                           <div class="flex items-center gap-1.5">
                             <input :type="reveal[k] ? 'text' : 'password'" x-model="draft.fields[k]" @input="k === 'password' && _updateStrength($event.target.value)" class="block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 font-mono text-sm focus:border-accent focus:ring-accent">
-                            <button type="button" @click="toggleReveal(k)" class="shrink-0 rounded-md p-2 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal[k]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal[k]" name="eye-slash" class="h-4 w-4" /></button>
+                            <button type="button" @click="toggleReveal(k)" :aria-label="reveal[k] ? @js(__('passwords.hide')) : @js(__('passwords.reveal'))" class="shrink-0 rounded-md p-2 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal[k]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal[k]" name="eye-slash" class="h-4 w-4" /></button>
                             <button type="button" x-show="k === 'password'" @click="openGen(k)" title="{{ __('passwords.generate') }}" class="shrink-0 rounded-md p-2 text-gray-500 hover:bg-accent/5"><x-icon name="arrow-path" class="h-4 w-4" /></button>
                           </div>
                           {{-- Strength bar (edit form, password field only) --}}
@@ -394,7 +394,7 @@
                           <template x-if="c.kind !== 'multiline'">
                             <div class="flex items-center gap-1.5">
                               <input :type="c.kind === 'secret' && ! reveal['c' + i] ? 'password' : 'text'" x-model="c.value" placeholder="{{ __('passwords.custom_value') }}" class="block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm focus:border-accent focus:ring-accent" :class="c.kind === 'secret' ? 'font-mono' : ''">
-                              <button type="button" x-show="c.kind === 'secret'" @click="toggleReveal('c' + i)" class="shrink-0 rounded-md p-2 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal['c' + i]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal['c' + i]" name="eye-slash" class="h-4 w-4" /></button>
+                              <button type="button" x-show="c.kind === 'secret'" @click="toggleReveal('c' + i)" :aria-label="reveal['c' + i] ? @js(__('passwords.hide')) : @js(__('passwords.reveal'))" class="shrink-0 rounded-md p-2 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal['c' + i]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal['c' + i]" name="eye-slash" class="h-4 w-4" /></button>
                             </div>
                           </template>
                         </div>
@@ -577,8 +577,8 @@
                         </template>
                         <template x-if="ft !== 'checkbox' && ft !== 'urls' && isSecret(k)">
                           <span class="flex min-w-0 flex-1 items-center gap-2">
-                            <span role="button" tabindex="0" @click="toggleReveal(k)" @keydown.enter="toggleReveal(k)" :title="reveal[k] ? '{{ __('passwords.hide') }}' : '{{ __('passwords.reveal') }}'" class="min-w-0 flex-1 cursor-pointer break-all font-mono text-sm text-gray-900 dark:text-gray-100 select-all" x-text="reveal[k] ? current.fields[k] : '••••••••••'"></span>
-                            <button type="button" @click="toggleReveal(k)" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal[k]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal[k]" name="eye-slash" class="h-4 w-4" /></button>
+                            <span class="min-w-0 flex-1 break-all font-mono text-sm text-gray-900 dark:text-gray-100 select-all" x-text="reveal[k] ? current.fields[k] : '••••••••••'"></span>
+                            <button type="button" @click="toggleReveal(k)" :aria-label="reveal[k] ? @js(__('passwords.hide')) : @js(__('passwords.reveal'))" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal[k]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal[k]" name="eye-slash" class="h-4 w-4" /></button>
                             <button type="button" @click="showBig(current.fields[k])" title="{{ __('passwords.large_type') }}" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon name="arrows-pointing-out" class="h-4 w-4" /></button>
                             <button type="button" @click="copy(current.fields[k])" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon name="clipboard" class="h-4 w-4" /></button>
                           </span>
@@ -598,8 +598,8 @@
                       <dt class="text-xs font-semibold text-blue-600 dark:text-blue-400" x-text="c.label"></dt>
                       <dd class="mt-0.5 flex items-start gap-2">
                         <template x-if="customKind(c) === 'url'"><a :href="/^https?:\/\//.test(c.value) ? c.value : 'https://' + c.value" target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 break-all text-sm text-gray-900 dark:text-gray-100 underline hover:text-gray-600" x-text="c.value"></a></template>
-                        <template x-if="customKind(c) !== 'url'"><span :role="customKind(c) === 'secret' ? 'button' : null" @click="customKind(c) === 'secret' && toggleReveal('c' + i)" class="min-w-0 flex-1 break-all text-sm text-gray-900 dark:text-gray-100" :class="(customKind(c) === 'secret' ? 'font-mono cursor-pointer ' : '') + (customKind(c) === 'multiline' ? 'whitespace-pre-wrap' : '')" x-text="(customKind(c) === 'secret' && ! reveal['c' + i]) ? '••••••••••' : c.value"></span></template>
-                        <button type="button" x-show="customKind(c) === 'secret'" @click="toggleReveal('c' + i)" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal['c' + i]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal['c' + i]" name="eye-slash" class="h-4 w-4" /></button>
+                        <template x-if="customKind(c) !== 'url'"><span class="min-w-0 flex-1 break-all text-sm text-gray-900 dark:text-gray-100" :class="(customKind(c) === 'secret' ? 'font-mono ' : '') + (customKind(c) === 'multiline' ? 'whitespace-pre-wrap' : '')" x-text="(customKind(c) === 'secret' && ! reveal['c' + i]) ? '••••••••••' : c.value"></span></template>
+                        <button type="button" x-show="customKind(c) === 'secret'" @click="toggleReveal('c' + i)" :aria-label="reveal['c' + i] ? @js(__('passwords.hide')) : @js(__('passwords.reveal'))" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon x-show="!reveal['c' + i]" name="eye" class="h-4 w-4" /><x-icon x-show="reveal['c' + i]" name="eye-slash" class="h-4 w-4" /></button>
                         <button type="button" x-show="customKind(c) === 'secret'" @click="showBig(c.value)" title="{{ __('passwords.large_type') }}" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon name="arrows-pointing-out" class="h-4 w-4" /></button>
                         <button type="button" @click="copy(c.value)" class="shrink-0 rounded-md p-1.5 text-gray-500 hover:bg-accent/5"><x-icon name="clipboard" class="h-4 w-4" /></button>
                       </dd>

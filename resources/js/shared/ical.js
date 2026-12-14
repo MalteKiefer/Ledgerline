@@ -97,6 +97,7 @@ export function parseIcs(text) {
             case 'SUMMARY': cur.title = unescapeText(line.value); break;
             case 'DESCRIPTION': cur.description = unescapeText(line.value); break;
             case 'LOCATION': { const l = unescapeText(line.value); cur.location = l ? { label: l, lat: null, lng: null } : null; break; }
+            case 'RECURRENCE-ID': cur.icsRecurrenceId = line.value; break;
             case 'UID': cur.uid = line.value; break;
             case 'RRULE': cur.rrule = line.value.trim(); break;
             case 'DTSTART': { const d = parseDateValue(line.value, line.params); if (d) { cur.start = d.iso; cur.allDay = d.allDay; } break; }
@@ -142,7 +143,8 @@ export function buildIcs(events, calendarName = 'Ledgerline') {
         const s = icsDate(ev.start, ev.allDay);
         const e = icsDate(ev.end || ev.start, ev.allDay);
         out.push('BEGIN:VEVENT');
-        out.push(`UID:${ev.uid || ev.id || Math.abs(hash(ev.title + ev.start))}@ledgerline`);
+        out.push('UID:' + (ev.uid || (ev.id || Math.abs(hash(ev.title + ev.start))) + '@ledgerline'));
+        if (ev.icsRecurrenceId) out.push('RECURRENCE-ID:' + ev.icsRecurrenceId);
         out.push(foldLine(`SUMMARY:${escapeText(ev.title || '')}`));
         out.push(`DTSTART${s.prop}:${s.val}`);
         out.push(`DTEND${e.prop}:${e.val}`);
