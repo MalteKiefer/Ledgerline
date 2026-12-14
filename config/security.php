@@ -18,6 +18,10 @@ return [
     |
     */
 
-    'block_private_hosts' => (bool) env('SECURITY_BLOCK_PRIVATE_HOSTS', laravel_cloud()),
+    'block_private_hosts' => match (env('SECURITY_BLOCK_PRIVATE_HOSTS')) {
+        true, '1' => true,
+        false, '0' => false,
+        default => laravel_cloud(),
+    },
 
 ];

@@ -37,6 +37,9 @@ final class CloudRuntimeTest extends TestCase
         $default = new Process([PHP_BINARY, '-r', $script], base_path(), $environment + ['SECURITY_BLOCK_PRIVATE_HOSTS' => false]);
         $this->assertSame('["private",true,true,"when_required",false,true]', $default->mustRun()->getOutput());
 
+        $empty = new Process([PHP_BINARY, '-r', $script], base_path(), $environment + ['SECURITY_BLOCK_PRIVATE_HOSTS' => '']);
+        $this->assertSame('["private",true,true,"when_required",false,true]', $empty->mustRun()->getOutput());
+
         $override = new Process([PHP_BINARY, '-r', $script], base_path(), $environment + ['SECURITY_BLOCK_PRIVATE_HOSTS' => 'false']);
         $this->assertSame('["private",true,true,"when_required",false,false]', $override->mustRun()->getOutput());
     }
