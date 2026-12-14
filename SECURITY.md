@@ -162,8 +162,9 @@ Transfers lock and recheck the account before reserving, writing or publishing
 ciphertext, so no publication can run once account erasure has started.
 
 Database backup artifacts keep the transfer table schemas and omit
-staged transfer objects, active runs and cached receipts. Published roots,
-owned blobs and retained versions remain part of the backup. Start a new import
+staged transfer objects, active runs, pending shared space or public link
+offers, and cached receipts. Published roots, owned blobs, current ownership
+and retained versions remain part of the backup. Start a new import
 from the encrypted archive after recovering an interrupted transfer.
 
 Shared spaces can change ownership in place on the same instance. The

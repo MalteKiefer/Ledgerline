@@ -63,6 +63,7 @@ class DatabaseStreamTest extends TestCase
         $schema->shouldReceive('hasTable')->once()->with('account_transfer_objects')->andReturnTrue();
         $schema->shouldReceive('hasTable')->once()->with('public_share_handoffs')->andReturnFalse();
         $schema->shouldReceive('hasTable')->once()->with('public_share_staged_blobs')->andReturnFalse();
+        $schema->shouldReceive('hasTable')->once()->with('shared_vault_ownership_offers')->andReturnFalse();
         DB::shouldReceive('connection')->once()->with('backup-schema')->andReturn($source);
         $source->shouldReceive('getSchemaBuilder')->once()->andReturn($schema);
 
@@ -109,12 +110,14 @@ class DatabaseStreamTest extends TestCase
         $db->exec('CREATE TABLE public_share_handoffs (id TEXT PRIMARY KEY)');
         $db->exec('CREATE TABLE public_share_staged_blobs (blob TEXT PRIMARY KEY, handoff_id TEXT REFERENCES public_share_handoffs(id))');
         $db->exec('CREATE TABLE public_share_blob_bindings (blob TEXT PRIMARY KEY)');
+        $db->exec('CREATE TABLE shared_vault_ownership_offers (id TEXT PRIMARY KEY)');
         $db->exec("INSERT INTO store_history VALUES ('owned and restorable')");
         $db->exec("INSERT INTO account_transfer_runs VALUES ('pending-lease-canary', NULL), ('completed-receipt-canary', '2026-01-01')");
         $db->exec("INSERT INTO account_transfer_objects VALUES ('staged-ciphertext-canary', 'pending-lease-canary')");
         $db->exec("INSERT INTO public_share_handoffs VALUES ('unaccepted-link-canary')");
         $db->exec("INSERT INTO public_share_staged_blobs VALUES ('unpublished-link-object-canary', 'unaccepted-link-canary')");
         $db->exec("INSERT INTO public_share_blob_bindings VALUES ('published-link-object')");
+        $db->exec("INSERT INTO shared_vault_ownership_offers VALUES ('shared-owner-offer-canary')");
         config([
             'database.default' => 'sqlite',
             'database.connections.sqlite' => ['driver' => 'sqlite', 'database' => $source, 'journal_mode' => 'wal'],
@@ -130,6 +133,7 @@ class DatabaseStreamTest extends TestCase
         $this->assertFalse(str_contains($contents, 'staged-ciphertext-canary'));
         $this->assertFalse(str_contains($contents, 'unaccepted-link-canary'));
         $this->assertFalse(str_contains($contents, 'unpublished-link-object-canary'));
+        $this->assertFalse(str_contains($contents, 'shared-owner-offer-canary'));
         $this->assertSame(2, (int) $db->query('SELECT COUNT(*) FROM account_transfer_runs')->fetchColumn());
         $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM account_transfer_objects')->fetchColumn());
 
@@ -141,6 +145,7 @@ class DatabaseStreamTest extends TestCase
         $this->assertSame(0, (int) $restored->query('SELECT COUNT(*) FROM public_share_handoffs')->fetchColumn());
         $this->assertSame(0, (int) $restored->query('SELECT COUNT(*) FROM public_share_staged_blobs')->fetchColumn());
         $this->assertSame('published-link-object', $restored->query('SELECT blob FROM public_share_blob_bindings')->fetchColumn());
+        $this->assertSame(0, (int) $restored->query('SELECT COUNT(*) FROM shared_vault_ownership_offers')->fetchColumn());
     }
 
     private function dump(string $script, string $binary = 'pg_dump', array $connection = []): string

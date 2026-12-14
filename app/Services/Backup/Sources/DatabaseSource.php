@@ -17,6 +17,7 @@ final class DatabaseSource implements BackupSource
 {
     private const TRANSIENT_TRANSFER_TABLES = [
         'account_transfer_objects', 'account_transfer_runs', 'public_share_staged_blobs', 'public_share_handoffs',
+        'shared_vault_ownership_offers',
     ];
 
     public function build(): BackupArtifact
