@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Serve public album and file shares with the CSP build of Alpine. Restrict
+  JavaScript string evaluation to successful renders of the authenticated
+  layout and block inline script attributes.
+
 * Bound raw blob batches by bytes and time, and emit only complete frames.
 * Aggregate backup history in the database and briefly cache storage gauges.
 * Deliver calendar phone pushes on a retryable queue independently of the bell.

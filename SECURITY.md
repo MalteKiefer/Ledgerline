@@ -11,11 +11,13 @@ Record the exact Git commit, scope, independent cryptography reviewer, signed
 report location, unresolved issues and accountable approver. Cover browser
 delivery integrity, recovery, key wrapping, sharing and revocation. A missing
 review leaves approval pending. The application security owner must recheck
-the Alpine unsafe-eval exception for the authenticated shell and share pages
-at each release. The credential entry pages use a separate policy without
-dynamic script evaluation. Compare the deployed
-application and isolated download headers against SecurityHeadersTest. Verify
-the approved inline script hash and the separate restrictive download policy.
+the Alpine `unsafe-eval` exception for successful renders of the authenticated
+layout at each release. Credential pages, public share pages, redirects and
+JSON responses prohibit JavaScript string evaluation. Public share viewers
+permit WebAssembly compilation for client cryptography and blob frames for
+PDF previews. Compare the deployed application and isolated download headers
+against SecurityHeadersTest. Verify the approved inline script hash and the
+separate restrictive download policy.
 
 The `main` and `develop` branch rules require a pull request, verified
 signatures, resolution of review threads and green GitHub Actions checks

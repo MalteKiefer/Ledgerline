@@ -1,4 +1,6 @@
 @props(['title' => 'Ledgerline'])
+{{-- The response middleware grants the Alpine CSP exception only to this layout. --}}
+@php request()->attributes->set('ledgerline.app-shell', true); @endphp
 <!DOCTYPE html>
 @php $llCal = auth()->check() ? \App\Models\UserSetting::for(auth()->id()) : new \App\Models\UserSetting; @endphp
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full" data-theme="{{ $llCal->theme ?? 'system' }}">

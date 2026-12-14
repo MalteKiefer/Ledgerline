@@ -8,8 +8,6 @@ import { buildModuleStores } from './shared/module-store';
 import { makeShardedStore } from './shared/sharded-store';
 import health from './components/health';
 import mailKeys from './components/mail-keys';
-import publicShare from './components/public-share';
-import fileShare from './components/file-share';
 import todos from './components/todos';
 import notes from './components/notes';
 import bookmarks from './components/bookmarks';
@@ -401,14 +399,12 @@ Alpine.data('notificationBell', notificationBell);
  * comes from the URL fragment and unwraps each blob's per-file key from the
  * sealed manifest. No key or plaintext ever goes to the server.
  */
-Alpine.data('publicShare', publicShare);
 
 /**
  * Public file/folder share viewer (/s/{token}). Like publicShare but lists files
  * (a single file or a folder subtree) with preview + download; the share key from
  * the fragment unwraps each blob's per-file key. No key/plaintext hits the server.
  */
-Alpine.data('fileShare', fileShare);
 
 
 /* ---- Zero-knowledge file browser (manifest model) ----
