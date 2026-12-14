@@ -5,6 +5,8 @@ scope and expected outcome. Omit keys, credentials and personal records.
 
 ## Production approval
 
+Review Rector suggestions manually for sensitive paths. Execution errors block CI.
+
 Record the exact Git commit, scope, independent cryptography reviewer, signed
 report location, unresolved issues and accountable approver. Cover browser
 delivery integrity, recovery, key wrapping, sharing and revocation. A missing

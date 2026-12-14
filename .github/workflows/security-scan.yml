@@ -45,9 +45,15 @@ jobs:
       # code-quality suggestions without failing the build. Sensitive crypto /
       # blob / backup / sharing paths must be hand-reviewed before any apply, so
       # nothing is auto-applied in CI. See rector.php.
-      - name: Rector (dry-run report, non-blocking)
-        continue-on-error: true
-        run: composer rector
+      - name: Rector dry run
+        run: |
+          result=0
+          vendor/bin/rector process --dry-run || result=$?
+          case "$result" in
+            0) ;;
+            2) echo "Rector suggested changes. Review the dry run before applying them." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit "$result" ;;
+          esac
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
