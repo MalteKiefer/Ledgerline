@@ -1,5 +1,6 @@
 // End-to-end test of the production asset bundle. Never connects to a deployed site.
 import { checkProcessing } from './browser-processing.mjs';
+import { checkPublicShares } from './browser-public-shares.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -271,6 +272,8 @@ try {
         const p = gallery.index.photos.find(item => item.originalRef === originalRef);
         return p.motionRef === motionRef && !p.failed && p.thumbRef && p.mediumRef && p.width === 160 && p.height === 128;
     }), 'Restore HEIC previews while retaining both encrypted Live Photo originals');
+    await checkPublicShares({ browser, page, visit, baseURL, png, guardContext, note, errors });
+    check();
     const tiles = /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/;
     await page.route(tiles, route => {
         const req = route.request();

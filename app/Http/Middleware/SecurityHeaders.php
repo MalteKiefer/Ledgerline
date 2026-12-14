@@ -15,13 +15,10 @@ use Symfony\Component\HttpFoundation\Response;
  * defence-in-depth backstop: even if untrusted content ever reached the app
  * origin, it could not load remote scripts, be framed, or post elsewhere.
  *
- * 'unsafe-eval' is required by Alpine.js (it evaluates x-* expressions via the
- * Function constructor). No inline <script> or inline event handlers are
- * emitted anywhere in the app, so script-src omits 'unsafe-inline'. This is a
- * defence-in-depth policy for the application shell only: script-src still
- * forbids loading scripts from other origins, and the real untrusted-content
- * surface — email bodies — renders in separate sandboxed iframes with their
- * own strict, script-less CSP.
+ * Credential and public share pages disallow dynamic JavaScript evaluation.
+ * The public share CSP permits only WebAssembly compilation for client crypto.
+ * Authenticated views still use the standard Alpine build. Untrusted email
+ * bodies have a separate sandbox and script-less policy.
  *
  * The CSP is skipped only for the local Vite dev server / HMR (which
  * injects an inline client and connects to its own origin) keeps working.
@@ -36,7 +33,8 @@ final class SecurityHeaders
         $response = $next($request);
 
         // Keep Cloudflare from injecting an inline detection script into the vault shell.
-        if (str_starts_with((string) $response->headers->get('Content-Type'), 'text/html')) {
+        $html = str_starts_with((string) $response->headers->get('Content-Type'), 'text/html');
+        if ($html) {
             $response->headers->addCacheControlDirective('no-transform');
         }
 
@@ -64,11 +62,11 @@ final class SecurityHeaders
         // Encrypted blob responses already carry a stricter sandbox policy.
         $hot = app()->environment('local') && Vite::isRunningHot();
         if (! $hot && ! $response->headers->has('Content-Security-Policy')) {
-            $authPage = $request->routeIs('login', 'register', 'password.request', 'password.reset',
-                'password.confirm', 'verification.notice', 'two-factor.login', 'invite.show');
+            $appShell = $html && $response->isSuccessful() && $request->attributes->get('ledgerline.app-shell') === true;
+            $publicShare = $html && $response->isSuccessful() && $request->routeIs('public.share.show');
             $response->headers->set(
                 'Content-Security-Policy',
-                implode('; ', $this->appPolicy($request->routeIs('explore'), $request->routeIs('gallery.index'), $authPage))
+                implode('; ', $this->appPolicy($appShell, $publicShare, $appShell && $request->routeIs('explore', 'gallery.index')))
             );
         }
 
@@ -80,37 +78,40 @@ final class SecurityHeaders
      *
      * @return list<string>
      */
-    private function appPolicy(bool $explore, bool $gallery, bool $authPage): array
+    private function appPolicy(bool $appShell, bool $publicShare, bool $streetMaps): array
     {
+        $script = match (true) {
+            $appShell => "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
+            $publicShare => "script-src 'self' 'wasm-unsafe-eval'",
+            default => "script-src 'self'",
+        };
+
         return [
             "default-src 'self'",
             "base-uri 'none'",
             // blob: so the in-app PDF viewer can render a file (an
             // <object> pointing at a client-generated blob: URL); no remote
             // plugin content is allowed.
-            $authPage ? "object-src 'none'" : 'object-src blob:',
+            $appShell ? 'object-src blob:' : "object-src 'none'",
             "frame-ancestors 'none'",
             "form-action 'self'",
-            // The only inline script is the theme bootstrap (allowed via its
-            // exact hash), so 'unsafe-inline' stays dropped. 'unsafe-eval'
-            // remains because stock Alpine evaluates x-* expressions via the
-            // Function constructor; cross-origin scripts stay forbidden.
-            $authPage ? "script-src 'self'" : "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
+            $script,
+            "script-src-attr 'none'",
             "style-src 'self' 'unsafe-inline'",
             // App content is same-origin (encrypted /raw blobs -> blob: URLs,
             // avatars, QR as data:). Explore and Gallery load street tiles.
-            "img-src 'self' data: blob:".(($explore || $gallery) ? ' https://tile.openstreetmap.org' : ''),
+            "img-src 'self' data: blob:".($streetMaps ? ' https://tile.openstreetmap.org' : ''),
             "font-src 'self' data:",
             // blob: for client-decrypted video/audio; no remote media origin.
             "media-src 'self' blob:",
-            "connect-src 'self'".(($explore || $gallery) ? ' https://photon.komoot.io/api/' : ''),
+            "connect-src 'self'".($streetMaps ? ' https://photon.komoot.io/api/' : ''),
             // The gallery's duplicate scan runs its O(n^2) comparison in a
             // same-origin Web Worker (bundled by Vite); allow only 'self'.
-            "worker-src 'self'",
+            $appShell ? "worker-src 'self'" : "worker-src 'none'",
             // blob: so the in-app PDF viewer works: some browsers render an
             // <object>/<embed> PDF through an internal frame from a
             // client-generated blob: URL.
-            "frame-src 'self' blob:",
+            $appShell ? "frame-src 'self' blob:" : ($publicShare ? 'frame-src blob:' : "frame-src 'none'"),
         ];
     }
 }

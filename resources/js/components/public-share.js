@@ -1,5 +1,6 @@
 // publicShare component. Extracted from app.js.
 import { openShare, requiresPassword } from '../shared/share-password';
+import { ShareCrypto } from '../vault';
 import { getJson } from '../shared/api';
 import { formatDate } from '../shared/dom';
 
@@ -50,12 +51,15 @@ export default (config = {}, labels = {}) => ({
         this.state = 'ready';
     },
 
+    get shareName() { return this.manifest?.name || ''; },
+    get shareError() { return labels[this.state] || this.error || labels.failed; },
+
     get photos() { return this.manifest?.photos || []; },
 
     async _blob(ref, keyJson) {
         const buf = await (await fetch(`${config.blobBase}/${ref}`)).arrayBuffer();
-        const fk = await window.ShareCrypto.unwrap(keyJson, this.sk);
-        return window.ShareCrypto.decrypt(buf, fk);
+        const fk = await ShareCrypto.unwrap(keyJson, this.sk);
+        return ShareCrypto.decrypt(buf, fk);
     },
 
     async thumbFor(p) {

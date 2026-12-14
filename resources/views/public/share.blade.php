@@ -7,23 +7,24 @@
     <meta name="robots" content="noindex, nofollow">
     <title>{{ __('gallery.share_page_title') }} — Ledgerline</title>
     <style>[x-cloak]{display:none!important}</style>
-    @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @vite(['resources/css/app.css', 'resources/js/share.js'])
 </head>
 <body class="h-full bg-gray-100 dark:bg-gray-950 text-gray-900 dark:text-gray-100 antialiased">
-  <div x-data="publicShare({
-        metaUrl: '{{ route('public.share.meta', $token) }}',
-        manifestUrl: '{{ route('public.share.manifest', $token) }}',
-        blobBase: '{{ rtrim(route('public.share.blob', ['token' => $token, 'ref' => '_']), '/_') }}',
-     }, {
-        noKey: @js(__('gallery.share_err_no_key')),
-        badKey: @js(__('gallery.share_err_bad_key')),
-        wrongPassword: @js(__('gallery.share_err_wrong_password')),
-     })" x-cloak>
+  <div x-data="shareViewer" data-share-kind="gallery"
+        data-meta-url="{{ route('public.share.meta', $token, absolute: false) }}"
+        data-manifest-url="{{ route('public.share.manifest', $token, absolute: false) }}"
+        data-blob-base="{{ route('public.share.show', $token, absolute: false) }}/blob"
+        data-no-key="{{ __('gallery.share_err_no_key') }}"
+        data-bad-key="{{ __('gallery.share_err_bad_key') }}"
+        data-wrong-password="{{ __('gallery.share_err_wrong_password') }}"
+        data-expired="{{ __('gallery.share_expired') }}"
+        data-notfound="{{ __('gallery.share_not_found') }}"
+        data-failed="{{ __('gallery.share_error') }}" x-cloak>
 
     <header class="border-b border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e]">
       <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
         <span class="text-sm font-semibold tracking-tight">Ledgerline</span>
-        <span x-show="state === 'ready' && manifest?.name" x-cloak class="truncate text-sm text-gray-500 dark:text-gray-400" x-text="manifest?.name"></span>
+        <span x-show="state === 'ready' && shareName" x-cloak class="truncate text-sm text-gray-500 dark:text-gray-400" x-text="shareName"></span>
       </div>
     </header>
 
@@ -38,7 +39,7 @@
         <div class="mx-auto mt-16 flex max-w-md flex-col items-center rounded-2xl border border-dashed border-gray-300 dark:border-gray-700 p-12 text-center">
           <div class="flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800"><x-icon name="lock-closed" class="h-7 w-7 text-gray-400" /></div>
           <p class="mt-4 text-sm text-gray-600 dark:text-gray-300"
-             x-text="state === 'expired' ? @js(__('gallery.share_expired')) : (state === 'notfound' ? @js(__('gallery.share_not_found')) : (error || @js(__('gallery.share_error'))))"></p>
+             x-text="shareError"></p>
         </div>
       </template>
 

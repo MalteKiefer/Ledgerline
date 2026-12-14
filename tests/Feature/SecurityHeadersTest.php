@@ -26,7 +26,8 @@ final class SecurityHeadersTest extends TestCase
     public function test_csp_is_sent_outside_local_and_locks_down_the_shell(): void
     {
         // The test environment is not 'local', so the CSP is applied.
-        $csp = $this->get('/')->headers->get('Content-Security-Policy');
+        $this->actingAs(User::factory()->admin()->create());
+        $csp = $this->get('/dashboard')->assertOk()->headers->get('Content-Security-Policy');
 
         $this->assertNotNull($csp);
         $this->assertStringContainsString("default-src 'self'", $csp);
@@ -40,6 +41,19 @@ final class SecurityHeadersTest extends TestCase
         $scriptSrc = collect(explode('; ', $csp))->first(fn ($d) => str_starts_with($d, 'script-src'));
         $this->assertStringNotContainsString("'unsafe-inline'", (string) $scriptSrc);
         $this->assertStringNotContainsString('script-src https:', $csp);
+        $this->assertStringContainsString("script-src-attr 'none'", $csp);
+    }
+
+    public function test_redirects_and_json_do_not_inherit_the_application_shell_policy(): void
+    {
+        $redirect = (string) $this->get('/')->assertRedirect()->headers->get('Content-Security-Policy');
+        $json = (new SecurityHeaders)->handle(request(), fn () => response()->json([]));
+
+        foreach ([$redirect, (string) $json->headers->get('Content-Security-Policy')] as $policy) {
+            $this->assertStringNotContainsString('unsafe-eval', $policy);
+            $this->assertStringContainsString("frame-src 'none'", $policy);
+            $this->assertStringContainsString("worker-src 'none'", $policy);
+        }
     }
 
     public function test_only_map_views_allow_street_tiles_and_place_search(): void
@@ -66,6 +80,17 @@ final class SecurityHeadersTest extends TestCase
             $this->assertStringNotContainsString('unsafe-eval', $policy);
             $this->assertStringContainsString("object-src 'none'", $policy);
         }
+    }
+
+    public function test_public_shares_allow_only_the_webassembly_evaluation_needed_by_share_crypto(): void
+    {
+        $policy = (string) $this->get(route('public.share.show', 'sample'))->assertOk()
+            ->headers->get('Content-Security-Policy');
+
+        $this->assertStringContainsString("script-src 'self' 'wasm-unsafe-eval';", $policy);
+        $this->assertStringNotContainsString("'unsafe-eval'", $policy);
+        $this->assertStringContainsString("object-src 'none'", $policy);
+        $this->assertStringNotContainsString('tile.openstreetmap.org', $policy);
     }
 
     public function test_only_html_opts_out_of_edge_transformations(): void

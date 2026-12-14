@@ -1,5 +1,6 @@
 // fileShare component. Extracted from app.js.
 import { openShare, requiresPassword } from '../shared/share-password';
+import { ShareCrypto } from '../vault';
 import { getJson } from '../shared/api';
 import { formatBytes } from '../shared/file-categories';
 
@@ -49,6 +50,20 @@ export default (config = {}, labels = {}) => ({
         this.state = 'ready';
     },
 
+    get shareName() { return this.manifest?.name || ''; },
+    get shareError() { return labels[this.state] || this.error || labels.failed; },
+    folderDescription(name) { return this.folderFileCount(name) + ' ' + labels.items; },
+
+    syncPdfPreview(node, url) {
+        node.replaceChildren();
+        if (!url.startsWith('blob:')) return;
+        const frame = document.createElement('iframe');
+        frame.src = url;
+        frame.title = labels.preview;
+        frame.className = 'h-full w-full rounded bg-white';
+        node.append(frame);
+    },
+
     cwd: '', // current relative folder path within a shared folder ('' = its root)
     get allFiles() { return this.manifest?.files || []; },
     get isFolder() { return this.manifest?.kind === 'folder'; },
@@ -82,8 +97,8 @@ export default (config = {}, labels = {}) => ({
     isPdf(f) { return (f.mime || '') === 'application/pdf'; },
     async _blob(f) {
         const buf = await (await fetch(`${config.blobBase}/${f.ref}`)).arrayBuffer();
-        const fk = await window.ShareCrypto.unwrap(f.key, this.sk);
-        return window.ShareCrypto.decrypt(buf, fk);
+        const fk = await ShareCrypto.unwrap(f.key, this.sk);
+        return ShareCrypto.decrypt(buf, fk);
     },
     async thumbFor(f) {
         if (! this.isImage(f) || this.thumbs[f.ref]) return this.thumbs[f.ref];
