@@ -98,16 +98,22 @@ it('checkpoints previews, skips completed items and resumes after interruption',
 });
 
 it('coalesces requests arriving during startup without losing an explicit face scan', async () => {
+    const store = { touch: vi.fn(), flush: vi.fn().mockResolvedValue(true) };
+    vi.stubGlobal('window', { LLGalleryStore: store });
     const page = gallery();
     page.state = 'ready';
-    page.runBacklog = vi.fn();
-    page.scanFaces = vi.fn();
-    page.scanDuplicates = vi.fn();
-    const startup = page.runPipeline(false);
-    page.runAllJobs();
-    page.runPipeline(false);
+    page.index.photos = [{ id: 'existing', created: '2026-01-01' }];
+    let continueStartup;
+    const backlog = new Promise(resolve => { continueStartup = resolve; });
+    page.runBacklog = vi.fn().mockReturnValueOnce(backlog);
+    page.scanFaces = vi.fn().mockResolvedValue(true);
+    page.scanDuplicates = vi.fn().mockResolvedValue(true);
+    const startup = page.runPipeline();
+    await page.runAllJobs();
+    expect(page.index.photos[0].scanPending.faces).toBe(true);
+    continueStartup();
     await startup;
-    expect(page.runBacklog).toHaveBeenCalledTimes(2);
-    expect(page.scanFaces).toHaveBeenCalledTimes(1);
-    expect(page.scanDuplicates).toHaveBeenCalledTimes(1);
+    expect(page.scanFaces).toHaveBeenCalledOnce();
+    expect(page.scanDuplicates).toHaveBeenCalledOnce();
+    expect(page.index.photos[0].scanPending).toBeUndefined();
 });

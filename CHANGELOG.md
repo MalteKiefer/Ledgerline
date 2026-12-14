@@ -28,6 +28,8 @@
   confirmation.
 * Preserve every remaining member's key wrap during shared vault rotation.
   Preserve pending invitations and reject invitations prepared for stale keys.
+* Preserve queued gallery scans when some photos could not be read or processed.
+
 * Bound contact and bookmark rendering, group visible map markers, and expand the calendar grid once per visible range.
 * Report added, updated and skipped calendar entries. Describe imported feeds as local calendar files.
 * Load major feature bundles only on the pages that use them. Add accessible alternatives to gallery viewer images.

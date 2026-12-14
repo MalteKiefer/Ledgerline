@@ -620,11 +620,10 @@ return {
                 const targets = this._scanTargets(limit);
                 const revision = rebase;
                 const faceScan = intents.some(request => request.faces);
-                const expectedFaceRun = faceGeneration + 1;
-                if (faceScan) await this.scanFaces(false, null, targets);
-                if (!active() || revision !== rebase || (faceScan && (this.facesFailed || faceGeneration !== expectedFaceRun))) continue;
-                await this.scanDuplicates(targets);
+                if (faceScan && !await this.scanFaces(false, null, targets)) continue;
                 if (!active() || revision !== rebase) continue;
+                const duplicatesComplete = await this.scanDuplicates(targets);
+                if (!active() || revision !== rebase || !duplicatesComplete) continue;
 
                 const completed = new Map(requests.map(([photoId, request]) => [photoId, request.id]));
                 for (const photo of this.index.photos) {
@@ -645,7 +644,7 @@ return {
     async runAllJobs() {
         const photo = this._scanTargets()[0];
         const store = window.LLGalleryStore;
-        if (!photo || this.state !== 'ready' || store.degraded || this._pipelineRunning || this.uploading) return;
+        if (!photo || this.state !== 'ready' || store.degraded || this.uploading) return;
         photo.scanPending = { id: crypto.randomUUID(), faces: true, limit: this.scanLimit };
         this._save();
         if (await store.flush()) await this.runPipeline();
@@ -1693,7 +1692,9 @@ return {
         try {
             await this._ensureMeta(targets, (d, t) => { this.dupProgress = { done: d, total: t }; });
             if (epoch !== generation || this.state !== 'ready') return;
-            const items = targets.filter((p) => metaCache[p.id]);
+            const items = targets.filter(photo => metaCache[photo.id]);
+            const complete = targets.every(photo => photo.trashed || metaCache[photo.id]
+                || (!photo.metaRef && (photo.failed || !photo.thumbPending)));
             const N = items.length;
             // Precompute the numeric inputs once: a normalised Float32 CLIP vector
             // plus the 64-bit pHash split into two 32-bit halves (so the worker can
@@ -1718,6 +1719,7 @@ return {
             if (epoch !== generation || this.state !== 'ready') return;
             this.dupGroups = idxGroups
                 .map((g) => g.map((i) => items[i]).sort((a, b) => (b.size || 0) - (a.size || 0)));
+            return complete;
         } finally {
             this.dupScanning = false;
         }
@@ -2163,6 +2165,7 @@ return {
                 changed++;
             }
             if (changed && !await window.LLGalleryStore.flush()) throw new Error('Save failed');
+            return active() && this.facesSkipped === 0;
         } catch {
             if (active()) this.facesFailed = true;
         } finally {

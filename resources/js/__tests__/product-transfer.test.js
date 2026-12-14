@@ -153,13 +153,36 @@ it('passes persisted scan scopes to the resumed pipeline without enabling face s
         index: { photos: [older, newer] },
         runBacklog: vi.fn(),
         scanFaces: vi.fn(),
-        scanDuplicates: vi.fn(),
+        scanDuplicates: vi.fn().mockResolvedValue(true),
     });
 
     await page.runPipeline();
     expect(page.scanFaces).not.toHaveBeenCalled();
     expect(page.scanDuplicates).toHaveBeenCalledExactlyOnceWith([newer]);
     expect(older.scanPending).toBeUndefined();
+    expect(store.flush).toHaveBeenCalledOnce();
+});
+
+it('keeps queued scans when face inference or duplicate metadata are incomplete', async () => {
+    const store = { touch: vi.fn(), flush: vi.fn().mockResolvedValue(true) };
+    vi.stubGlobal('window', { LLGalleryStore: store });
+    const request = { id: 'pending', faces: true, limit: 0 };
+    const photo = { id: 'old', created: '2026-01-01', scanPending: request };
+    const page = Object.assign(gallery(), {
+        state: 'ready',
+        index: { photos: [photo] },
+        runBacklog: vi.fn(),
+        scanFaces: vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true),
+        scanDuplicates: vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true),
+    });
+    await page.runPipeline();
+    expect(page.scanDuplicates).not.toHaveBeenCalled();
+    expect(photo.scanPending).toEqual(request);
+    await page.runPipeline();
+    expect(photo.scanPending).toEqual(request);
+    expect(store.flush).not.toHaveBeenCalled();
+    await page.runPipeline();
+    expect(photo.scanPending).toBeUndefined();
     expect(store.flush).toHaveBeenCalledOnce();
 });
 
