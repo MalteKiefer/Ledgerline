@@ -719,21 +719,21 @@ export default (config = {}, labels = {}) => ({
         if (! src?.share || this.share.busy) return;
         this.share.busy = true; this.share.error = '';
         try {
+            const url = `${config.fileSharesUrl}/${src.share.token}`;
+            const expectedVersion = src.share.version ?? (await getJson(url)).version;
             const keys = await shareKeys(src.share.sk, this.share.password.trim(), src.share);
             const { sealed, refs } = await this._buildShareManifest(keys.protectedKey || keys.sk);
             const body = this._shareBody(sealLabel(sealed, keys), refs);
             if (src.share.hasPassword && ! src.share.protectedKey) body.clear_password = true;
-            // Optimistic concurrency: 409 (→ error) rather than clobber a concurrent
-            // edit from another device. Older shares have no version → blind path.
-            if (src.share.version != null) body.expected_version = src.share.version;
-            const upd = await postForm(`${config.fileSharesUrl}/${src.share.token}`, body, 'PUT');
+            body.expected_version = expectedVersion;
+            const upd = await postForm(url, body, 'PUT');
             if (upd && upd.version != null) src.share.version = upd.version;
             src.share.expiresAt = this.share.expiresAt || null;
             Object.assign(src.share, keys);
             this.share.hasPassword = keys.hasPassword;
             this.share.password = '';
             this.persist();
-        } catch (e) { this.share.error = labels.shareError || 'error'; } finally { this.share.busy = false; }
+        } catch (e) { this.share.error = e.status === 409 ? labels.shareConflict : (labels.shareError || 'error'); } finally { this.share.busy = false; }
     },
     async revokeShare() {
         const src = this._shareSrc();

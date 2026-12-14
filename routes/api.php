@@ -179,6 +179,7 @@ Route::prefix('v1')->group(function (): void {
         // File / folder public share links: create, update metadata, revoke.
         // Mirrors web routes files.shares.{store|update|destroy} on the mobile API.
         Route::post('/files/shares', [FileShareController::class, 'store'])->middleware('throttle:60,1')->name('api.files.shares.store');
+        Route::get('/files/shares/{token}', [FileShareController::class, 'version'])->middleware('throttle:60,1')->name('api.files.shares.version');
         Route::put('/files/shares/{token}', [FileShareController::class, 'update'])->middleware('throttle:60,1')->name('api.files.shares.update');
         Route::delete('/files/shares/{token}', [FileShareController::class, 'destroy'])->middleware('throttle:60,1')->name('api.files.shares.destroy');
 
@@ -202,6 +203,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/gallery/geocode', ClientOnlyController::class)->middleware('module:gallery', 'throttle:60,1')->name('api.gallery.geocode');
         // Album public share links (parity with files.shares): create, update metadata, revoke.
         Route::post('/gallery/shares', [GalleryShareController::class, 'store'])->middleware('throttle:60,1')->name('api.gallery.shares.store');
+        Route::get('/gallery/shares/{token}', [GalleryShareController::class, 'version'])->middleware('throttle:60,1')->name('api.gallery.shares.version');
         Route::put('/gallery/shares/{token}', [GalleryShareController::class, 'update'])->middleware('throttle:60,1')->name('api.gallery.shares.update');
         Route::delete('/gallery/shares/{token}', [GalleryShareController::class, 'destroy'])->middleware('throttle:60,1')->name('api.gallery.shares.destroy');
 

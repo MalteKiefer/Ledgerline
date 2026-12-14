@@ -182,11 +182,23 @@ class PublicShareApiTest extends TestCase
         $this->get("/api/v1/s/{$share->token}/blob/{$ref}")->assertNotFound();
     }
 
-    public function test_blob_returns_403_when_download_disabled(): void
+    public function test_preview_only_album_serves_only_its_listed_previews(): void
     {
         $owner = $this->makeUser();
         $share = $this->makeShare($owner, ['allow_download' => false]);
-        $ref = $this->makeGalleryBlob($owner, $share);
+        $preview = $this->makeGalleryBlob($owner, $share);
+        $original = (string) Str::uuid();
+        GalleryBlob::create(['blob' => $original, 'user_id' => $owner->id, 'size' => 6]);
+        Storage::disk(config('files.disk'))->put('gallery/'.$original, 'sealed');
+
+        $this->get("/api/v1/s/{$share->token}/blob/{$preview}")->assertOk();
+        $this->get("/api/v1/s/{$share->token}/blob/{$original}")->assertNotFound();
+    }
+
+    public function test_file_share_download_flag_still_applies(): void
+    {
+        $share = $this->makeShare($this->makeUser(), ['kind' => 'file', 'allow_download' => false]);
+        $ref = (string) Str::uuid();
 
         $this->get("/api/v1/s/{$share->token}/blob/{$ref}")->assertForbidden();
     }

@@ -11,7 +11,7 @@ import { needsMultipart, uploadEncryptedParts } from '../shared/multipart-upload
 import { addStreetMap, localCoordinates } from '../shared/offline-map';
 import { shareKeys, sealLabel } from '../shared/share-password';
 // Gallery module (ZK photos/albums/people/search/map). Extracted from app.js.
-import { postForm } from '../shared/api';
+import { getJson, postForm } from '../shared/api';
 import { fetchDecrypt, fetchDecryptWorker, queueBlobDelete, thumbLane } from '../shared/blob-io';
 import { padBlob } from '../shared/padme';
 import { formatBytes } from '../shared/file-categories';
@@ -1577,21 +1577,21 @@ return {
         if (! al || ! al.share || this.share.busy) return;
         this.share.busy = true; this.share.error = '';
         try {
+            const url = `${config.sharesUrl}/${al.share.token}`;
+            const expectedVersion = al.share.version ?? (await getJson(url)).version;
             const keys = await shareKeys(al.share.sk, this.share.password.trim(), al.share);
             const { sealed, refs } = await this._buildShareManifest(al, keys.protectedKey || keys.sk, this.share.allowDownload);
             const body = this._shareBody(sealLabel(sealed, keys), refs);
             if (al.share.hasPassword && ! al.share.protectedKey) body.clear_password = true;
-            // Optimistic concurrency: reject (409 → error) rather than clobber a
-            // concurrent edit from another device. Older shares have no version → blind.
-            if (al.share.version != null) body.expected_version = al.share.version;
-            const upd = await postForm(`${config.sharesUrl}/${al.share.token}`, body, 'PUT');
+            body.expected_version = expectedVersion;
+            const upd = await postForm(url, body, 'PUT');
             if (upd && upd.version != null) al.share.version = upd.version;
             al.share.allowDownload = this.share.allowDownload;
             al.share.expiresAt = this.share.expiresAt || null;
             Object.assign(al.share, keys);
             this.share.password = '';
             this._save();
-        } catch (e) { this.share.error = labels.shareError || 'Error'; } finally { this.share.busy = false; }
+        } catch (e) { this.share.error = e.status === 409 ? labels.shareConflict : (labels.shareError || 'Error'); } finally { this.share.busy = false; }
     },
 
     _revokeShareRequest(token) {

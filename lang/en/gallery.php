@@ -202,6 +202,7 @@ return [
     'share_close' => 'Close',
     'share_copy' => 'Copy link',
     'share_copied' => 'Link copied',
+    'share_conflict' => 'This link changed elsewhere. Reload the page before trying again.',
     'share_error' => 'Could not create the share link.',
     // Public viewer page
     'share_page_title' => 'Shared album',

@@ -289,6 +289,7 @@ Route::middleware('auth')->group(function (): void {
     // under the link's fragment key) before it arrives — ciphertext + access
     // controls only. Served publicly via the shared /s/{token} routes.
     Route::post('/files/shares', [FileShareController::class, 'store'])->middleware('throttle:60,1')->name('files.shares.store');
+    Route::get('/files/shares/{token}', [FileShareController::class, 'version'])->middleware('throttle:60,1')->name('files.shares.version');
     Route::put('/files/shares/{token}', [FileShareController::class, 'update'])->middleware('throttle:60,1')->name('files.shares.update');
     Route::delete('/files/shares/{token}', [FileShareController::class, 'destroy'])->middleware('throttle:60,1')->name('files.shares.destroy');
 
@@ -318,6 +319,7 @@ Route::middleware('auth')->group(function (): void {
     // list + per-blob keys re-wrapped under the link's fragment key) before it
     // arrives, so these only ever carry ciphertext + coarse access controls.
     Route::post('/gallery/shares', [GalleryShareController::class, 'store'])->middleware('throttle:60,1')->name('gallery.shares.store');
+    Route::get('/gallery/shares/{token}', [GalleryShareController::class, 'version'])->middleware('throttle:60,1')->name('gallery.shares.version');
     Route::put('/gallery/shares/{token}', [GalleryShareController::class, 'update'])->middleware('throttle:60,1')->name('gallery.shares.update');
     Route::delete('/gallery/shares/{token}', [GalleryShareController::class, 'destroy'])->middleware('throttle:60,1')->name('gallery.shares.destroy');
     Route::post('/gallery/process', ClientOnlyController::class)->middleware('module:gallery', 'throttle:1200,1')->name('gallery.process');

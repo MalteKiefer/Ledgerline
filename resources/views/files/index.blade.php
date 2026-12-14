@@ -42,6 +42,7 @@
         extractEmptyOne: @js(__('files.extract_empty_one')),
         extractFailedOne: @js(__('files.extract_failed_one')),
         shareError: @js(__('files.share_error')),
+        shareConflict: @js(__('files.share_conflict')),
         shareEmpty: @js(__('files.share_empty')),
         shareCopied: @js(__('files.share_copied')),
         convertConfirm: @js(__('files.convert_confirm')),
