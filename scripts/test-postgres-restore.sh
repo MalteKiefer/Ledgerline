@@ -41,7 +41,7 @@ export APP_ENV=testing APP_CONFIG_CACHE="$tmp/config.php" LARAVEL_STORAGE_PATH="
 mkdir -p "$LARAVEL_STORAGE_PATH"/{app/private,logs,framework/{testing,views,cache/data,sessions}}
 export DB_CONNECTION=pgsql DB_URL='' DB_HOST=127.0.0.1 DB_PORT DB_DATABASE DB_USERNAME=restore DB_PASSWORD="$POSTGRES_PASSWORD"
 export SESSION_DRIVER=array CACHE_STORE=array FILES_DISK=local MAIL_MAILER=array QUEUE_CONNECTION=sync
-vendor/bin/phpunit --do-not-cache-result tests/Integration/EncryptedPostgresRestoreTest.php
+vendor/bin/phpunit --do-not-record-test-run-history tests/Integration/EncryptedPostgresRestoreTest.php
 
 # Exercise the real Redis queue and overlap lock with two independent PHP processes.
 image=$(awk '/image: valkey\/valkey:/ {print $2}' docker-compose.yml)
