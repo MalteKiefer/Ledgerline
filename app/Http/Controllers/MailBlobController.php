@@ -7,7 +7,6 @@ namespace App\Http\Controllers;
 use App\Models\MailBlob;
 use App\Models\MailMessage;
 use App\Support\BlobAudit;
-use App\Support\BlobWriteLock;
 use App\Support\Mail\SealedMail;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -93,41 +92,6 @@ class MailBlobController extends BlobStoreController
             }
             throw $e;
         }
-    }
-
-    /** Stage a sealed RFC822 blob before an atomic account transfer publishes it. */
-    public function stageTransfer(Request $request): JsonResponse
-    {
-        $user = $this->requireUser($request);
-        $request->validate(['file' => ['required', 'file', 'max:32769']]);
-        abort_if(array_diff(array_keys($request->all()), ['file']) !== [], 422);
-        $file = $request->file('file');
-        abort_unless($file instanceof UploadedFile && $file->getClientOriginalName() === 'blob.enc', 422);
-        $size = (int) $file->getSize();
-        $header = file_get_contents($file->getPathname(), false, null, 0, 28);
-        abort_unless(is_string($header) && SealedMail::validFrame($header, $size), 422);
-        $id = (string) Str::uuid();
-        $path = 'mail/'.$id;
-        $disk = $this->disk();
-
-        try {
-            abort_if($disk->putFileAs('mail', $file, $id) === false || $disk->size($path) !== $size, 500);
-            BlobWriteLock::run('mail', $user->id, function () use ($user, $request, $size, $id): void {
-                DB::transaction(function () use ($user, $request, $size, $id): void {
-                    $user->newQuery()->whereKey($user->id)->lockForUpdate()->firstOrFail();
-                    $quota = $this->quotaBytes($user->id);
-                    abort_if($quota > 0 && $this->usedBytesFor($request) + $size > $quota, 413);
-                    MailBlob::create(['user_id' => $user->id, 'blob' => $id, 'size' => $size, 'created_at' => now()]);
-                });
-            });
-        } catch (\Throwable $e) {
-            if (! MailBlob::query()->whereKey($id)->exists()) {
-                $disk->delete($path);
-            }
-            throw $e;
-        }
-
-        return response()->json(['id' => $id], 201);
     }
 
     private function duplicate(Request $request, MailMessage $message): JsonResponse

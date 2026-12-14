@@ -1,6 +1,7 @@
 import { VaultShareCrypto, vaultCryptoPrimitives } from '../vault';
 import { readRoot } from './store-scope';
 import { mailTag } from './mail-import';
+import { padBlob } from './padme';
 import { jsonHeaders } from './api';
 
 const encoder = new TextEncoder();
@@ -13,6 +14,7 @@ const maxBuffer = 256 * 1024 * 1024;
 const kdfMemory = 64 * 1024 * 1024;
 const kdfOps = 3;
 const maxMail = 2000;
+const maxObjects = 5000;
 
 const sharded = {
     contacts: () => window.LLContactsStore,
@@ -263,6 +265,7 @@ export async function exportAccountArchive(passphrase, guard, progress, vault = 
         let total = 0;
         const payloads = [];
         for (const blob of blobs.values()) {
+            if (blobs.size > maxObjects) throw new Error('The transfer contains too many objects');
             guard();
             const file = await blobBytes(await fetch('/' + blob.module + '/raw/' + blob.id, {
                 credentials: 'same-origin', cache: 'no-store',
@@ -333,7 +336,7 @@ async function openArchive(file, passphrase, crypto) {
         requireObject(manifest);
         if (manifest.version !== 1 || !Array.isArray(manifest.roots) || !Array.isArray(manifest.blobs)
             || !Array.isArray(manifest.mail) || (!manifest.roots.length && !manifest.mail.length)
-            || manifest.roots.length > 20 || manifest.blobs.length > 30000 || manifest.mail.length > maxMail) {
+            || manifest.roots.length > 20 || manifest.blobs.length > maxObjects || manifest.mail.length > maxMail) {
             throw new Error('Invalid account archive index');
         }
         const blobs = new Map();
@@ -359,11 +362,11 @@ async function openArchive(file, passphrase, crypto) {
     }
 }
 
-async function uploadBlob(blob, guard) {
+async function uploadBlob(runPath, blob, guard) {
     guard();
     const data = new FormData();
     data.append('file', blob.payload, 'blob.enc');
-    const url = blob.module === 'mail' ? '/account/transfer/mail' : '/' + blob.module + '/upload';
+    const url = runPath + '/objects/' + blob.module;
     const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -375,7 +378,7 @@ async function uploadBlob(blob, guard) {
     if (!response.ok) throw new Error('Destination storage rejected an account blob');
     const row = await response.json();
     if (!row.id || !uuid.test(row.id)) throw new Error('Destination returned an invalid object ID');
-    const uploaded = await blobBytes(await fetch('/' + blob.module + '/raw/' + row.id, {
+    const uploaded = await blobBytes(await fetch(runPath + '/objects/' + row.id, {
         credentials: 'same-origin', cache: 'no-store',
     }));
     guard();
@@ -422,8 +425,8 @@ function collectImportPlan(roots, blobs, used) {
     });
 }
 
-async function prepareRoot(name, data, vault, guard) {
-    if (Object.hasOwn(sharded, name)) return sharded[name]().prepareTransferRoot(data, guard);
+async function prepareRoot(name, data, vault, guard, stageBlob) {
+    if (Object.hasOwn(sharded, name)) return sharded[name]().prepareTransferRoot(data, guard, stageBlob);
     return { ciphertext: vault.sealManifest({ scope: 'module/' + moduleName(name), data }), refs: [] };
 }
 
@@ -516,7 +519,7 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
                         }
                         used.add(identity);
                     }
-                    blob.prepareMetadata = () => {
+                    blob.prepareMetadata = async () => {
                         for (const { node, ref, id, disk, key: field } of bindings) {
                             const crop = blobs.get(collectionKey(disk, id));
                             node[field] = destinationWrap(crop, key, vault);
@@ -526,25 +529,41 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
                             name: 'blob.enc', mime: 'application/octet-stream',
                         }, key);
                         blob.wrap = encrypted.encFileKey;
-                        return encrypted.blob;
+                        return padBlob(encrypted.blob);
                     };
                 }
             } finally { plaintext.fill(0); }
         }
         if (used.size !== blobs.size) throw new Error('Unexpected unreferenced archive data');
+        guard();
+        const opened = await fetch('/account/transfer/begin', {
+            method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ current_password: accountPassword }),
+        });
+        if (!opened.ok) throw new Error('The transfer could not be authorized');
+        const { id: run } = await opened.json();
+        if (typeof run !== 'string' || !uuid.test(run)) throw new Error('Invalid transfer identifier');
+        const runPath = '/account/transfer/' + run;
         const preparedMail = await prepareMail(mail, blobs, key, crypto, vault, guard);
 
+        const stageBlob = async (module, payload) => {
+            const expected = await sha256(await payload.arrayBuffer(), crypto);
+            const { id, uploaded } = await uploadBlob(runPath, { module, payload }, guard);
+            if (uploaded.size !== payload.size || await sha256(await uploaded.arrayBuffer(), crypto) !== expected) {
+                throw new Error('Destination did not preserve an account shard');
+            }
+            return id;
+        };
         let complete = 0;
         const ordinary = [...blobs.values()].filter(blob => !blob.metadata);
         const metadata = [...blobs.values()].filter(blob => blob.metadata);
         for (const blob of [...ordinary, ...metadata]) {
             guard();
             if (blob.metadata) {
-                blob.payload = blob.prepareMetadata();
+                blob.payload = await blob.prepareMetadata();
                 blob.size = blob.payload.size;
                 blob.hash = await sha256(await blob.payload.arrayBuffer(), crypto);
             }
-            const { id, uploaded } = await uploadBlob(blob, guard);
+            const { id, uploaded } = await uploadBlob(runPath, blob, guard);
             if (uploaded.size !== blob.size || await sha256(await uploaded.arrayBuffer(), crypto) !== blob.hash) {
                 throw new Error('Destination did not preserve an account blob');
             }
@@ -570,7 +589,7 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
                     if (!refs.has(disk)) refs.set(disk, new Set());
                     refs.get(disk).add(node[ref]);
                 }
-                const staged = await prepareRoot(store.name, record.data, vault, guard);
+                const staged = await prepareRoot(store.name, record.data, vault, guard, stageBlob);
                 history.push({ version: record.version, ciphertext: staged.ciphertext, saved_at: record.saved_at });
                 if (staged.refs.length) {
                     if (!refs.has(store.name)) refs.set(store.name, new Set());
@@ -581,18 +600,21 @@ export async function importAccountArchive(file, passphrase, accountPassword, gu
             manifest.push({ store: store.name, version, ciphertext, history });
         }
         guard();
-        const response = await fetch('/account/transfer', {
-            method: 'POST', headers: jsonHeaders(),
-            body: JSON.stringify({
-                roots: manifest,
-                mail: preparedMail.map(row => ({ ...row, id: blobs.get(collectionKey('mail', row.id)).destination })),
-                refs: [...refs].map(([module, ids]) => ({ module, ids: [...ids] })),
-                current_password: accountPassword,
-            }),
-        });
-        const saved = await response.json();
-        if (!response.ok || saved.stores !== manifest.length || saved.mail !== preparedMail.length) {
-            throw new Error('Account transfer could not be committed');
+        let saved;
+        try {
+            const response = await fetch(runPath, {
+                method: 'POST', headers: jsonHeaders(),
+                body: JSON.stringify({
+                    roots: manifest,
+                    mail: preparedMail.map(row => ({ ...row, id: blobs.get(collectionKey('mail', row.id)).destination })),
+                    refs: [...refs].map(([module, ids]) => ({ module, ids: [...ids] })),
+                }),
+            });
+            if (response.ok) saved = await response.json();
+        } catch { /* Publication may have completed before the response was lost. */ }
+        if (saved?.state !== 'completed') saved = await download(runPath);
+        if (saved.state !== 'completed' || saved.stores !== manifest.length || saved.mail !== preparedMail.length) {
+            throw new Error('The destination has no completed transfer receipt');
         }
         return saved.stores + saved.mail;
     } finally { key.fill(0); }

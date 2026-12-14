@@ -125,14 +125,13 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             return state.data;
         },
 
-        async prepareTransferRoot(data, guard) {
+        async prepareTransferRoot(data, guard, stageBlob) {
             const detached = makeShardedStore({ prefix, recordKey, collections });
-            const seal = detached._sealBlob.bind(detached);
             detached._sealBlob = async bytes => {
                 guard();
-                const result = await seal(bytes);
-                guard();
-                return result;
+                const enc = window.Vault.encryptContent(bytes, { name: 'shard.enc', mime: 'application/octet-stream' });
+                const ref = await stageBlob(prefix.slice(1), await padBlob(enc.blob));
+                return { ref, key: enc.encFileKey };
             };
             const root = await detached._buildRoot(data);
             guard();

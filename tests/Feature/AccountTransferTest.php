@@ -8,6 +8,7 @@ use App\Models\ModuleStore;
 use App\Models\StoreHistory;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -35,38 +36,128 @@ final class AccountTransferTest extends TestCase
     public function test_publish_requires_password_and_preserves_a_retained_root_in_an_empty_vault(): void
     {
         $owner = $this->setUpVault();
-        $this->postJson(route('account.transfer.receive'), array_replace($this->transfer(), ['current_password' => 'incorrect']))
-            ->assertUnprocessable();
-        $this->assertDatabaseCount('module_stores', 0);
+        $this->postJson(route('account.transfer.begin'), ['current_password' => 'incorrect'])->assertUnprocessable();
+        $this->assertDatabaseCount('account_transfer_runs', 0);
+        $run = $this->begin();
+        $this->getJson(route('account.transfer.status', $run))->assertJsonPath('state', 'pending');
 
-        $this->postJson(route('account.transfer.receive'), $this->transfer())
+        $this->postJson(route('account.transfer.receive', $run), $this->transfer())
             ->assertOk()->assertJson(['stores' => 1, 'mail' => 0]);
         $this->assertDatabaseHas('module_stores', ['user_id' => $owner->id, 'module' => 'todos', 'version' => 2]);
         $this->assertDatabaseHas('store_history', ['user_id' => $owner->id, 'module' => 'store:todos', 'version' => 1]);
         $this->assertDatabaseHas('store_history', ['user_id' => $owner->id, 'module' => 'store:todos', 'version' => 2]);
 
-        $this->postJson(route('account.transfer.receive'), $this->transfer())->assertConflict();
+        $this->getJson(route('account.transfer.status', $run))->assertJson(['state' => 'completed', 'stores' => 1]);
+        $this->postJson(route('account.transfer.receive', $run), $this->transfer())->assertOk();
+        $this->assertDatabaseCount('module_stores', 1);
+        $this->postJson(route('account.transfer.begin'), ['current_password' => 'password'])->assertConflict();
     }
 
     public function test_publish_is_atomic_on_invalid_history_or_blob_ownership(): void
     {
         $this->setUpVault();
+        $run = $this->begin();
         $transfer = $this->transfer();
         $transfer['roots'][] = [
             'store' => 'store:calendar', 'version' => 1, 'ciphertext' => self::sealed('new calendar'),
             'history' => [['version' => 1, 'ciphertext' => self::sealed('duplicate version'), 'saved_at' => null]],
         ];
-        $this->postJson(route('account.transfer.receive'), $transfer)->assertUnprocessable();
+        $this->postJson(route('account.transfer.receive', $run), $transfer)->assertUnprocessable();
         $this->assertDatabaseCount('module_stores', 0);
         $this->assertDatabaseCount('store_history', 0);
 
         $other = User::factory()->admin()->create();
         $blob = (string) Str::uuid();
         $this->app['db']->table('file_blobs')->insert(['user_id' => $other->id, 'blob' => $blob, 'size' => 300, 'created_at' => now()]);
-        $this->postJson(route('account.transfer.receive'), array_replace($this->transfer(), ['refs' => [['module' => 'files', 'ids' => [$blob]]]]))
+        $this->postJson(route('account.transfer.receive', $run), array_replace($this->transfer(), ['refs' => [['module' => 'files', 'ids' => [$blob]]]]))
             ->assertUnprocessable();
         $this->assertDatabaseCount('module_stores', 0);
         $this->assertDatabaseCount('store_history', 0);
+    }
+
+    public function test_interrupted_staging_is_unowned_and_protected_until_reclaimed(): void
+    {
+        $disk = Storage::fake(config('files.disk'));
+        $owner = $this->setUpVault();
+        $run = $this->begin();
+        $id = $this->post(route('account.transfer.stage', [$run, 'files']), [
+            'file' => self::sealedUpload(1),
+        ], ['Accept' => 'application/json'])->assertCreated()->json('id');
+        $this->assertIsString($id);
+        $this->get(route('files.raw', $id))->assertNotFound();
+        $this->get(route('account.transfer.staged', [$run, $id]))->assertOk();
+        $this->actingAs(User::factory()->admin()->create())
+            ->get(route('account.transfer.staged', [$run, $id]))->assertNotFound();
+        $this->actingAs($owner);
+        $this->assertDatabaseCount('file_blobs', 0);
+
+        config(['files.blob_orphan_grace_hours' => 0]);
+        $this->travel(2)->minutes();
+        $this->artisan('files:sweep-orphans')->assertSuccessful();
+        $disk->assertExists('files/'.$id);
+
+        $this->postJson(route('account.transfer.begin'), ['current_password' => 'password'])->assertConflict();
+        $this->travel(61)->minutes();
+        $this->getJson(route('account.transfer.status', $run))->assertJsonPath('state', 'expired');
+        $this->artisan('account-transfer:expire')->assertSuccessful();
+        $disk->assertMissing('files/'.$id);
+        $newRun = $this->begin();
+        $this->getJson(route('account.transfer.status', $run))->assertNotFound();
+        $this->postJson(route('account.transfer.receive', $newRun), array_replace($this->transfer(), [
+            'refs' => [['module' => 'files', 'ids' => [$id]]],
+        ]))->assertUnprocessable();
+        $this->assertDatabaseCount('module_stores', 0);
+        $this->assertDatabaseCount('file_blobs', 0);
+        $this->artisan('files:sweep-orphans')->assertSuccessful();
+        $disk->assertMissing('files/'.$id);
+    }
+
+    public function test_mail_and_its_ownership_publish_with_the_receipt(): void
+    {
+        Storage::fake(config('files.disk'));
+        $owner = $this->setUpVault();
+        $run = $this->begin();
+        $id = $this->post(route('account.transfer.stage', [$run, 'mail']), [
+            'file' => self::sealedUpload(1),
+        ], ['Accept' => 'application/json'])->assertCreated()->json('id');
+        $this->assertIsString($id);
+        $this->get(route('mail.raw', $id))->assertNotFound();
+        $this->assertDatabaseCount('mail_messages', 0);
+
+        $this->postJson(route('account.transfer.receive', $run), array_replace($this->transfer(), [
+            'mail' => [[
+                'id' => $id, 'folder' => 'Inbox', 'saved_at' => '2026-01-01T04:00:00Z', 'trashed' => true,
+                'sealed_key' => self::memberKey('destination'), 'dedup' => str_repeat('a', 64),
+                'envelope' => null, 'envelope_key' => null,
+            ]],
+        ]))->assertOk()->assertJson(['state' => 'completed', 'stores' => 1, 'mail' => 1]);
+        $this->assertDatabaseHas('mail_messages', ['id' => $id, 'user_id' => $owner->id, 'folder' => 'Inbox']);
+        $this->assertDatabaseHas('mail_blobs', ['blob' => $id, 'user_id' => $owner->id, 'size' => 1024]);
+        $this->get(route('mail.raw', $id))->assertOk();
+        $this->travel(2)->days();
+        $this->artisan('account-transfer:expire')->assertSuccessful();
+        $this->getJson(route('account.transfer.status', $run))->assertNotFound();
+        $this->get(route('mail.raw', $id))->assertOk();
+    }
+
+    public function test_publish_refuses_a_destination_changed_after_start(): void
+    {
+        $owner = $this->setUpVault();
+        $run = $this->begin();
+        ModuleStore::create(['user_id' => $owner->id, 'module' => 'calendar', 'ciphertext' => self::sealed('existing'), 'version' => 1]);
+        $this->postJson(route('account.transfer.receive', $run), $this->transfer())->assertConflict();
+        $this->assertDatabaseCount('module_stores', 1);
+        $this->assertDatabaseCount('store_history', 0);
+        $this->getJson(route('account.transfer.status', $run))->assertJsonPath('state', 'pending');
+    }
+
+    private function begin(): string
+    {
+        $id = $this->postJson(route('account.transfer.begin'), ['current_password' => 'password'])
+            ->assertCreated()->json('id');
+        $this->assertIsString($id);
+
+        return $id;
     }
 
     private function setUpVault(): User
@@ -85,7 +176,6 @@ final class AccountTransferTest extends TestCase
     private function transfer(): array
     {
         return [
-            'current_password' => 'password',
             'roots' => [[
                 'store' => 'store:todos', 'version' => 2, 'ciphertext' => self::sealed('new root'),
                 'history' => [['version' => 1, 'ciphertext' => self::sealed('old root'), 'saved_at' => '2026-01-01T04:00:00Z']],

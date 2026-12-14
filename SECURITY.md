@@ -116,8 +116,13 @@ Profile transfer guidance distinguishes signing in to the same vault from moving
 private records into a separately initialized vault. Account archives use
 Argon2id and an authenticated manifest. The browser verifies the encrypted
 objects, rewraps their keys and prepares the destination roots. An authenticated,
-password-confirmed request publishes those roots and archived mail together in
-an empty destination. Source data stays in the source account. Retained
+password-confirmed transfer stages unowned ciphertext. An owner-scoped receipt
+confirms publication of those roots, ownership records and archived mail in one
+transaction in an empty destination. Unpublished ciphertext is inaccessible
+through normal object routes. Only one physical staging allocation per account
+is permitted. The expiry command reclaims abandoned objects before another
+run can start. Finished receipts expire separately from their owned objects.
+Source data stays in the source account. Retained
 snapshots with unavailable objects block the export.
 
 An account archive excludes Ledgerline sign-in credentials and device or

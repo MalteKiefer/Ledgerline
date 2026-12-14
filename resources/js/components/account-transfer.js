@@ -7,6 +7,11 @@ export default () => ({
     completed: 0,
     total: 0,
 
+    get locked() { return !this.$store.vault.unlocked; },
+    get hasProgress() { return this.busy && this.total > 0; },
+
+    openVault() { this.$dispatch('vault-panel'); },
+
     guard(key) {
         if (!key || !window.Vault.unlocked() || window.Vault.vk !== key) {
             throw new Error('Vault session changed');

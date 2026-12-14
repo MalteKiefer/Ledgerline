@@ -58,18 +58,26 @@ describe('private account transfer', () => {
         ]);
         let next = 0;
         let payload = null;
+        const runPath = '/account/transfer/12345678-1000-4000-8000-012345678999';
         vi.stubGlobal('fetch', vi.fn(async (path, request) => {
-            if (path === '/account/transfer' && request.method === 'POST') {
-                payload = JSON.parse(request.body);
-                return Response.json({ stores: 1, mail: 0 });
+            if (path === '/account/transfer/begin') {
+                expect(JSON.parse(request.body).current_password).toBe('login password');
+                return Response.json({ id: runPath.split('/').pop() });
             }
+            if (path === runPath && request.method === 'POST') {
+                payload = JSON.parse(request.body);
+                throw new Error('Commit response was interrupted');
+            }
+            if (path === runPath) return Response.json({ state: 'completed', stores: 1, mail: 0 });
             if (path === '/account/transfer') return Response.json(Vault.vk === previous ? source : empty);
-            if (path === '/gallery/upload') {
+            if (path === runPath + '/objects/gallery') {
                 const id = '98765432-2000-4000-8000-01234567890' + ++next;
                 stored.set(id, request.body.get('file'));
                 return Response.json({ id });
             }
-            if (path.startsWith('/gallery/raw/')) return new Response(stored.get(path.split('/').pop()));
+            if (path.startsWith('/gallery/raw/') || path.startsWith(runPath + '/objects/')) {
+                return new Response(stored.get(path.split('/').pop()));
+            }
             throw new Error('Unsupported request ' + path);
         }));
         const archive = await exportAccountArchive(passphrase, guard, progress);

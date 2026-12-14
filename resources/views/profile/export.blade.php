@@ -18,7 +18,7 @@
             <h2 class="text-lg font-semibold">{{ __('account.archive_heading') }}</h2>
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ __('account.archive_description') }}</p>
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ __('account.archive_limits') }}</p>
-            <x-button type="button" variant="secondary" x-show="!$store.vault.unlocked" x-on:click="$dispatch('vault-panel')" class="mt-3">{{ __('vault.unlock') }}</x-button>
+            <x-button type="button" variant="secondary" x-show="locked" x-on:click="openVault" class="mt-3">{{ __('vault.unlock') }}</x-button>
 
             <div class="mt-4 grid gap-6 md:grid-cols-2">
                 <form @submit.prevent="downloadArchive" class="space-y-4">
@@ -56,7 +56,7 @@
                 </form>
             </div>
 
-            <progress x-show="busy && total" x-cloak :value="completed" :max="total"
+            <progress x-show="hasProgress" x-cloak :value="completed" :max="total"
                 aria-label="{{ __('account.archive_progress') }}" class="mt-4 w-full"></progress>
             <p role="status" aria-live="polite" class="mt-2 text-sm" x-text="status"></p>
         </section>
