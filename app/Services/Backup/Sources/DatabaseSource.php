@@ -15,7 +15,9 @@ use Illuminate\Support\Facades\Schema;
 
 final class DatabaseSource implements BackupSource
 {
-    private const TRANSIENT_TRANSFER_TABLES = ['account_transfer_objects', 'account_transfer_runs'];
+    private const TRANSIENT_TRANSFER_TABLES = [
+        'account_transfer_objects', 'account_transfer_runs', 'public_share_staged_blobs', 'public_share_handoffs',
+    ];
 
     public function build(): BackupArtifact
     {

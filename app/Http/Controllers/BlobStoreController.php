@@ -833,8 +833,15 @@ abstract class BlobStoreController extends Controller
         $ledger = $this->scopeLedger($request);
         $blob = $ledger->getModel()->qualifyColumn('blob');
 
-        return $ledger->whereNotExists(DB::table('transfer_history_blobs')
+        $ledger->whereNotExists(DB::table('transfer_history_blobs')
             ->where('module', $this->module())
             ->whereColumn('blob', $blob));
+        if (in_array($this->module(), ['files', 'gallery'], true)) {
+            $ledger->whereNotExists(DB::table('public_share_blob_bindings')
+                ->where('module', $this->module())
+                ->whereColumn('blob', $blob));
+        }
+
+        return $ledger;
     }
 }

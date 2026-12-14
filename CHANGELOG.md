@@ -7,6 +7,9 @@
   an object storage failure.
 * Use one ownership check and ciphertext reader for public links on the web
   and device API.
+* Transfer an existing public link between accounts on the same installation.
+  Keep the original URL and copy its published ciphertext after both accounts
+  have confirmed the transfer.
 
 * Prepare the 3.0.0 application and extension version. Device clients must
   follow OpenAPI for sensitive account operations and versioned shares.

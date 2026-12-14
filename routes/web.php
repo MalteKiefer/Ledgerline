@@ -38,6 +38,7 @@ use App\Http\Controllers\PasswordsStoreController;
 use App\Http\Controllers\PreferencesController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PublicShareController;
+use App\Http\Controllers\PublicShareHandoffController;
 use App\Http\Controllers\Settings\BackupController as SettingsBackupController;
 use App\Http\Controllers\Settings\CompanyController as SettingsCompanyController;
 use App\Http\Controllers\Settings\ContactsController as SettingsContactsController;
@@ -110,6 +111,15 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/profile/appearance', [ProfileController::class, 'appearance'])->name('profile.appearance');
     Route::get('/profile/calendar', [ProfileController::class, 'calendar'])->middleware('module:calendar')->name('profile.calendar');
     Route::get('/profile/export', [ProfileController::class, 'exportPage'])->name('profile.export');
+    Route::get('/profile/public-link-transfers', [PublicShareHandoffController::class, 'index'])->name('profile.public-link-transfers');
+    Route::post('/account/public-links/{token}/offer', [PublicShareHandoffController::class, 'offer'])
+        ->middleware(['throttle:5,1,public-handoff-offer:', RequireCurrentPassword::class])->name('account.public-handoffs.offer');
+    Route::post('/account/public-link-transfers/{id}/accept', [PublicShareHandoffController::class, 'accept'])
+        ->whereUuid('id')->middleware(['throttle:5,1,public-handoff-accept:', RequireCurrentPassword::class])->name('account.public-handoffs.accept');
+    Route::post('/account/public-link-transfers/{id}/advance', [PublicShareHandoffController::class, 'advance'])
+        ->whereUuid('id')->middleware('throttle:120,1,public-handoff-copy:')->name('account.public-handoffs.advance');
+    Route::delete('/account/public-link-transfers/{id}', [PublicShareHandoffController::class, 'cancel'])
+        ->whereUuid('id')->middleware('throttle:20,1,public-handoff-cancel:')->name('account.public-handoffs.cancel');
     Route::get('/profile/danger', [ProfileController::class, 'danger'])->name('profile.danger');
     Route::get('/profile/avatar', ClientOnlyController::class)->name('profile.avatar');
     Route::post('/profile/avatar', ClientOnlyController::class)->middleware('throttle:30,1')->name('profile.avatar.store');

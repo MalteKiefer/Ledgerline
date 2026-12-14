@@ -327,6 +327,7 @@ window.llToast = toast;
 
 const pageModules = {
     accountTransfer: () => import('./components/account-transfer'),
+    publicLinkHandoff: () => import('./components/public-link-handoff'),
     vaultGallery: () => import('./components/gallery'),
     vaultFiles: () => import('./components/files'),
     calendar: () => import('./components/calendar'),

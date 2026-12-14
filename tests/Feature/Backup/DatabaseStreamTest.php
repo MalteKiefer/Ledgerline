@@ -61,6 +61,8 @@ class DatabaseStreamTest extends TestCase
         $schema = Mockery::mock(Builder::class);
         $schema->shouldReceive('hasTable')->once()->with('account_transfer_runs')->andReturnTrue();
         $schema->shouldReceive('hasTable')->once()->with('account_transfer_objects')->andReturnTrue();
+        $schema->shouldReceive('hasTable')->once()->with('public_share_handoffs')->andReturnFalse();
+        $schema->shouldReceive('hasTable')->once()->with('public_share_staged_blobs')->andReturnFalse();
         DB::shouldReceive('connection')->once()->with('backup-schema')->andReturn($source);
         $source->shouldReceive('getSchemaBuilder')->once()->andReturn($schema);
 
@@ -104,9 +106,15 @@ class DatabaseStreamTest extends TestCase
         $db->exec('CREATE TABLE store_history (data TEXT NOT NULL)');
         $db->exec('CREATE TABLE account_transfer_runs (id TEXT PRIMARY KEY, completed_at TEXT)');
         $db->exec('CREATE TABLE account_transfer_objects (blob TEXT PRIMARY KEY, run_id TEXT REFERENCES account_transfer_runs(id))');
+        $db->exec('CREATE TABLE public_share_handoffs (id TEXT PRIMARY KEY)');
+        $db->exec('CREATE TABLE public_share_staged_blobs (blob TEXT PRIMARY KEY, handoff_id TEXT REFERENCES public_share_handoffs(id))');
+        $db->exec('CREATE TABLE public_share_blob_bindings (blob TEXT PRIMARY KEY)');
         $db->exec("INSERT INTO store_history VALUES ('owned and restorable')");
         $db->exec("INSERT INTO account_transfer_runs VALUES ('pending-lease-canary', NULL), ('completed-receipt-canary', '2026-01-01')");
         $db->exec("INSERT INTO account_transfer_objects VALUES ('staged-ciphertext-canary', 'pending-lease-canary')");
+        $db->exec("INSERT INTO public_share_handoffs VALUES ('unaccepted-link-canary')");
+        $db->exec("INSERT INTO public_share_staged_blobs VALUES ('unpublished-link-object-canary', 'unaccepted-link-canary')");
+        $db->exec("INSERT INTO public_share_blob_bindings VALUES ('published-link-object')");
         config([
             'database.default' => 'sqlite',
             'database.connections.sqlite' => ['driver' => 'sqlite', 'database' => $source, 'journal_mode' => 'wal'],
@@ -120,6 +128,8 @@ class DatabaseStreamTest extends TestCase
         $this->assertFalse(str_contains($contents, 'pending-lease-canary'));
         $this->assertFalse(str_contains($contents, 'completed-receipt-canary'));
         $this->assertFalse(str_contains($contents, 'staged-ciphertext-canary'));
+        $this->assertFalse(str_contains($contents, 'unaccepted-link-canary'));
+        $this->assertFalse(str_contains($contents, 'unpublished-link-object-canary'));
         $this->assertSame(2, (int) $db->query('SELECT COUNT(*) FROM account_transfer_runs')->fetchColumn());
         $this->assertSame(1, (int) $db->query('SELECT COUNT(*) FROM account_transfer_objects')->fetchColumn());
 
@@ -128,6 +138,9 @@ class DatabaseStreamTest extends TestCase
         $this->assertSame('owned and restorable', $restored->query('SELECT data FROM store_history')->fetchColumn());
         $this->assertSame(0, (int) $restored->query('SELECT COUNT(*) FROM account_transfer_runs')->fetchColumn());
         $this->assertSame(0, (int) $restored->query('SELECT COUNT(*) FROM account_transfer_objects')->fetchColumn());
+        $this->assertSame(0, (int) $restored->query('SELECT COUNT(*) FROM public_share_handoffs')->fetchColumn());
+        $this->assertSame(0, (int) $restored->query('SELECT COUNT(*) FROM public_share_staged_blobs')->fetchColumn());
+        $this->assertSame('published-link-object', $restored->query('SELECT blob FROM public_share_blob_bindings')->fetchColumn());
     }
 
     private function dump(string $script, string $binary = 'pg_dump', array $connection = []): string

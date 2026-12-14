@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Concerns;
 
 use App\Models\AuditLog;
 use App\Models\PublicShare;
+use App\Models\PublicShareBlobBinding;
 use App\Rules\SealedPayload;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -89,6 +90,8 @@ trait ManagesPublicShares
             }
             $share->version++;
             $share->save();
+            PublicShareBlobBinding::query()->where('public_share_id', $share->getKey())
+                ->whereNotIn('ref', $share->blob_refs)->delete();
 
             return response()->json(['token' => $share->token, 'version' => $share->version]);
         });

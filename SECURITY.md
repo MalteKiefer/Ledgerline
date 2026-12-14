@@ -81,6 +81,15 @@ encrypted previews and omit original references. Web and device API both validat
 the published allowlist and ownership through the same ciphertext reader.
 Visible previews can still be saved by their recipients.
 
+On the same installation, both accounts confirm their credentials before
+an existing link changes owner. The service copies only the immutable
+ciphertext already authorized by that link. Publication switches ownership and
+the storage bindings together after every copy succeeds. The existing token,
+sealed manifest, expiration and download policy stay with the link. Pending
+copies are inaccessible, expire separately and are omitted from backups.
+The source browser still controls any fragment or local share-editing material
+it generated. A deployment on a different origin cannot preserve the old URL.
+
 ## Recovery
 
 A complete backup uses the same database snapshot for the dump and its

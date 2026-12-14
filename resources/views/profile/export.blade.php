@@ -67,6 +67,7 @@
             <h2 class="text-lg font-semibold">{{ __('account.transfer_heading') }}</h2>
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ __('account.transfer_device') }}</p>
             <x-button variant="secondary" :href="route('profile.encryption')" class="mt-3">{{ __('account.transfer_encryption') }}</x-button>
+            <x-button variant="secondary" :href="route('profile.public-link-transfers')" class="mt-3">{{ __('account.public_link_title') }}</x-button>
 
             <h3 class="mt-6 font-semibold">{{ __('account.transfer_destination_heading') }}</h3>
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ __('account.transfer_destination') }}</p>

@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Models\AccountTransferObject;
 use App\Models\AccountTransferRun;
+use App\Models\PublicShareHandoff;
 use App\Support\BlobRegistry;
 use App\Support\BlobStore;
 use Illuminate\Console\Command;
@@ -22,6 +23,7 @@ final class ExpireAccountTransfers extends Command
 
     public function handle(): int
     {
+        PublicShareHandoff::query()->where('expires_at', '<', now())->delete();
         $expired = AccountTransferRun::query()->where('expires_at', '<', now())->lazyById(20);
         $failed = false;
         foreach ($expired as $run) {
