@@ -45,7 +45,7 @@ export default (config = {}, labels = {}) => ({
 
     // Local map search over coordinates, full location links and track names.
     searchQuery: '',
-    searching: false,
+    _placeRequest: null,
     searchResults: [], // local matches [{display,lat,lng}]
     searchMsg: '',
     _searchMarker: null, // Leaflet marker for the last search hit
@@ -154,6 +154,9 @@ export default (config = {}, labels = {}) => ({
 
     _onLock() {
         this.state = 'locked';
+        this.searchQuery = '';
+        this.resetSearch();
+        this._searchMarker = null;
         this.tracks = [];
         this.couplings = {};
         this.photos = [];
@@ -464,12 +467,57 @@ export default (config = {}, labels = {}) => ({
 
     /* ------------------------------------------------------------- Map search */
 
-    // Coordinates, full map links and local track names only.
-    async runSearch() {
-        const action = classifySearch(this.searchQuery);
-        if (! action) return;
+    resetSearch() {
+        this._placeRequest?.abort();
+        this._placeRequest = null;
         this.searchResults = [];
         this.searchMsg = '';
+    },
+
+    get canSearchPlace() {
+        const q = this.searchQuery.trim();
+        return q.length >= 2 && q.length <= 200 && !/[:/@#]/.test(q) && classifySearch(q)?.kind === 'geocode';
+    },
+
+    // One explicit request per click. Never include the viewport, track or photo data.
+    async searchPlace() {
+        if (this.state !== 'ready' || this._placeRequest || !this.canSearchPlace) return;
+        this.resetSearch();
+        const controller = new AbortController();
+        this._placeRequest = controller;
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+            const params = new URLSearchParams({ q: this.searchQuery.trim(), limit: '5' });
+            const response = await fetch('https://photon.komoot.io/api/?' + params, {
+                credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store',
+                signal: controller.signal,
+            });
+            if (!response.ok) throw new Error('Place search unavailable');
+            const { features } = await response.json();
+            if (this._placeRequest !== controller) return;
+            for (const feature of features.slice(0, 5)) {
+                if (feature?.geometry?.type !== 'Point' || !Array.isArray(feature.geometry.coordinates)) continue;
+                const [lng, lat] = feature.geometry.coordinates;
+                if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) continue;
+                const { name, street, housenumber, city, country } = feature.properties || {};
+                const parts = [name, street, housenumber, city, country].filter(s => typeof s === 'string' && s.trim());
+                const display = [...new Set(parts)].join(', ').slice(0, 300);
+                if (display) this.searchResults.push({ display, lat, lng });
+            }
+            if (!this.searchResults.length) this.searchMsg = labels.searchNotFound || 'Nothing found.';
+        } catch {
+            if (this._placeRequest === controller) this.searchMsg = labels.searchFailed || 'Place search failed.';
+        } finally {
+            clearTimeout(timer);
+            if (this._placeRequest === controller) this._placeRequest = null;
+        }
+    },
+
+    // Enter always searches locally, even with street tiles enabled.
+    async runSearch() {
+        this.resetSearch();
+        const action = classifySearch(this.searchQuery);
+        if (! action) return;
 
         if (action.kind === 'coords') { this._goToPlace(action.lat, action.lng); return; }
 

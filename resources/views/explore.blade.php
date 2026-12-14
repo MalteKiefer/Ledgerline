@@ -97,16 +97,23 @@
             <div class="relative z-10 border-b border-black/[0.06] dark:border-white/10 p-2">
               <div class="relative">
                 <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"><x-icon name="magnifying-glass" class="h-4 w-4" /></span>
-                <input type="search" x-model="searchQuery" @keydown.enter.prevent="runSearch()"
+                <input type="text" role="searchbox" autocomplete="off" spellcheck="false" x-model="searchQuery" @input="resetSearch()" @keydown.enter.prevent="runSearch()"
                   :placeholder="@js(__('explore.search_ph'))"
-                  class="w-full rounded-xl border border-black/[0.08] dark:border-white/10 bg-white dark:bg-[#1c1c1e] py-2 pl-9 pr-24 text-sm focus:border-accent focus:ring-accent">
+                  class="w-full rounded-xl border border-black/[0.08] dark:border-white/10 bg-white dark:bg-[#1c1c1e] py-2 pl-9 pr-36 text-sm focus:border-accent focus:ring-accent">
                 <div class="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
-                  <button type="button" x-show="searchQuery.trim()" @click="searchQuery=''; searchResults=[]; searchMsg=''" class="flex h-6 w-6 items-center justify-center rounded-full text-gray-400 transition hover:bg-black/5 dark:hover:bg-white/10" :title="@js(__('common.cancel'))"><x-icon name="x-mark" class="h-4 w-4" /></button>
-                  <x-button variant="primary" size="sm" @click="runSearch()" ::disabled="searching || !searchQuery.trim()">
-                    <span x-show="! searching">{{ __('explore.search_go') }}</span>
-                    <span x-show="searching">…</span>
+                  <button type="button" x-show="searchQuery.trim()" @click="searchQuery=''; resetSearch()" class="flex h-6 w-6 items-center justify-center rounded-full text-gray-400 transition hover:bg-black/5 dark:hover:bg-white/10" :title="@js(__('common.cancel'))"><x-icon name="x-mark" class="h-4 w-4" /></button>
+                  <x-button variant="primary" size="sm" @click="runSearch()" ::disabled="!searchQuery.trim()">
+                    {{ __('explore.search_go') }}
                   </x-button>
                 </div>
+              </div>
+              <div x-show="canSearchPlace" x-cloak class="mt-2 flex flex-wrap items-center gap-2 px-1 text-xs">
+                <button type="button" @click="searchPlace()" :disabled="!!_placeRequest" class="font-semibold text-accent underline disabled:opacity-50">
+                  {{ __('explore.search_online') }}<span x-show="_placeRequest">…</span>
+                </button>
+                <span class="text-gray-600 dark:text-gray-300">{{ __('explore.search_privacy') }}
+                  <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" class="underline">© OpenStreetMap contributors</a>
+                </span>
               </div>
               {{-- Geocoder result dropdown --}}
               <div x-show="searchResults.length" x-cloak class="mt-1 max-h-56 overflow-y-auto rounded-xl border border-black/[0.08] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-lg">

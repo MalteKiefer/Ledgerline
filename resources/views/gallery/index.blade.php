@@ -25,6 +25,7 @@
         uploadErrTimeout: @js(__('gallery.upload_err_timeout')),
         uploadErrFailed: @js(__('gallery.upload_err_failed')),
         uploadErrGeneric: @js(__('gallery.upload_err_generic')),
+        metadataResult: @js(__('gallery.metadata_result')),
         procErrFailed: @js(__('gallery.proc_err_failed')),
         faceTagNone: @js(__('gallery.face_tag_none')),
         faceTagFailed: @js(__('gallery.face_tag_failed')),
@@ -267,6 +268,9 @@
               </div>
               <div x-show="progress.active" class="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${progress.total ? (progress.done / progress.total * 100) : 0}%`"></div></div>
               <button type="button" x-show="failedCount && !progress.active" @click="retryFailed()" class="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300 underline">{{ __('gallery.retry_failed') }}</button>
+              <button type="button" @click="repairHeifMetadata()" :disabled="progress.active || _pipelineRunning || peopleScanning || uploading"
+                      class="mt-2 block text-xs font-medium text-accent underline disabled:opacity-50">{{ __('gallery.read_heif') }}</button>
+              <p role="status" x-show="metadataStatus" x-text="metadataStatus" class="mt-1 text-xs text-gray-500"></p>
             </div>
             {{-- Faces --}}
             <div class="rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-4">

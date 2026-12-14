@@ -33,6 +33,8 @@ return [
     'jobs_heading' => 'Activity',
     'jobs_hint' => 'Uploads generate previews and check for duplicates. Run all jobs to include face detection.',
     'jobs_run_all' => 'Run all',
+    'read_heif' => 'Read HEIC metadata again',
+    'metadata_result' => ':count processed, :skipped skipped.',
     'jobs_processing' => 'Processing',
     'jobs_done' => 'Up to date',
     'jobs_run' => 'Run',

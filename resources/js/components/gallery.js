@@ -413,10 +413,64 @@ return {
         return m || labels.uploadErrGeneric || 'Error';
     },
 
+    metadataStatus: '',
+    async repairHeifMetadata() {
+        const store = window.LLGalleryStore;
+        const active = () => this.state === 'ready' && !store.degraded && store === window.LLGalleryStore;
+        if (!active() || this.progress.active || this._pipelineRunning || this.peopleScanning || this.uploading) return;
+        const targets = this.index.photos.filter(p => !p.trashed && p.originalRef && p.thumbRef && isHeif(p));
+        this.metadataStatus = '';
+        this.progress = { active: true, done: 0, total: targets.length };
+        let updated = 0, skipped = 0;
+        try {
+            for (const p of targets) {
+                if (!active()) return;
+                const ref = p.metaRef;
+                const current = () => active() && !p.trashed && p.metaRef === ref && this.index.photos.includes(p);
+                try {
+                    const bytes = await this._decryptBlob(p.originalRef, p.originalKey);
+                    if (!current()) continue;
+                    const exif = await readHeifExif(new Blob([bytes]));
+                    await this._ensureMeta([p]);
+                    if (!current()) continue;
+                    const previous = metaCache[p.id];
+                    if (ref && !previous) throw new Error('Missing metadata');
+                    const next = { ...previous, exif: { ...previous?.exif } };
+                    for (const [key, value] of Object.entries(exif)) {
+                        if (value != null && next.exif[key] == null) next.exif[key] = value;
+                    }
+                    if (!Object.values(next.exif).some(value => value != null)) { skipped++; continue; }
+                    if (JSON.stringify(next.exif) !== JSON.stringify(previous?.exif)) {
+                        const stored = await this._encStore(new TextEncoder().encode(JSON.stringify(next)), 'meta.enc');
+                        if (!current()) continue;
+                        p.metaRef = stored.id;
+                        p.metaKey = stored.key;
+                        metaCache[p.id] = next;
+                        if (this.viewer.photo?.id === p.id) this.viewer.meta = next;
+                    }
+                    if (!p.exifEdited && next.exif.taken_at) p.taken_at = next.exif.taken_at;
+                    if (!p.geoEdited && p.lat == null && next.exif.lat != null && next.exif.lon != null) {
+                        p.lat = dec6(next.exif.lat);
+                        p.lng = dec6(next.exif.lon);
+                        p.geoChecked = true;
+                    }
+                    p.camera ??= next.exif.camera;
+                    this._save();
+                    updated++;
+                } catch { skipped++; }
+                finally { this.progress.done++; }
+            }
+            if (!active()) return;
+            if (updated && !await store.flush()) throw new Error('Save failed');
+            this.metadataStatus = labels.metadataResult.replace(':count', updated).replace(':skipped', skipped);
+        } catch { this.metadataStatus = labels.procErrFailed; }
+        finally { this.progress.active = false; }
+    },
+
     /* ---- Retry local preview generation ---- */
     _backlogRunning: false,
     async runBacklog() {
-        if (this._backlogRunning || this.state !== 'ready') return;
+        if (this.progress.active || this._backlogRunning || this.state !== 'ready') return;
         const pending = () => this.index.photos.filter((p) => ! p.trashed && ! p.thumbRef && ! p.failed);
         if (! pending().length) return;
         this._backlogRunning = true;

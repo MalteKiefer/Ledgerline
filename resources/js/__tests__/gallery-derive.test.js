@@ -1,3 +1,4 @@
+import { readHeifExif } from '../shared/heif';
 import { describe, expect, it } from 'vitest';
 import {
     differenceHash, scaleDownSize, readJpegExif,
@@ -43,7 +44,7 @@ describe('scaleDownSize', () => {
 // Build a minimal but valid JPEG (SOI + APP1/Exif + EOI) carrying IFD0 with
 // Make/Model + ExifIFD (DateTimeOriginal) + GPSIFD (lat/lng). All offsets are
 // relative to the TIFF header start, per the EXIF spec.
-function buildExifJpeg({ make, model, dto, lat, latRef, lon, lonRef }) {
+function buildExifJpeg({ make, model, dto, offset, lat, latRef, lon, lonRef }) {
     // We lay out the TIFF block manually. Layout after the 8-byte TIFF header:
     //   IFD0 (entries), then ExifIFD, then GPSIFD, then the out-of-line value area.
     const enc = new TextEncoder();
@@ -68,8 +69,7 @@ function buildExifJpeg({ make, model, dto, lat, latRef, lon, lonRef }) {
     // Number of IFD0 entries: Make, Model, ExifIFDPointer, GPSIFDPointer.
     const ifd0Count = 4;
     const ifd0Size = 2 + ifd0Count * 12 + 4;
-    // ExifIFD: DateTimeOriginal only.
-    const exifCount = 1;
+    const exifCount = offset ? 2 : 1;
     const exifSize = 2 + exifCount * 12 + 4;
     // GPSIFD: LatRef, Lat, LonRef, Lon.
     const gpsCount = 4;
@@ -83,6 +83,7 @@ function buildExifJpeg({ make, model, dto, lat, latRef, lon, lonRef }) {
     const makeOff = valOff; valOff += makeBytes.length;
     const modelOff = valOff; valOff += modelBytes.length;
     const dtoOff = valOff; valOff += dtoBytes.length;
+    const zoneOff = valOff; if (offset) valOff += 7;
     const latOff = valOff; valOff += latBytes.length;
     const lonOff = valOff; valOff += lonBytes.length;
 
@@ -126,6 +127,10 @@ function buildExifJpeg({ make, model, dto, lat, latRef, lon, lonRef }) {
     // ExifIFD
     dv.setUint16(exifOff, exifCount, true);
     writeEntry(exifOff, 0, 0x9003, 2, dtoBytes.length, asciiField(dtoBytes, dtoOff)); // DateTimeOriginal
+    if (offset) {
+        writeEntry(exifOff, 1, 0x9011, 2, 7, zoneOff);
+        u8.set(enc.encode(offset), zoneOff);
+    }
     dv.setUint32(exifOff + 2 + exifCount * 12, 0, true);
 
     // GPSIFD — 2-byte ASCII refs fit inline (first byte = N/S/E/W, then NUL).
@@ -204,5 +209,26 @@ describe('readJpegExif', () => {
         const out = readJpegExif(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
         expect(out.camera).toBe('X Y');
         expect(out.lat).toBeCloseTo(10, 6);
+    });
+});
+
+it('reads GPS and capture offset from an Apple HEIC with a 52 byte ftyp box', async () => {
+    const tiff = buildExifJpeg({
+        make: 'Apple', model: 'Phone', dto: '2024:06:30 14:22:05', offset: '+02:00',
+        lat: [48, 30, 0], latRef: 'N', lon: [16, 15, 0], lonRef: 'W',
+    }).slice(12, -2);
+    const text = s => [...new TextEncoder().encode(s)];
+    const uint = n => [n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255];
+    const box = (type, ...parts) => {
+        const bytes = parts.flat();
+        return [...uint(bytes.length + 8), ...text(type), ...bytes];
+    };
+    const ftyp = box('ftyp', text('heic'), uint(0), text('mif1MiHBMiHAheixMiHEMiPrheicmiaftmap'));
+    const info = box('iinf', uint(0), [0, 1], box('infe', [2, 0, 0, 0, 0, 1, 0, 0], text('Exif'), 0));
+    const meta = offset => box('meta', uint(0), info, box('iloc', uint(0),
+        [0x44, 0, 0, 1, 0, 1, 0, 0, 0, 1], uint(offset), uint(tiff.length + 4)));
+    const bytes = new Uint8Array([...ftyp, ...meta(ftyp.length + meta(0).length + 8), ...box('mdat', uint(0), [...tiff])]);
+    expect(await readHeifExif(bytes)).toEqual({
+        lat: 48.5, lon: -16.25, camera: 'Apple Phone', taken_at: '2024-06-30T12:22:05.000Z',
     });
 });

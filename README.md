@@ -56,7 +56,9 @@ code somewhere safe, separate from the server and its backups.
   browser generates previews and perceptual hashes for media it can decode.
   HEIC and HEIF stills use a local libheif worker when native decoding fails.
   For previously failed previews, use Retry in Activity. The browser reads the
-  encrypted original again and preserves the paired motion clip.
+  encrypted original again and preserves the paired motion clip. For existing
+  previews with missing GPS, camera or capture time, choose Read HEIC metadata
+  again in Activity. Manual date and location edits are preserved.
   Use People to scan existing pictures or enable face scans after uploads
   in Jobs for the current page. The browser groups similar faces across
   pictures, encrypts crops and descriptors and preserves manual assignments.
@@ -96,7 +98,10 @@ code somewhere safe, separate from the server and its backups.
   at higher zoom. Explore can load street tiles after explicit activation.
   OpenStreetMap then receives the IP address, origin and visible tile area.
   Tracks and markers are drawn locally. Locking or reloading disables street
-  tiles. There are no remote address lookups or routing calls.
+  tiles. Enter searches tracks and coordinates locally. Only the separate
+  online place search sends the typed query, IP address and site origin to
+  [Photon](https://github.com/komoot/photon) by komoot. The public service is
+  for occasional use. Routing remains local.
 - **Finance** keeps invoices, receipts, payment methods and bank transactions
   encrypted. Company details and the invoice logo live in the encrypted
   `company` store. The browser handles PDF generation, invoice numbering,

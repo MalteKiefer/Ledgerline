@@ -101,7 +101,7 @@ final class SecurityHeaders
             "font-src 'self' data:",
             // blob: for client-decrypted video/audio; no remote media origin.
             "media-src 'self' blob:",
-            "connect-src 'self'",
+            "connect-src 'self'".($explore ? ' https://photon.komoot.io/api/' : ''),
             // The gallery's duplicate scan runs its O(n^2) comparison in a
             // same-origin Web Worker (bundled by Vite); allow only 'self'.
             "worker-src 'self'",

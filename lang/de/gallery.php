@@ -33,6 +33,8 @@ return [
     'jobs_heading' => 'Aktivität',
     'jobs_hint' => 'Beim Hochladen entstehen Vorschauen und Duplikate werden gesucht. Alle Aufgaben zusammen starten auch die Gesichtserkennung.',
     'jobs_run_all' => 'Alle starten',
+    'read_heif' => 'HEIC Metadaten neu einlesen',
+    'metadata_result' => ':count verarbeitet, :skipped übersprungen.',
     'jobs_processing' => 'Verarbeitung',
     'jobs_done' => 'Aktuell',
     'jobs_run' => 'Starten',
