@@ -9,40 +9,6 @@ import { IDENTITY_FIELDS } from './identity.js';
 import { listBookmarks, getBookmark, addBookmark, updateBookmark, trashBookmark, restoreBookmark, createFolder, renameFolder, deleteFolder, importBrowserBookmarks } from './bookmarks.js';
 import { mutateSharded, loadSharded, PASSWORDS } from './sharded.js';
 
-// One-time dual-read migration of the personal passwords vault from the old
-// monolith (/store/passwords) to the sharded store, mirroring the web app. Runs
-// only while the sharded store is empty; moves secrets + secretFolders, then clears
-// the monolith so a later delete-all can't re-import. Best-effort.
-async function migratePasswordsMonolith(base, token, vk) {
-    const shd = await loadSharded(base, token, PASSWORDS.prefix, PASSWORDS.recordKey, PASSWORDS.collections, vk);
-    if ((shd.secrets?.length ?? 0) > 0 || (shd.secretFolders?.length ?? 0) > 0) return;
-    let store = null;
-    try { store = await api.getStore(base, token, 'passwords'); } catch (e) { return; }
-    if (! store || ! store.ciphertext) return;
-    let old = null;
-    try { old = await openManifest(store.ciphertext, vk); } catch (e) { return; }
-    const secrets = Array.isArray(old.secrets) ? old.secrets : [];
-    const folders = Array.isArray(old.secretFolders) ? old.secretFolders : [];
-    if (secrets.length === 0 && folders.length === 0) return;
-    await mutateSharded(base, token, PASSWORDS.prefix, PASSWORDS.recordKey, PASSWORDS.collections, vk, (m) => {
-        // UPSERT the monolith records into the freshly-fetched sharded state — do NOT
-        // wholesale-assign. mutateSharded read the CURRENT server records into `m`; a
-        // wholesale `m.secrets = secrets` would discard any password the web app just
-        // created (and, if the monolith-clear once failed, resurrect deleted ones).
-        // Skip ids already present so we never clobber a live record.
-        m.secrets = Array.isArray(m.secrets) ? m.secrets : [];
-        m.secretFolders = Array.isArray(m.secretFolders) ? m.secretFolders : [];
-        const haveSecret = new Set(m.secrets.map((s) => s && s.id));
-        for (const s of secrets) if (s && ! haveSecret.has(s.id)) m.secrets.push(s);
-        const haveFolder = new Set(m.secretFolders.map((f) => f && f.id));
-        for (const f of folders) if (f && ! haveFolder.has(f.id)) m.secretFolders.push(f);
-    });
-    try {
-        const empty = await sealManifest({ v: 3, secrets: [], secretFolders: [], pwVaultMigrated: true }, vk);
-        await api.saveStore(base, token, 'passwords', empty, store.version || 0);
-    } catch (e) { /* the length guard still prevents re-import this session */ }
-}
-
 // Decrypted secrets cache for this worker lifetime (re-derived from the session
 // VK if the worker was recycled). Never persisted.
 let SECRETS = null;
@@ -72,12 +38,11 @@ async function ensureSecrets() {
     // browser can still decrypt with the in-session vault key. Ciphertext at
     // rest is safe — the key is never stored on disk.
     const vkBytes = await fromB64(vkB64);
-    // Passwords live in the sharded store (spec §3b). Read + migrate (dual-read),
+    // Passwords live in the sharded store (spec §3b). Read,
     // then cache the assembled personal manifest as a sealed blob for offline opens.
     let manifest = null;
     let personalReachable = true;
     try {
-        await migratePasswordsMonolith(serverUrl, token, vkBytes);
         manifest = await loadSharded(serverUrl, token, PASSWORDS.prefix, PASSWORDS.recordKey, PASSWORDS.collections, vkBytes);
         try { await local.set({ storeCipher: await sealManifest({ v: 3, secrets: manifest.secrets || [], secretFolders: manifest.secretFolders || [] }, vkBytes) }); } catch (e) { /* offline cache best-effort */ }
     } catch (e) {
@@ -258,7 +223,6 @@ async function mutateManifest(module, fn) {
     // Passwords graduated to the sharded store (spec §3b) — read/write via the
     // sharded engine so web and the extension share one layout (no split-brain).
     if (module === 'passwords') {
-        await migratePasswordsMonolith(serverUrl, token, vk);
         const { result, data } = await mutateSharded(serverUrl, token, PASSWORDS.prefix, PASSWORDS.recordKey, PASSWORDS.collections, vk, (m) => {
             if (! Array.isArray(m.secrets)) m.secrets = [];
             if (! Array.isArray(m.secretFolders)) m.secretFolders = [];

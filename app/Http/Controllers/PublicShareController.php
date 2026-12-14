@@ -11,7 +11,6 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -19,8 +18,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * Unauthenticated public gallery-album share links (/s/{token}). The server is
  * blind: it holds the sealed share manifest and streams opaque ciphertext blobs
  * from the owner's allow-list. The decryption key lives only in the URL fragment
- * (never sent here), so the browser does all rendering. The optional password is
- * a rate-limited access gate on top — not the encryption root.
+ * (never sent here), so the browser does all rendering. Protected links use a client-side KDF.
  */
 class PublicShareController extends Controller
 {
@@ -40,7 +38,7 @@ class PublicShareController extends Controller
     }
 
     /** Access state for the client (does it need a password, is it unlocked?). */
-    public function meta(Request $request, string $token): JsonResponse
+    public function meta(string $token): JsonResponse
     {
         $share = $this->resolve($token);
         if ($share === null) {
@@ -54,25 +52,9 @@ class PublicShareController extends Controller
             'found' => true,
             'expired' => false,
             'needsPassword' => $share->needsPassword(),
-            'unlocked' => $this->unlocked($request, $share),
+            'unlocked' => ! $share->needsPassword(),
             'allowDownload' => $share->allow_download,
         ]);
-    }
-
-    /** Verify the password gate (hard-throttled at the route). */
-    public function unlock(Request $request, string $token): JsonResponse
-    {
-        $share = $this->resolve($token);
-        abort_if($share === null || $share->isExpired(), 404);
-        $request->validate(['password' => ['required', 'string', 'max:200']]);
-
-        if (! $share->needsPassword() || ! Hash::check($request->string('password')->value(), (string) $share->password_hash)) {
-            return response()->json(['ok' => false], 422);
-        }
-
-        $request->session()->put($this->gateKey($share), true);
-
-        return response()->json(['ok' => true]);
     }
 
     /** The sealed (client-decryptable) share manifest — only past the gate. */
@@ -80,7 +62,7 @@ class PublicShareController extends Controller
     {
         $share = $this->resolve($token);
         abort_if($share === null || $share->isExpired(), 404);
-        abort_unless($this->unlocked($request, $share), 403);
+        abort_if($share->needsPassword(), 403);
 
         // Count one view per session, not per manifest poll.
         $counted = 'share_viewed.'.$share->id;
@@ -96,11 +78,11 @@ class PublicShareController extends Controller
     }
 
     /** Stream one opaque ciphertext blob from the share's allow-list. */
-    public function blob(Request $request, string $token, string $ref): StreamedResponse
+    public function blob(string $token, string $ref): StreamedResponse
     {
         $share = $this->resolve($token);
         abort_if($share === null || $share->isExpired(), 404);
-        abort_unless($this->unlocked($request, $share), 403);
+        abort_if($share->needsPassword(), 403);
         abort_unless(Str::isUuid($ref), 404);
         // The link may only stream blobs the owner explicitly put in it, and only
         // blobs that owner actually owns (defence in depth against a stale ref).
@@ -139,15 +121,5 @@ class PublicShareController extends Controller
         $module = $share->kind === 'gallery_album' ? 'gallery' : 'files';
 
         return [BlobRegistry::prefix($module), BlobRegistry::model($module)];
-    }
-
-    private function unlocked(Request $request, PublicShare $share): bool
-    {
-        return ! $share->needsPassword() || (bool) $request->session()->get($this->gateKey($share));
-    }
-
-    private function gateKey(PublicShare $share): string
-    {
-        return 'share_unlocked.'.$share->id;
     }
 }

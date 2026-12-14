@@ -1,7 +1,7 @@
 import Alpine from 'alpinejs';
 import intersect from '@alpinejs/intersect';
 import { Vault, ShareCrypto } from './vault';
-import { csrfToken, getJson } from './shared/api';
+import privateAvatar from './components/private-avatar';
 import { buildModuleStores } from './shared/module-store';
 import { makeShardedStore } from './shared/sharded-store';
 import contacts from './components/contacts';
@@ -22,13 +22,12 @@ import wysiwyg from './components/wysiwyg';
 import cropModal from './components/crop-modal';
 import backupRuns from './components/backup-runs';
 import devicePairing from './components/device-pairing';
-import paperlessSettings from './components/paperless-settings';
+import companySettings from './components/company-settings';
 import notificationBell from './components/notification-bell';
 import dashboard from './components/dashboard';
 import explore from './components/explore';
 import pwStrength from './components/pw-strength';
 import tagSelect from './components/tag-select';
-import mailAccounts from './components/mail-accounts';
 import mailArchive from './components/mail-archive';
 
 // After a redeploy, Vite regenerates every chunk hash and the old chunks are
@@ -195,6 +194,8 @@ document.addEventListener('alpine:init', () => {
             // BEFORE anything reads `unlocked`, and bump the reactive nonce so the
             // getter reflects the restored state — otherwise leaving + returning to
             // Files would wrongly show the vault as locked.
+            // Guest and public link pages must never restore or clear account keys.
+            if (!document.querySelector('meta[name="vault-owner"]')?.content) { this.ready = true; return; }
             try { await window.Vault.boot(); } catch (e) { /* stays locked */ }
             this._unlockedAt++;
             this.ready = true;
@@ -235,22 +236,31 @@ document.addEventListener('alpine:init', () => {
         // Only stores with a live timer are flushed, so a lock never causes a
         // spurious PUT.
         async _flushPending() {
-            const stores = [];
-            const reg = window.LLModuleStore;
-            if (reg) for (const k of Object.keys(reg)) stores.push(reg[k]);
-            for (const name of ['LLFilesStore', 'LLGalleryStore', 'LLNotesStore', 'LLPasswordsStore', 'LLInvoicesStore']) {
-                if (window[name]) stores.push(window[name]);
-            }
-            await Promise.all(stores.map(async (s) => {
-                if (s && s._timer && typeof s.flush === 'function') {
-                    clearTimeout(s._timer); s._timer = null;
-                    try { await s.flush(); } catch (_) { /* best effort */ }
-                }
-            }));
+            const stores = new Set([...Object.values(window.LLModuleStore),
+                window.LLFilesStore, window.LLGalleryStore, window.LLNotesStore,
+                window.LLPasswordsStore, window.LLInvoicesStore]);
+            await Promise.all([...stores].map(s => s._timer ? s.flush() : s._chain));
         },
-        async lock() { try { await this._flushPending(); } catch (_) { /* ignore */ } window.Vault.lock(); this._unlockedAt++; },
+        async lock() {
+            if (this.locking) return;
+            this.locking = true;
+            try {
+                // A failed network connection must never prevent manual or idle lock.
+                await Promise.race([this._flushPending(), new Promise(resolve => setTimeout(resolve, 5000))]);
+            } finally {
+                const cleared = window.Vault.lock();
+                this._unlockedAt++;
+                // Drop all component state, including editor buffers, workers and object URLs.
+                await cleared;
+                window.location.reload();
+            }
+        },
     });
-    Alpine.store('vault').init();
+    // Alpine initializes the store automatically. A second boot races with lock.
+    Alpine.effect(() => {
+        const vault = Alpine.store('vault');
+        if (vault.ready) void Alpine.store('privateAvatar').sync(vault.unlocked);
+    });
 });
 
 // CSP-safe replacement for inline `onsubmit="return confirm(...)"`: any form
@@ -294,7 +304,9 @@ Alpine.data('devicePairing', devicePairing);
 Alpine.data('pwStrength', pwStrength);
 Alpine.data('tagSelect', tagSelect);
 
-Alpine.data('paperlessSettings', paperlessSettings);
+Alpine.data('companySettings', companySettings);
+Alpine.store('privateAvatar', privateAvatar());
+
 Alpine.data('notificationBell', notificationBell);
 
 /**
@@ -302,7 +314,6 @@ Alpine.data('notificationBell', notificationBell);
  * "sync now", and a polled status/progress indicator. No message-reading
  * UI yet.
  */
-Alpine.data('mailAccounts', mailAccounts);
 Alpine.data('mailArchive', mailArchive);
 
 /**
@@ -342,162 +353,6 @@ Alpine.data('vaultGallery', vaultGallery);
  * below — listing, search, sort, rename, move, delete — runs on the decrypted
  * manifest in memory and is written back as a whole (optimistic-locked).
  */
-
-/**
- * Shared Paperless transfer state. One store drives a single modal reused by
- * both the mail attachment list and the file browser: it holds the cached
- * quick-pick terms, the document being sent, and the metadata form.
- */
-Alpine.store('paperless', {
-    configured: false,
-    loaded: false,
-    tags: [], documentTypes: [], correspondents: [],
-    labels: {},
-
-    open: false,
-    submitting: false,
-    preparing: false, // fetching/decrypting the document while the modal is open
-    error: '',
-    file: null, filename: '',
-    // Autocomplete query text per picker (also the name used when the typed
-    // value has no match and a new term is created on the fly).
-    corrQuery: '', typeQuery: '', tagQuery: '',
-    // Set when opened from the file browser: offer to delete the stored file
-    // after a successful upload (like the Markdown-to-note migration).
-    allowDelete: false,
-    deleteAfter: true,
-    context: null,
-    form: { title: '', correspondent: '', documentType: '', tags: [], created: '' },
-
-    // ---- Autocomplete filtering + selection ----
-    matches(list, query, exclude = []) {
-        const q = (query || '').trim().toLowerCase();
-        return list
-            .filter((x) => ! exclude.includes(x.id))
-            .filter((x) => q === '' || x.name.toLowerCase().includes(q))
-            .slice(0, 50);
-    },
-    get filteredCorrespondents() { return this.matches(this.correspondents, this.corrQuery); },
-    get filteredDocumentTypes() { return this.matches(this.documentTypes, this.typeQuery); },
-    get filteredTags() { return this.matches(this.tags, this.tagQuery, this.form.tags); },
-
-    // Offer "Create «x»" only when the typed name has no exact match.
-    canCreate(list, query) {
-        const q = (query || '').trim();
-        return q !== '' && ! list.some((x) => x.name.toLowerCase() === q.toLowerCase());
-    },
-
-    tagName(id) { return (this.tags.find((t) => t.id === id) || {}).name || ''; },
-
-    selectCorrespondent(c) { this.form.correspondent = c.id; this.corrQuery = c.name; },
-    clearCorrespondent() { this.form.correspondent = ''; this.corrQuery = ''; },
-    selectDocumentType(t) { this.form.documentType = t.id; this.typeQuery = t.name; },
-    clearDocumentType() { this.form.documentType = ''; this.typeQuery = ''; },
-    addTag(t) { if (! this.form.tags.includes(t.id)) this.form.tags.push(t.id); this.tagQuery = ''; },
-    removeTag(id) { this.form.tags = this.form.tags.filter((x) => x !== id); },
-
-    async init() {
-        await this.load();
-    },
-
-    async load() {
-        try {
-            const b = await getJson('/paperless/terms');
-            this.configured = !! b.configured;
-            this.tags = b.tags ?? [];
-            this.documentTypes = b.document_types ?? [];
-            this.correspondents = b.correspondents ?? [];
-            this.loaded = true;
-        } catch (e) { /* stay unconfigured */ }
-    },
-
-    _reset(filename, defaults = {}, opts = {}) {
-        this.filename = filename || 'document.pdf';
-        this.error = '';
-        this.corrQuery = this.typeQuery = this.tagQuery = '';
-        this.allowDelete = !! opts.allowDelete;
-        this.deleteAfter = this.allowDelete; // default to deleting, like the note migration
-        this.context = opts.context ?? null;
-        this.form = {
-            title: defaults.title ?? this.filename.replace(/\.[^.]+$/, ''),
-            correspondent: '', documentType: '', tags: [],
-            created: defaults.created ?? new Date().toISOString().slice(0, 10),
-        };
-        this.open = true;
-        if (! this.loaded) this.load();
-    },
-
-    // Open the modal immediately with the document already in hand.
-    openFor(blob, filename, defaults = {}, opts = {}) {
-        this._reset(filename, defaults, opts);
-        this.file = blob;
-        this.preparing = false;
-    },
-
-    // Open the modal right away while the document is still being fetched /
-    // decrypted (IMAP round-trip or client-side decryption can take seconds);
-    // setFile() fills it in when ready, so the UI never blocks.
-    begin(filename, defaults = {}, opts = {}) {
-        this._reset(filename, defaults, opts);
-        this.file = null;
-        this.preparing = true;
-    },
-    setFile(blob) { this.file = blob; this.preparing = false; },
-    fail(msg) { this.error = msg || this.labels.failed; this.preparing = false; },
-
-    close() { this.open = false; this.file = null; this.preparing = false; },
-
-    async createTerm(kind, name) {
-        name = (name || '').trim();
-        if (! name) return;
-        try {
-            const res = await fetch('/paperless/terms', {
-                method: 'POST',
-                headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': csrfToken() },
-                body: JSON.stringify({ kind, name }),
-            });
-            const b = await res.json();
-            if (! b.ok) { this.error = b.detail || this.labels.failed; return; }
-            const item = { id: b.id, name: b.name };
-            // create() is idempotent server-side, so avoid duplicating a term
-            // that already sits in the cached list.
-            const upsert = (list) => { if (! list.some((x) => x.id === b.id)) list.push(item); };
-            if (kind === 'tag') { upsert(this.tags); this.addTag(item); }
-            if (kind === 'document_type') { upsert(this.documentTypes); this.selectDocumentType(item); }
-            if (kind === 'correspondent') { upsert(this.correspondents); this.selectCorrespondent(item); }
-        } catch (e) { this.error = this.labels.failed; }
-    },
-
-    async submit() {
-        if (! this.file || this.submitting || this.preparing) return;
-        this.submitting = true; this.error = '';
-        try {
-            const fd = new FormData();
-            fd.append('file', this.file, this.filename);
-            if (this.form.title) fd.append('title', this.form.title);
-            if (this.form.created) fd.append('created', this.form.created);
-            if (this.form.correspondent) fd.append('correspondent', this.form.correspondent);
-            if (this.form.documentType) fd.append('document_type', this.form.documentType);
-            (this.form.tags || []).forEach((t) => fd.append('tags[]', t));
-            const res = await fetch('/paperless/documents', {
-                method: 'POST',
-                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': csrfToken() },
-                body: fd,
-            });
-            const b = await res.json();
-            if (b.ok) {
-                this.open = false; this.file = null;
-                window.dispatchEvent(new CustomEvent('paperless-sent', {
-                    detail: { deleteAfter: this.allowDelete && this.deleteAfter, context: this.context },
-                }));
-            } else {
-                this.error = b.detail || this.labels.failed;
-            }
-        } catch (e) { this.error = this.labels.failed; }
-        this.submitting = false;
-    },
-});
-
 
 Alpine.data('vaultFiles', vaultFiles);
 
@@ -591,7 +446,7 @@ Alpine.data('bookmarks', bookmarks);
 /**
  * Password manager ("passwords"). Zero-knowledge like the other opaque-store
  * modules: every secret lives as a record in the sealed passwords store
- * (LLModuleStore.passwords.data.secrets), unlocked with the vault key. Six item types (login, password,
+ * (LLPasswordsStore.data.secrets), unlocked with the vault key. Six item types (login, password,
  * card, wifi, license, server); per-item version history on every field change;
  * client-side TOTP, password generator, Wi-Fi QR, and copy-with-auto-clear.
  */

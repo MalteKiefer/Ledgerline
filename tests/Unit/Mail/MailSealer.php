@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Support\Mail;
+namespace Tests\Unit\Mail;
 
 use App\Support\BinaryProcess;
 use RuntimeException;

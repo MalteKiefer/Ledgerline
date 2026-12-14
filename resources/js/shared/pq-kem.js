@@ -44,6 +44,11 @@ function deriveWrapKey(ssEc, ssPq, context) {
     return hkdf(sha256, ikm, new Uint8Array(0), info, WRAP_KEY_LEN);
 }
 
+export async function publicKeyFromSeed(seed) {
+    await ready();
+    return b64(ml_kem768.keygen(seed).publicKey);
+}
+
 /**
  * Generate an ML-KEM-768 identity keypair from a fresh 64-byte FIPS-203 seed.
  * The SEED (not the expanded dk) is the canonical, cross-client-portable secret:

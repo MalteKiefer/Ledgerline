@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Mail;
 
-use App\Support\Mail\MailSealer;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 use Tests\TestCase;

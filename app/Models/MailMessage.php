@@ -11,17 +11,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
- * One archived message's metadata + sealed per-message content key. The raw
- * RFC822 bytes are sealed client/sealer-side (secretstream) and stored as a
- * blob on the files disk at mail/{id} (ledgered in MailBlob under that SAME
- * uuid — see MaildirIngestor::ingestFile) — this row never holds message
- * content, only the hash that addresses it (dedup) and `sealed_key` (the
- * PQ-hybrid wrap envelope over the random per-message symmetric key). The
- * message's own `id` doubles as the blob's primary key: a client resolves
- * the sealed bytes for a listed message with `GET /mail/raw/{id}`, no extra
- * lookup needed. `unique(user_id, content_hash)` de-duplicates re-synced/
- * identical messages per user. `user_id` is stamped from context
- * (AssignsOwner) — never fillable from request input.
+ * A message id also identifies its sealed RFC822 blob. New imports use a
+ * per-vault keyed deduplication tag. Legacy archive rows may retain a public
+ * digest, source folder and account reference.
  *
  * @property ?Carbon $created_at
  * @property ?Carbon $trashed_at

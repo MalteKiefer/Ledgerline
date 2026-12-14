@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class PasswordBreachTest extends TestCase
@@ -17,11 +18,12 @@ class PasswordBreachTest extends TestCase
         $this->get(route('passwords.breach', ['prefix' => 'ABCDE']))->assertRedirect(route('login'));
     }
 
-    public function test_rejects_a_malformed_prefix_without_fetching(): void
+    public function test_never_forwards_or_echoes_a_private_prefix(): void
     {
-        $this->actingAs(User::factory()->create());
-        $this->get(route('passwords.breach', ['prefix' => 'nope']))->assertStatus(422);
-        $this->get(route('passwords.breach', ['prefix' => 'ABC']))->assertStatus(422);      // too short
-        $this->get(route('passwords.breach', ['prefix' => 'ABCDEF']))->assertStatus(422);   // too long
+        Http::fake();
+        $this->actingAs(User::factory()->create())
+            ->getJson(route('passwords.breach', ['prefix' => 'ABCDE']))
+            ->assertGone()->assertDontSee('ABCDE');
+        Http::assertNothingSent();
     }
 }

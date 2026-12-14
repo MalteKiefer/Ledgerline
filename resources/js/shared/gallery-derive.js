@@ -4,58 +4,24 @@
 // crypto). The browser-only glue (canvas decode/encode, encrypt, upload) lives in
 // gallery.js and calls these.
 
-// MIME types the browser can reliably decode to a bitmap for on-device thumbnail
-// / medium derivation. HEIC/HEIF are deliberately EXCLUDED: Chrome/Firefox cannot
-// decode them, so those fall back to the server /process path (Store v3 §8.2).
-// (Safari can decode HEIC, but we key on the lowest-common-denominator so a v3
-// library written by any browser is consistent.)
-const DECODABLE_MIME = new Set([
-    'image/jpeg',
-    'image/jpg',
-    'image/png',
-    'image/webp',
-    'image/gif',
-    'image/bmp',
-]);
-
-// Server rendition targets — MUST mirror GalleryProcessor.php
-// (THUMB_WIDTH / MEDIUM_WIDTH + WebpEncoder quality) so a browser-derived
-// rendition is interchangeable with a server-derived one.
 export const THUMB_WIDTH = 400;
 export const MEDIUM_WIDTH = 1600;
 export const THUMB_QUALITY = 0.75;
 export const MEDIUM_QUALITY = 0.82;
 
-/**
- * Decide how a file's thumb/medium renditions are derived:
- *   - 'canvas' : the browser can decode this MIME → derive on-device via
- *                <canvas> + toBlob('image/webp') (no plaintext egress).
- *   - 'process': the browser cannot decode it (HEIC/HEIF, video) → defer to the
- *                server /process endpoint (transient plaintext, RAII-unlinked).
- *
- * ML (CLIP embedding + faces) always goes server-side regardless — this only
- * governs thumb/medium/dims.
- *
- * @param {string} mime
- * @param {string} [name] filename, used only as a fallback when mime is empty
- *   (the OS often reports "" for HEIC/MOV).
- * @returns {'canvas'|'process'}
- */
-export function pickDerivationPath(mime, name = '') {
-    const m = (mime || '').toLowerCase();
-    if (DECODABLE_MIME.has(m)) return 'canvas';
-    // A missing/blank MIME is decided by extension: only the browser-decodable
-    // still-image extensions take the canvas path; everything else (heic/heif,
-    // any video) defers to the server.
-    if (! m) {
-        if (/\.(jpe?g|png|webp|gif|bmp)$/i.test(name)) return 'canvas';
+// Compare neighbouring luma samples in the same bit order as historical
+// gallery hashes. Decimal strings preserve all 64 bits through JSON.
+export function differenceHash(rgba) {
+    if (rgba.length !== 9 * 8 * 4) throw new RangeError('Expected a 9 by 8 RGBA grid');
+    const luma = i => Math.round(0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2]);
+    let hash = 0n;
+    for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+            const offset = (9 * y + x) * 4;
+            if (luma(offset) > luma(offset + 4)) hash |= 1n << BigInt(8 * y + x);
+        }
     }
-    return 'process';
-}
-
-/** True if the browser can decode this MIME for on-device derivation. */
-export function isBrowserDecodable(mime, name = '') {
-    return pickDerivationPath(mime, name) === 'canvas';
+    return hash.toString();
 }
 
 /* ---- Minimal, fail-safe JPEG EXIF reader (on-device, no dependency) ----

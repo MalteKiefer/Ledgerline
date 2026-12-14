@@ -11,11 +11,6 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
-/**
- * Mail archive blob read endpoint (Phase 1, read-only): owner-scoped, immutable
- * sealed RFC822 bytes at mail/{blob}. There is no client upload route yet — the
- * server-side ingestor writes blobs directly via Support\BlobStore.
- */
 class MailBlobTest extends TestCase
 {
     use RefreshDatabase;

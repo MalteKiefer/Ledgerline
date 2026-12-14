@@ -9,13 +9,8 @@ return [
     | Default Hash Driver
     |--------------------------------------------------------------------------
     |
-    | Server-side password hashing uses Argon2id (PHP's PASSWORD_ARGON2ID via
-    | libsodium). This app is zero-knowledge, so the only server-side password
-    | hash is the optional public-share password gate (a rate-limited access
-    | control, never the encryption root). We still prefer a memory-hard KDF
-    | over bcrypt for that gate. Hash::check() auto-detects the algorithm from
-    | the stored hash prefix, so pre-existing bcrypt hashes keep verifying and
-    | only NEWLY created hashes use Argon2id.
+    | Argon2id protects account login passwords. Vault passphrases and public
+    | share passwords stay on the client and are never submitted for hashing.
     |
     | Supported: "bcrypt", "argon", "argon2id"
     |
@@ -54,8 +49,7 @@ return [
     | Rehash On Login
     |--------------------------------------------------------------------------
     |
-    | Not used by this app (no server-side login password; OIDC handles auth).
-    | Kept for framework completeness.
+    | Update login hashes when the configured parameters change.
     |
     */
 

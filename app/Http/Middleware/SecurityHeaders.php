@@ -87,11 +87,8 @@ final class SecurityHeaders
             "script-src 'self' 'unsafe-eval' ".ThemeBootstrap::cspHash(),
             "style-src 'self' 'unsafe-inline'",
             // App content is same-origin (encrypted /raw blobs -> blob: URLs,
-            // avatars, QR as data:). The ONLY remote images are Leaflet OSM map
-            // tiles, so scope to that host instead of a blanket 'https:' — this
-            // closes the "any https host" exfil channel the backstop is meant to
-            // contain while keeping the maps working.
-            "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
+            // avatars, QR as data:). Map rendering is local.
+            "img-src 'self' data: blob:",
             "font-src 'self' data:",
             // blob: for client-decrypted video/audio; no remote media origin.
             "media-src 'self' blob:",

@@ -62,7 +62,7 @@ export function zkModule(cfg) {
 
         // Point the mapped component properties at the (already-decrypted) store
         // arrays; false while the vault is still locked. cfg.afterLoad runs once the
-        // store is loaded (e.g. a one-time dual-read migration from an old monolith).
+        // store is loaded.
         async _bootAssign() {
             const ms = this._store();
             while (! this.$store.vault.ready) { await new Promise((r) => setTimeout(r, 20)); }

@@ -13,7 +13,7 @@ info:
     **Authentication:** obtain a Sanctum bearer token via the device pairing
     exchange (QR code scan + owner approval in the web UI), then include it as
     `Authorization: Bearer <token>` on every request. All routes except the two
-    pairing endpoints require the `device` Sanctum ability.
+    pairing endpoints, public shares and the site health check require the `device` Sanctum ability.
 
 servers:
   - url: /api/v1
@@ -26,11 +26,11 @@ tags:
   - name: Auth
     description: Device pairing exchange and session management
   - name: Me/Device
-    description: Authenticated user info, avatar, and device heartbeat
+    description: Authenticated user info and device heartbeat
   - name: Store
     description: >
       Opaque zero-knowledge per-module sealed stores (Store v3 split). Each module
-      (notes, todos, bookmarks, contacts, invoices, passwords, health, sharing) owns
+      (including company, profile, todos, bookmarks, health and sharing) owns
       its OWN sealed row, so a write to one module never re-seals the others. These
       modules have NO per-record REST endpoints (that would break zero-knowledge);
       their full CRUD is: read the module store (GET /store/{module}), mutate the
@@ -49,6 +49,8 @@ tags:
         • contacts → {v:3, contacts:[ContactRecord]} (sharded /contacts/store, + avatar blobs; record shards reuse the contact_blobs ledger)
         • passwords → PasswordsStoreModel {secrets:[SecretItem], secretFolders:[PersonalVault], pwVaultMigrated} (sharded /passwords/store)
         • invoices → {invoices:[InvoiceRecord], transactions:[InvoiceTransaction], paymentMethods:[PaymentMethod], projects:[FinanceProject], partners:[FinancePartner], financeCategories:[FinanceCategory]} (sharded /invoices/store)
+        • company → {v:3, profile:{name, address, email, phone, website, tax_id, vat_id, iban, bic, bank_name, contacts, logo, currency, number_format, next_number, default_vat_rate, payment_terms_days, vat_ist, payment_terms_text, payment_methods, footer_text, accent, heading, template, font, mail_subject, mail_body, mail_signature}}. The logo is a raster data URI.
+        • profile → {v:3, avatar:null} (null or a JPEG data URI)
         • health → {healthProfile:HealthProfile, healthEntries:[HealthEntry], healthFasts:[HealthFast]}
         • explore → ExploreStoreModel {tracks:[ExploreTrack], couplings:{photoId→ExploreCoupling}(OBJECT MAP, not an array — remove a coupling by DELETING its key, never by nulling it), settings:ExploreSettings}
         • sharing → SharingStoreModel {knownFingerprints:{userId→hex}} (TOFU, shared by passwords+files)
@@ -71,7 +73,7 @@ tags:
   - name: SharedFolders
     description: Member-scoped blob store for shared vault folders (blobs at shared-folders/{blob})
   - name: Gallery
-    description: Gallery blobs, multipart upload, and ML processing pipeline
+    description: Encrypted gallery blobs and multipart upload
   - name: Contacts
     description: >
       Optional encrypted contact avatar blobs. The contact RECORDS themselves
@@ -104,21 +106,14 @@ tags:
           sourceFormat = "recorded" (points carry lat/lng/ele/t), compute stats
           client-side, PUT /store/explore. Nothing GPS-related is sent to the
           server except the sealed ciphertext.
-        * Plan a tour: sourceFormat = "planned"; optionally snap waypoints to
-          paths via GET /maps/route (opt-in) before saving.
+        * Plan a tour using local waypoints and save with sourceFormat = "planned".
         * Photo↔track coupling + tolerances: computed on-device, stored in
           ExploreStoreModel.couplings / .settings.
 
       Writes use the standard optimistic-concurrency PUT /store/explore
       (read → mutate the decrypted object → write with the version; 409 → re-read).
-  - name: Maps
-    description: >
-      Explore tour-planner auto-routing. Server-side proxy to an OSRM-compatible
-      router that snaps clicked waypoints onto real paths/roads. A user-initiated,
-      opt-in boundary crossing (same class as gallery geocoding); coordinates are
-      never logged or persisted.
   - name: Passwords
-    description: Password-manager enrichment endpoints (favicon, HIBP, 2FA directory)
+    description: Two-factor authentication directory
   - name: Vaults
     description: Shared password vault container management, ZK key wrapping, and membership lifecycle
   - name: Devices
@@ -135,40 +130,24 @@ tags:
       A group is a reusable limit template (files/gallery quota + device cap) plus a
       shareable flag; membership is many-to-many. Limits and membership are non-secret
       metadata — zero-knowledge is unaffected.
-  - name: Company
-    description: >
-      Per-user company profile and invoice defaults (the Finance module's business
-      identity + numbering/appearance settings). This is the user's OWN business
-      identity that prints on every invoice — non-secret, served in the clear like the
-      avatar (never customer data, which stays zero-knowledge in the invoices store).
-      The invoice records, payment methods and imported bank transactions themselves
-      live sealed in the sharded invoices store (GET/PUT /invoices/store, tag Store).
   - name: Mail
     description: >
-      Zero-knowledge mail archive. The server runs a per-account IMAP
-      sync and archives fetched messages, but is NEVER able to read them: each
-      raw RFC822 message is sealed server-side to the OWNER'S PUBLIC identity
-      keys (X25519 + ML-KEM-768, the same Store v3 §6.3 PQ-hybrid primitive
-      used for cross-user vault sharing) the instant it is fetched, before
-      anything is written to disk. Account CRUD (host/credentials/folders) and
-      the archived-message LEDGER (metadata only — never subject/from/body)
-      are plain per-user resources over `/api/v1/mail`; the sealed message
-      BYTES live as opaque blobs at `GET /mail/raw/{id}` (a MailMessage's own
-      `id` doubles as the blob's primary key — no separate lookup needed).
+      Import messages on the client. Seal each RFC822 message for its owner
+      before uploading it. No provider credentials or plaintext headers are
+      accepted. The message id also identifies its sealed blob.
 
 
       CLIENT DECRYPT CONTRACT (there is deliberately NO server-decrypt
       endpoint — that would break zero-knowledge):
-        1. GET /mail/messages to list the ledger for one or all accounts.
+        1. GET /mail/messages to list the ledger for the authenticated owner.
         2. For a message, hybrid-UNWRAP `sealed_key` (a Store v3 §6.3
            HybridEnvelope, JSON-encoded) with the caller's OWN identity
            SECRET keys (the same `hybridUnwrap` used to open a shared vault's
            `wrapped_vault_key`) to recover the random per-message symmetric key.
         3. GET /mail/raw/{id} for the sealed bytes and open them with that key
-           via libsodium secretstream (crypto_secretstream_xchacha20poly1305) —
-           byte-identical framing to vault.js's own content blobs: a
-           secretstream header followed by length-prefixed 4 MiB chunks,
-           TAG_FINAL on the last chunk.
+           via libsodium secretstream (crypto_secretstream_xchacha20poly1305).
+           Read the header, then the little endian uint32 size and authenticated
+           frame. Verify TAG_FINAL before reading the plaintext.
         4. The recovered RFC822 may ITSELF be PGP- (inline or PGP/MIME) or
            S/MIME- (application/(x-)pkcs7-mime enveloped-data) encrypted. This
            layer is ALSO decrypted entirely client-side, with the user's own
@@ -180,12 +159,6 @@ tags:
            does passwords/notes.
 
 
-      The account's IMAP PASSWORD is the one plaintext secret the server must
-      hold to run the sync (`encrypted` at rest via APP_KEY) — it is NEVER
-      returned in any response from this API; a blank `password` on PUT keeps
-      the stored one unchanged (KeepBlankSecrets). `host` is validated against
-      the same SSRF guard used for Paperless/NTFY targets (refuses link-local /
-      cloud-metadata addresses).
   - name: Status
     description: Application availability / health check (the site-root /up up-check).
   - name: Calendar
@@ -217,18 +190,14 @@ tags:
     description: >
       Admin, read-only, metadata-only audit trail (admin role + device token). Rows
       never contain tokens/keys/ciphertext.
-  - name: Paperless
-    description: >
-      Per-user Paperless-ngx integration: cached term quick-picks, live term
-      creation, cache sync, and document forwarding. `POST /paperless/documents` is
-      a transient-cleartext boundary (like /gallery/process + /invoices/ocr): the
-      client posts decrypted bytes, the server forwards them to the user's own
-      Paperless and stores/logs nothing.
   - name: PublicShare
     description: >
-      Public consumption of a `/s/{token}` share link (unauthenticated — the share
-      key lives only in the URL fragment, never sent to the server). Password-gated
-      shares issue a short-lived stateless HMAC grant on /unlock.
+      Public consumption of a /s/{token} share link. Only the client reads the
+      URL fragment. A manifest prefixed with argon2id-v1: needs a local password.
+      Use the decoded 32 byte fragment as the seed, its first 16 bytes as salt,
+      and Argon2id with 3 passes and 64 MiB on the UTF-8 string
+      "Ledgerline share v1:" + fragment + ":" + password. Strip the prefix
+      before decrypting. Never submit the password or fragment.
 
 components:
   securitySchemes:
@@ -241,35 +210,6 @@ components:
         pairing exchange. Include as `Authorization: Bearer <token>`.
 
   schemas:
-    CompanyProfile:
-      type: object
-      description: >
-        Per-user company profile + invoice defaults (the business identity that prints
-        on invoices). Non-secret. All fields are optional; on PUT, only the fields sent
-        are updated. `has_logo` is read-only (response only).
-      properties:
-        company_name: { type: string, nullable: true, maxLength: 200 }
-        company_address: { type: string, nullable: true, maxLength: 1000 }
-        company_email: { type: string, format: email, nullable: true, maxLength: 200 }
-        company_phone: { type: string, nullable: true, maxLength: 100 }
-        company_tax_id: { type: string, nullable: true, maxLength: 100 }
-        company_vat_id: { type: string, nullable: true, maxLength: 100 }
-        company_iban: { type: string, nullable: true, maxLength: 60 }
-        company_bic: { type: string, nullable: true, maxLength: 20 }
-        company_bank_name: { type: string, nullable: true, maxLength: 200 }
-        invoice_number_format: { type: string, nullable: true, maxLength: 40, description: "e.g. YYYY-NNNN. Locked client-side once the current year has invoices (GoBD)." }
-        invoice_next_number: { type: integer, nullable: true, minimum: 1, maximum: 100000000, description: "Numbering floor; the actual next number is derived per year from the invoices." }
-        invoice_default_vat_rate: { type: number, nullable: true, minimum: 0, maximum: 100 }
-        invoice_payment_terms_days: { type: integer, nullable: true, minimum: 0, maximum: 365 }
-        invoice_footer_text: { type: string, nullable: true, maxLength: 2000 }
-        invoice_accent_color: { type: string, nullable: true, pattern: "^#[0-9a-fA-F]{6}$" }
-        invoice_heading_color: { type: string, nullable: true, pattern: "^#[0-9a-fA-F]{6}$" }
-        invoice_template: { type: string, nullable: true, enum: [editorial, modern, elegant, klassisch] }
-        invoice_payment_methods: { type: string, nullable: true, maxLength: 500 }
-        invoice_payment_terms_text: { type: string, nullable: true, maxLength: 1000 }
-        invoice_vat_ist: { type: boolean, description: "VAT taxation scheme for the Umsatzsteuer-Voranmeldung. true = Ist-Versteuerung (cash-basis, VAT due on payment — only paid invoices count, booked to payment date). false = Soll (accrual, VAT on issue). Default true." }
-        has_logo: { type: boolean, readOnly: true, description: "Whether a company logo is stored (GET /company/logo)." }
-
     Group:
       type: object
       description: >
@@ -301,34 +241,12 @@ components:
               name: { type: string }
               email: { type: string }
 
-    MailAccount:
+    MailImportResult:
       type: object
-      description: >
-        A configured IMAP mail account for the archive sync (metadata only).
-        NEVER carries a password — see the Mail tag description for why, and
-        POST/PUT /mail/accounts for how a password is written without ever
-        being read back.
+      required: [id, duplicate]
       properties:
-        id: { type: integer }
-        name: { type: string, maxLength: 200 }
-        host: { type: string, maxLength: 255, description: "IMAP host. SSRF-guarded: link-local / cloud-metadata addresses are rejected (422)." }
-        port: { type: integer, minimum: 1, maximum: 65535 }
-        username: { type: string, maxLength: 255 }
-        encryption: { type: string, enum: [ssl, tls, starttls, none] }
-        folders:
-          type: array
-          nullable: true
-          items: { type: string, maxLength: 255 }
-          description: "Which IMAP folders to sync (null = server default set)."
-        backfill_since: { type: string, format: date, nullable: true, description: "Earliest arrival date to ARCHIVE (Option B). mbsync has no server-side date filter, so a sync still DOWNLOADS the whole mailbox — but only messages that arrived on/after this date are sealed + ledgered; older ones are dropped from the local scratch (origin mailbox untouched). Empty = archive everything." }
-        delete_after_import: { type: boolean, description: "When true, each freshly archived message is deleted from the ORIGIN IMAP mailbox immediately after it is durably archived (UID STORE \\Deleted + EXPUNGE, one session per ingest chunk). Off by default — a destructive write-to-origin. Only newly archived (not previously-imported) messages are removed by this; use the manual bulk delete for already-archived mail still on the server." }
-        skip_spam: { type: boolean, description: "When true (default), messages the origin server has flagged as spam are NOT archived — they never enter the immutable archive. The origin mailbox is untouched." }
-        sync_interval_minutes: { type: integer, minimum: 1, maximum: 1440, nullable: true, description: "Per-account fetch interval in minutes. Null = use the workspace default (config mail_archive.sync_interval_minutes). The scheduler runs every minute; each account is fetched when its last sync is at least this many minutes ago." }
-        enabled: { type: boolean }
-        status: { type: string, enum: [idle, syncing, error], readOnly: true }
-        last_error: { type: string, nullable: true, readOnly: true }
-        last_synced_at: { type: string, format: date-time, nullable: true, readOnly: true }
-        message_count: { type: integer, readOnly: true, description: "Count of this account's rows in the message ledger." }
+        id: { type: string, format: uuid }
+        duplicate: { type: boolean }
 
     MailMessage:
       type: object
@@ -344,10 +262,10 @@ components:
             Also the primary key of the sealed blob at GET /mail/raw/{id} —
             the message and its ciphertext bytes share one uuid, so no
             separate blob reference is ever needed.
-        account_id: { type: integer, description: "The owning MailAccount's id." }
-        folder: { type: string, description: "IMAP folder the message was archived from (e.g. INBOX)." }
-        size: { type: integer, description: "Plaintext byte size of the original RFC822 message (metadata only — the server never stores or re-derives this from ciphertext)." }
-        created_at: { type: string, format: date-time, description: "Hour-snapped archival time (never the exact arrival instant — same padding discipline as every other sealed module)." }
+        account_id: { type: [integer, "null"], description: "Null for local imports." }
+        folder: { type: string, description: "INBOX for local imports." }
+        size: { type: integer, description: "Stored ciphertext size in bytes." }
+        created_at: { type: string, format: date-time, description: "Import time." }
         sealed_key:
           type: string
           description: >
@@ -357,10 +275,7 @@ components:
             hybridUnwrap using the caller's own identity secret keys.
         seen:
           type: boolean
-          description: >
-            Read/unread flag. Initially derived from the origin Maildir
-            (\Seen), then owner-overridable individually or in bulk via
-            POST /mail/messages/seen. Metadata only.
+          description: Read/unread flag maintained via POST /mail/messages/seen. Metadata only.
         trashed:
           type: boolean
           description: >
@@ -413,7 +328,7 @@ components:
         The authenticated user's profile. Returned as the `user` object by GET /me
         and by POST /auth/pair/collect (when `status: approved`). All fields are
         non-secret metadata — zero-knowledge vault data is never included.
-      required: [id, name, email, locale, groups, modules, has_avatar, preferences]
+      required: [id, name, email, locale, groups, modules, preferences]
       properties:
         id: { type: integer }
         name: { type: string }
@@ -436,9 +351,6 @@ components:
             here; the API also enforces it — a disabled module's store endpoints
             return 403.
           items: { type: string, enum: [dashboard, files, gallery, passwords, notes, todos, bookmarks, contacts, finance, health, explore] }
-        has_avatar:
-          type: boolean
-          description: "Whether a non-secret avatar is stored. True → fetch it via GET /api/v1/avatar (Bearer)."
         preferences:
           allOf:
             - $ref: "#/components/schemas/DisplayPreferences"
@@ -568,7 +480,7 @@ components:
           nullable: true
           description: >
             OSM surface breakdown persisted from GraphHopper routing (planned
-            tracks); null for imported/recorded. Same shape as /maps/route surfaces.
+            tracks); null for imported/recorded. Computed locally.
           items:
             type: object
             properties:
@@ -1190,8 +1102,7 @@ components:
         secure_note {note}.
         SECRET fields (*): password,totp,cvv,pin,licensekey,privateKey (+passkeys,publicKey masked in history).
         `fields.totp` may be an otpauth:// URI OR a raw base64 HMAC-SHA1 secret.
-        `fields.urls` is a string[] (multi-URL logins). `icon` is a data: URI (from
-        /passwords/icon) stored sealed — never re-upload it raw.
+        `fields.urls` is a string[] (multi-URL logins). Keep icons sealed as local data URIs.
       required: [id, type, title]
       properties:
         id: { type: string, format: uuid }
@@ -1285,9 +1196,7 @@ components:
             anniversaries (from the ZK contacts store, client-side).
             `holidayCountries` is a list of country codes overlaying computed public
             holidays. `birthdaysColor`/`holidaysColor` tint those feeds.
-            `subscriptions` are external public iCal feeds (fetched via
-            /calendar/ics-fetch). Legacy single-country `holidays` is migrated to
-            `holidayCountries`.
+            Import external calendar data locally. Preserve unknown subscription fields.
           properties:
             birthdays: { type: boolean }
             birthdaysColor: { type: string, description: 'Hex colour for the birthday overlay.' }
@@ -1575,7 +1484,7 @@ components:
 
     FinancePartner:
       type: object
-      description: "A business partner (partners[] collection); doubles as a learned merchant→category rule via `category`. Contact details are optional; `logo` is a data: URI fetched from `url` via the SSRF-guarded favicon proxy (non-secret, sealed with the store). A partner may hold multiple contact persons in `contacts[]`; the legacy single `contact` string is migrated into `contacts[0]` client-side (kept for back-compat)."
+      description: "A business partner (partners[] collection); doubles as a learned merchant→category rule via `category`. Contact details are optional; `logo` is a data: URI stored locally inside the encrypted profile. A partner may hold multiple contact persons in `contacts[]`; the legacy single `contact` string is migrated into `contacts[0]` client-side (kept for back-compat)."
       required: [id, name]
       properties:
         id: { type: string, format: uuid }
@@ -1779,8 +1688,8 @@ components:
       type: object
       description: "Per-user non-display settings (contact notify channels + file version cap)."
       properties:
-        contact_birthday_channels: { type: array, items: { type: string, enum: [desktop, ntfy, mail, webhook] } }
-        contact_anniversary_channels: { type: array, items: { type: string, enum: [desktop, ntfy, mail, webhook] } }
+        contact_birthday_channels: { type: array, items: { type: string, enum: [desktop] } }
+        contact_anniversary_channels: { type: array, items: { type: string, enum: [desktop] } }
         file_max_versions: { type: integer, minimum: 1, maximum: 200 }
 
     AdminUser:
@@ -1826,14 +1735,6 @@ components:
         modules: { type: array, nullable: true, items: { type: string, enum: [dashboard, files, gallery, passwords, notes, todos, bookmarks, contacts, finance, health, explore] } }
         modules_marker: { type: string, enum: ['set'], description: "Disambiguates an empty modules[] from an omitted one. Send modules_marker='set' together with modules[] (even empty) to persist that EXACT list. Omitting BOTH modules and modules_marker resets modules to null = ALL modules enabled (see the full-replace note above) — it is NOT 'no change'." }
         groups: { type: array, nullable: true, items: { type: integer } }
-
-    PaperlessTerm:
-      type: object
-      required: [id, name]
-      properties:
-        id: { type: integer, description: "Paperless numeric id." }
-        name: { type: string }
-        color: { type: string, nullable: true }
 
     SecurityLogEntry:
       type: object
@@ -2137,75 +2038,6 @@ paths:
         "401":
           description: Unauthenticated.
 
-  /avatar:
-    get:
-      tags: [Me/Device]
-      operationId: avatarShow
-      summary: Stream the authenticated user's avatar
-      description: >
-        Streams the user's stored avatar image. Not zero-knowledge (a non-secret
-        profile image). Returns 404 if no avatar is stored. Throttle: 120 req/min.
-      responses:
-        "200":
-          description: Avatar image bytes.
-          content:
-            image/*:
-              schema:
-                type: string
-                format: binary
-        "401":
-          description: Unauthenticated.
-        "404":
-          description: No avatar stored.
-    post:
-      tags: [Me/Device]
-      operationId: avatarStore
-      summary: Upload / replace the authenticated user's avatar
-      description: >
-        Uploads an avatar image (multipart, field `avatar`; jpeg/png/webp/gif,
-        max 10 MiB). Re-encoded server-side to a square 512×512 JPEG (metadata
-        stripped); the previous avatar is deleted. Non-secret profile image (not
-        ZK). Throttle 30/min.
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [avatar]
-              properties:
-                avatar: { type: string, format: binary }
-      responses:
-        "200":
-          description: Stored.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  ok: { type: boolean }
-                  has_avatar: { type: boolean }
-        "422": { description: Not a valid image / too large. }
-        "429": { description: Rate limit exceeded. }
-    delete:
-      tags: [Me/Device]
-      operationId: avatarDestroy
-      summary: Remove the authenticated user's avatar
-      description: Deletes the stored avatar. Throttle 30/min.
-      responses:
-        "200":
-          description: Removed.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  ok: { type: boolean }
-                  has_avatar: { type: boolean }
-        "429": { description: Rate limit exceeded. }
-        "429":
-          description: Rate limit exceeded.
-
   /device/heartbeat:
     post:
       tags: [Me/Device]
@@ -2351,11 +2183,11 @@ paths:
         required: true
         description: >
           Module key. One of: notes, todos, bookmarks, contacts, invoices,
-          passwords, health, sharing, explore, mailkeys, calendar. Any other value is a 404.
+          passwords, health, sharing, explore, mailkeys, calendar, company, profile. Any other value is a 404.
           (mailkeys holds the sealed PGP private/public keys for the mail archive.)
         schema:
           type: string
-          enum: [notes, todos, bookmarks, contacts, invoices, passwords, health, sharing, explore, mailkeys, calendar]
+          enum: [notes, todos, bookmarks, contacts, invoices, passwords, health, sharing, explore, mailkeys, calendar, company, profile]
     get:
       tags: [Store]
       operationId: moduleStoreShow
@@ -2919,12 +2751,6 @@ paths:
                   format: date-time
                   nullable: true
                   description: Optional expiry timestamp. Null = no expiry.
-                password:
-                  type: string
-                  minLength: 4
-                  maxLength: 200
-                  nullable: true
-                  description: Optional password that recipients must enter to view the share.
       responses:
         "200":
           description: Share link created.
@@ -2975,12 +2801,6 @@ paths:
                   type: string
                   format: date-time
                   nullable: true
-                password:
-                  type: string
-                  minLength: 4
-                  maxLength: 200
-                  nullable: true
-                  description: New password (omit to keep existing; use clear_password to remove).
                 clear_password:
                   type: boolean
                   default: false
@@ -3781,238 +3601,6 @@ paths:
         "429":
           description: Rate limit exceeded.
 
-  /gallery/process:
-    post:
-      tags: [Gallery]
-      operationId: galleryProcess
-      summary: Process a photo/video to derive thumbnails and metadata (transient plaintext)
-      description: >
-        **Accepted transient zero-knowledge window:** the browser decrypts the
-        original and POSTs plaintext bytes here. The server derives thumbnails,
-        EXIF, place, CLIP embedding, face crops and returns them; the plaintext is
-        discarded at request end — nothing is persisted. The client re-encrypts all
-        outputs before storing them as blobs. Throttle: 600 req/min.
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [file]
-              properties:
-                file:
-                  type: string
-                  format: binary
-                  description: Plaintext photo or video bytes (decrypted by the client).
-                ml:
-                  type: boolean
-                  default: true
-                  description: >
-                    If false, skip heavy ML (CLIP + face detection) — the client
-                    will call /gallery/analyze later.
-      responses:
-        "200":
-          description: Derived data to be re-encrypted and stored by the client.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  media_type:
-                    type: string
-                  width:
-                    type: integer
-                    nullable: true
-                    description: Null when the source could not be decoded.
-                  height:
-                    type: integer
-                    nullable: true
-                    description: Null when the source could not be decoded.
-                  duration:
-                    type: number
-                    nullable: true
-                  content_id:
-                    type: string
-                    nullable: true
-                  exif:
-                    type: object
-                    description: >
-                      Always present. Sub-keys: taken_at (string|null), lat
-                      (number|null), lon (number|null — note `lon`, not `lng`),
-                      camera (string|null).
-                    properties:
-                      taken_at: { type: string, nullable: true }
-                      lat: { type: number, nullable: true }
-                      lon: { type: number, nullable: true }
-                      camera: { type: string, nullable: true }
-                  place:
-                    $ref: "#/components/schemas/PlaceInfo"
-                  embedding:
-                    $ref: "#/components/schemas/ClipEmbedding"
-                  model:
-                    type: string
-                    nullable: true
-                    description: >
-                      CLIP model the embedding was produced with (server config
-                      gallery.ml_clip_model). Clients tag the record's embModel
-                      with this so semantic search only compares embeddings from
-                      one model (spec §8.5). Native clients read it here.
-                  phash:
-                    type: integer
-                    nullable: true
-                    description: Perceptual hash as an integer (not a string).
-                  faces:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/FaceItem"
-                  thumb:
-                    type: string
-                    nullable: true
-                    description: Base64-encoded WebP thumbnail.
-                  medium:
-                    type: string
-                    nullable: true
-                    description: Base64-encoded WebP medium rendition.
-                  motion:
-                    type: string
-                    nullable: true
-                    description: Base64-encoded motion photo clip.
-        "422":
-          description: Image too large or invalid.
-        "429":
-          description: Rate limit exceeded.
-
-  /gallery/analyze:
-    post:
-      tags: [Gallery]
-      operationId: galleryAnalyze
-      summary: Deferred ML pass — CLIP embedding and face detection only
-      description: >
-        Accepts a medium rendition (plaintext, discarded after). Returns only CLIP
-        embedding + faces for deferred integration into the sealed metadata.
-        Same transient ZK window as /gallery/process. Throttle: 600 req/min.
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [file]
-              properties:
-                file:
-                  type: string
-                  format: binary
-      responses:
-        "200":
-          description: ML outputs.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  embedding:
-                    $ref: "#/components/schemas/ClipEmbedding"
-                  model:
-                    type: string
-                    nullable: true
-                    description: >
-                      CLIP model the embedding was produced with (spec §8.5);
-                      clients tag embModel with it so semantic search compares
-                      only same-model embeddings. Native clients read it here.
-                  faces:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/FaceItem"
-        "422":
-          description: Image too large, invalid, or pixel budget exceeded.
-        "429":
-          description: Rate limit exceeded.
-
-  /gallery/embed-text:
-    post:
-      tags: [Gallery]
-      operationId: galleryEmbedText
-      summary: Embed a text query in CLIP space for client-side semantic search
-      description: >
-        Returns a CLIP text embedding for the given query string so the client can
-        perform a vector similarity search in its sealed gallery index without the
-        server seeing the query text. The query is discarded after embedding.
-        Throttle: 300 req/min.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [q]
-              properties:
-                q:
-                  type: string
-                  maxLength: 1024
-                  description: Search query in natural language.
-      responses:
-        "200":
-          description: CLIP text embedding.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  embedding:
-                    $ref: "#/components/schemas/ClipEmbedding"
-        "422":
-          description: Missing or invalid query parameter.
-        "429":
-          description: Rate limit exceeded.
-
-  /gallery/reverse:
-    get:
-      tags: [Gallery]
-      operationId: galleryReverse
-      summary: Reverse-geocode coordinates to a place name
-      description: >
-        Looks up a human-readable place name for the given latitude/longitude. The
-        query passes through the server only (client CSP forbids third-party calls)
-        and is not persisted. Throttle: 60 req/min.
-      parameters:
-        - name: lat
-          in: query
-          required: true
-          schema:
-            type: number
-            minimum: -90
-            maximum: 90
-          description: Latitude in decimal degrees.
-        - name: lng
-          in: query
-          required: true
-          schema:
-            type: number
-            minimum: -180
-            maximum: 180
-          description: Longitude in decimal degrees.
-      responses:
-        "200":
-          description: Reverse-geocoded place.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  place:
-                    type: string
-                    nullable: true
-                  address:
-                    type: object
-                    description: >
-                      Structured address components (key→value strings). ALWAYS a JSON
-                      object — empty ({}) when nothing resolved, never a [] array.
-                    additionalProperties: { type: string }
-        "422":
-          description: Coordinates out of range.
-        "429":
-          description: Rate limit exceeded.
-
   # --------------------------------------------------------------------------
   # Contacts
   # --------------------------------------------------------------------------
@@ -4300,222 +3888,8 @@ paths:
           description: Rate limit exceeded.
 
   # --------------------------------------------------------------------------
-  # Maps (Explore tour-planner auto-routing)
-  # --------------------------------------------------------------------------
-
-  /maps/route:
-    get:
-      tags: [Maps]
-      operationId: mapsRoute
-      summary: Snap tour waypoints to a real path/road route
-      description: >
-        Snaps an ordered list of clicked waypoints onto real paths/roads via a
-        routing upstream and returns the snapped geometry plus total
-        distance/duration. Engine-dependent (server config maps.route_engine):
-        the default OSRM engine fills geometry/distanceM/durationS and leaves
-        elevation/ascentM/descentM/surfaces null; a self-hosted GraphHopper engine
-        additionally returns the elevation profile, ascent/descent and an OSM
-        surface breakdown. User-initiated, opt-in egress (same class as
-        /gallery/geocode); the client CSP forbids third-party calls so this goes
-        through the server. The upstream host comes from server config, never from
-        request input. Coordinates are never logged or persisted. When the
-        upstream is unset/unreachable or no route exists, a clean 200 with
-        geometry:null (and all other fields null) is returned so the client falls
-        back to straight lines. Throttle: 180 req/min.
-      parameters:
-        - name: points
-          in: query
-          required: true
-          schema:
-            type: string
-            maxLength: 4096
-          description: >
-            Ordered waypoints as "lat,lng;lat,lng;…" (2..100 points, each within
-            coordinate range).
-      responses:
-        "200":
-          description: Snapped route, or geometry:null when routing is unavailable.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  geometry:
-                    type: array
-                    nullable: true
-                    description: Ordered [lat, lng] pairs of the snapped route; null on fallback.
-                    items:
-                      type: array
-                      items:
-                        type: number
-                      minItems: 2
-                      maxItems: 2
-                  distanceM:
-                    type: number
-                    nullable: true
-                    description: Total route distance in metres; null on fallback.
-                  durationS:
-                    type: number
-                    nullable: true
-                    description: Estimated route duration in seconds; null on fallback.
-                  elevation:
-                    type: array
-                    nullable: true
-                    description: >
-                      Elevation profile: cumulative distance (metres) vs elevation
-                      (metres above sea level), downsampled to ~256 points. Populated
-                      only by the GraphHopper engine; null for OSRM/fallback.
-                    items:
-                      type: object
-                      properties:
-                        distM:
-                          type: number
-                          description: Cumulative distance along the route in metres.
-                        eleM:
-                          type: number
-                          description: Elevation in metres above sea level.
-                  ascentM:
-                    type: number
-                    nullable: true
-                    description: >
-                      Total climb in metres (GraphHopper only); null for OSRM/fallback.
-                  descentM:
-                    type: number
-                    nullable: true
-                    description: >
-                      Total descent in metres (GraphHopper only); null for OSRM/fallback.
-                  surfaces:
-                    type: array
-                    nullable: true
-                    description: >
-                      OSM surface breakdown — distance per surface value, sorted
-                      descending by distance (GraphHopper only); null for OSRM/fallback.
-                    items:
-                      type: object
-                      properties:
-                        surface:
-                          type: string
-                          description: OSM surface tag value (e.g. asphalt, gravel, ground).
-                        distM:
-                          type: number
-                          description: Total distance on this surface in metres.
-        "422":
-          description: Missing/invalid points, or not between 2 and 25 waypoints.
-        "429":
-          description: Rate limit exceeded.
-
-  /maps/resolve:
-    get:
-      tags: [Maps]
-      operationId: mapsResolve
-      summary: Resolve a Google-Maps short link to coordinates
-      description: >
-        Resolves a Google-Maps short link (maps.app.goo.gl / goo.gl / g.co) to
-        the { lat, lng } it points at, for the Explore search box. Follows the
-        redirect chain (max 6 hops) and extracts the coordinates from the final
-        URL or page body. User-initiated, opt-in egress (same class as
-        /gallery/geocode): the short link is the only thing sent outbound, and
-        only to Google hosts (allow-list re-checked on every hop); a redirect off
-        Google is refused. Every hop is SSRF-guarded (link-local/metadata refused,
-        IP pinned against DNS-rebinding, redirects walked manually). The link and
-        resolved coordinates are never logged or persisted. On any failure
-        (non-Google host, no coordinates, unreachable) a clean 200 with
-        lat:null,lng:null is returned. Throttle 30 req/min.
-      parameters:
-        - name: url
-          in: query
-          required: true
-          schema:
-            type: string
-            format: uri
-            maxLength: 2048
-          description: The Google-Maps short link to resolve.
-      responses:
-        "200":
-          description: Coordinates, or lat:null,lng:null when the link cannot be resolved.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  lat:
-                    type: number
-                    nullable: true
-                    description: Latitude, or null when unresolved.
-                  lng:
-                    type: number
-                    nullable: true
-                    description: Longitude, or null when unresolved.
-        "422":
-          description: Missing or invalid url.
-        "429":
-          description: Rate limit exceeded.
-
-  # --------------------------------------------------------------------------
   # Passwords (enrichment endpoints)
   # --------------------------------------------------------------------------
-
-  /passwords/icon:
-    get:
-      tags: [Passwords]
-      operationId: passwordsIcon
-      summary: Fetch favicon/BIMI for a domain
-      description: >
-        Returns a data URI (base64-encoded image) for the best available icon for
-        the given domain (favicon → BIMI). The fetch goes through the server's SSRF
-        guard; the result is returned as a data URI. The domain is not persisted.
-        Throttle: 1200 req/min.
-      parameters:
-        - name: domain
-          in: query
-          required: true
-          schema:
-            type: string
-          description: Domain to look up (e.g. "github.com").
-      responses:
-        "200":
-          description: Icon data URI or null.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  icon:
-                    type: string
-                    nullable: true
-                    description: Data URI (e.g. "data:image/png;base64,...") or null if none found.
-        "429":
-          description: Rate limit exceeded.
-
-  /passwords/breach:
-    get:
-      tags: [Passwords]
-      operationId: passwordsBreach
-      summary: HIBP k-anonymity breach check
-      description: >
-        Proxies a Have I Been Pwned range query. The client sends only the first 5
-        hex characters of the SHA-1 hash of the password; the server forwards the
-        query to HIBP and returns the matching suffix/count lines. The full hash
-        never leaves the client. SHA-1 is used here solely because HIBP requires
-        it for the k-anonymity protocol. Throttle: 300 req/min.
-      parameters:
-        - name: prefix
-          in: query
-          required: true
-          schema:
-            type: string
-            pattern: "^[0-9A-Fa-f]{5}$"
-          description: First 5 hex chars of the SHA-1 hash (uppercase preferred).
-      responses:
-        "200":
-          description: "HIBP range response (suffix:count lines)."
-          content:
-            text/plain:
-              schema:
-                type: string
-                description: HIBP range response text forwarded verbatim.
-        "429":
-          description: Rate limit exceeded.
 
   /passwords/tfa-directory:
     get:
@@ -5512,53 +4886,8 @@ paths:
           description: Unauthenticated.
 
   # --------------------------------------------------------------------------
-  # Gallery (additional: geocode + share management)
+  # Gallery (share management)
   # --------------------------------------------------------------------------
-
-  /gallery/geocode:
-    get:
-      tags: [Gallery]
-      operationId: galleryGeocode
-      summary: Forward-geocode a place query to coordinates
-      description: >
-        Looks up candidate coordinates for a free-text place query using Nominatim.
-        The query passes through the server only (client CSP forbids third-party
-        calls) and is not persisted. Returns up to 6 results. Throttle: 60 req/min.
-      parameters:
-        - name: q
-          in: query
-          required: true
-          schema:
-            type: string
-            maxLength: 256
-          description: Free-text place query (e.g. "Berlin, Germany").
-      responses:
-        "200":
-          description: Geocoding results.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [results]
-                properties:
-                  results:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        display:
-                          type: string
-                          description: Human-readable place name.
-                        lat:
-                          type: number
-                          description: Latitude in decimal degrees.
-                        lng:
-                          type: number
-                          description: Longitude in decimal degrees.
-        "422":
-          description: Missing or invalid query parameter.
-        "429":
-          description: Rate limit exceeded.
 
   /gallery/shares:
     post:
@@ -5598,12 +4927,6 @@ paths:
                   format: date-time
                   nullable: true
                   description: Optional expiry timestamp. Null = no expiry.
-                password:
-                  type: string
-                  minLength: 4
-                  maxLength: 200
-                  nullable: true
-                  description: Optional password that recipients must enter to view the share.
       responses:
         "200":
           description: Share link created.
@@ -5654,12 +4977,6 @@ paths:
                   type: string
                   format: date-time
                   nullable: true
-                password:
-                  type: string
-                  minLength: 4
-                  maxLength: 200
-                  nullable: true
-                  description: New password (omit to keep existing; use clear_password to remove).
                 clear_password:
                   type: boolean
                   default: false
@@ -5957,56 +5274,6 @@ paths:
           description: Invalid preference value.
         "401":
           description: Unauthenticated.
-
-  /contacts/notify:
-    post:
-      tags: [Contacts]
-      operationId: contactsNotify
-      summary: Relay a contact birthday or anniversary notification
-      description: >
-        The client (which holds the decrypted contacts data) detects a due
-        birthday or anniversary and posts a ready-made notification message here.
-        The server intersects the requested channels with the user's saved
-        preferences for that kind and forwards to the enabled channels (desktop,
-        ntfy, mail, webhook). The message is never stored. Throttle: 60 req/min.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [kind, title, body]
-              properties:
-                kind:
-                  type: string
-                  enum: [birthday, anniversary]
-                  description: Type of contact event.
-                title:
-                  type: string
-                  maxLength: 200
-                  description: Notification title.
-                body:
-                  type: string
-                  maxLength: 500
-                  description: Notification body text.
-      responses:
-        "200":
-          description: Notification relayed (or skipped if no channels enabled).
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [sent]
-                properties:
-                  sent:
-                    type: boolean
-                    description: >
-                      True if the message was dispatched to at least one channel.
-                      False if the user has no channels enabled for this kind.
-        "422":
-          description: Validation error.
-        "429":
-          description: Rate limit exceeded.
 
   /groups:
     get:
@@ -6406,7 +5673,7 @@ paths:
         (shard descriptors), mirroring /notes/store. ETag/304 supported. The invoice
         records live in the invoices shard blobs (see /invoices/raw). Invoice numbering
         is derived client-side from the actual invoices (each stores its seq) plus the
-        company floor — unique and gapless (GoBD), not a store scalar.
+        company floor. Concurrent edits can conflict. Check the merged sequence before issuing.
         This one sealed store holds the WHOLE Finance data model: the invoice records
         (sharded), plus collection blobs — `paymentMethods` (bank accounts / cards /
         PayPal / cash, incl. IBAN, sealed); `transactions` (imported bank-statement rows
@@ -6421,8 +5688,7 @@ paths:
         write drops it. There are NO per-record or per-transaction REST endpoints (that
         would break zero-knowledge); mutate the decrypted object client-side and write it
         back. Bank statements (MT940 / CSV) are parsed entirely client-side. The user's
-        own business identity is NOT here — it is non-secret and lives at GET/PUT /company
-        (tag Company).
+        business identity, logo and invoice defaults live in the separate sealed /store/company profile.
       responses:
         "200":
           description: Sealed root + version.
@@ -6516,161 +5782,6 @@ paths:
                 type: object
                 properties: { id: { type: string, format: uuid } }
 
-  /invoices/ocr:
-    post:
-      tags: [Store]
-      operationId: invoicesOcr
-      summary: OCR a receipt to line-structured text (transient plaintext)
-      description: >
-        **Accepted transient zero-knowledge window** (identical to /gallery/process):
-        the client POSTs the RAW (decrypted) document ONLY for OCR. The server
-        extracts text in a shredded temp file and returns it — it stores NOTHING and
-        logs no content. The document itself lives only as the client-encrypted blob
-        (uploaded separately via /invoices/upload); the returned `text` is analysed
-        and stored CLIENT-side. The server returns ONLY text — it does NOT parse
-        total/merchant/date/VAT (that recognition is client-side and identical across
-        web/iOS/Android). PDFs use the embedded text layer when present (fast path,
-        `source: pdf-text`), otherwise rasterise+OCR (`source: ocr`, ≤30 pages);
-        images are OCR'd directly. `text` preserves visual line breaks (`\n`).
-        Best-effort for the client: a 501/timeout leaves manual entry intact.
-        Requires the `finance` module. Throttle: 120 req/min.
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [file]
-              properties:
-                file:
-                  type: string
-                  format: binary
-                  description: >
-                    The RAW cleartext document bytes (NOT the encrypted blob).
-                    Allowed: image/jpeg,png,gif,webp,bmp,tiff,avif or application/pdf.
-                    Max 25 MiB.
-                lang:
-                  type: string
-                  pattern: "^[a-z]{3}(\\+[a-z]{3})*$"
-                  description: "Tesseract language string; default deu+eng."
-                force_ocr:
-                  type: boolean
-                  description: >
-                    Force rasterise+OCR of a PDF, skipping the embedded text layer.
-                    Use when that layer is justified-mangled (spaces baked mid-word,
-                    e.g. "Softw are"). Ignored for images. Default false.
-      responses:
-        "200":
-          description: Extracted text.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [text, source, pages]
-                properties:
-                  text:
-                    type: string
-                    description: Line-structured plain text (one visual line per newline).
-                  source:
-                    type: string
-                    enum: [pdf-text, ocr]
-                    description: "pdf-text = PDF embedded text layer; ocr = rasterised/scanned."
-                  pages:
-                    type: integer
-                    description: Informational page count.
-        "401":
-          description: Unauthenticated.
-        "403":
-          description: Module disabled for this account.
-        "413":
-          description: File exceeds the 25 MiB OCR size limit.
-        "415":
-          description: Unsupported document type.
-        "422":
-          description: Processed OK but produced no usable text.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [error]
-                properties:
-                  error: { type: string, enum: [no_text] }
-        "429":
-          description: Rate limit exceeded (Retry-After header).
-        "501":
-          description: OCR toolchain not available on this server (client falls back to manual entry).
-
-  /invoices/send:
-    post:
-      tags: [Store]
-      operationId: invoicesSend
-      summary: Send an invoice PDF by e-mail through the user's own invoice SMTP
-      description: >
-        Sends the invoice PDF as an e-mail attachment via the per-user dedicated
-        invoice SMTP server (configured on the web Company settings; separate from
-        the workspace notification SMTP). The PDF is generated CLIENT-side and posted
-        transiently — the server stores nothing and logs no content (a deliberate,
-        user-initiated boundary crossing, mirroring receipt→Paperless). The SMTP host
-        is egress-guarded; credentials live encrypted on the user's settings. Returns
-        501 when invoice mail is not configured/enabled (client falls back to
-        download/manual send). Requires the `finance` module. Throttle: 30 req/min.
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [to, pdf]
-              properties:
-                to: { type: string, format: email, description: "Recipient (defaults client-side to the partner's invoiceEmail)." }
-                subject: { type: string, maxLength: 255 }
-                body: { type: string, maxLength: 20000 }
-                pdf: { type: string, format: binary, description: "The invoice PDF (application/pdf, ≤20 MiB)." }
-      responses:
-        "200":
-          description: Sent.
-          content:
-            application/json:
-              schema: { type: object, required: [ok], properties: { ok: { type: boolean, enum: [true] } } }
-        "401": { description: Unauthenticated. }
-        "403": { description: Module disabled for this account. }
-        "422":
-          description: Validation failed, or the SMTP send failed (no internals leaked).
-          content:
-            application/json:
-              schema: { type: object, properties: { error: { type: string, enum: [send_failed] } } }
-        "429": { description: Rate limit exceeded (Retry-After header). }
-        "501":
-          description: Invoice mail is not configured/enabled for this user.
-          content:
-            application/json:
-              schema: { type: object, properties: { error: { type: string, enum: [not_configured] } } }
-
-  /invoices/mail-test:
-    post:
-      tags: [Store]
-      operationId: invoicesMailTest
-      summary: Send a sample test e-mail through the saved invoice SMTP
-      description: >
-        Sends a small test message (no attachment) through the user's saved invoice
-        SMTP so they can verify the configuration. Recipient defaults to the from
-        address. Requires the `finance` module. Throttle: 6 req/min.
-      requestBody:
-        required: false
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              properties:
-                to: { type: string, format: email, description: "Recipient; defaults to the from address." }
-      responses:
-        "200": { description: "Sent.", content: { application/json: { schema: { type: object, required: [ok], properties: { ok: { type: boolean } } } } } }
-        "401": { description: Unauthenticated. }
-        "403": { description: Module disabled for this account. }
-        "422": { description: "No recipient, or the SMTP send failed." }
-        "429": { description: Rate limit exceeded. }
-        "501": { description: Invoice mail is not configured/enabled. }
-
   /invoices/raw/{blob}:
     get:
       tags: [Store]
@@ -6744,288 +5855,34 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/UsageResponse" }
 
-  /company:
-    get:
-      tags: [Company]
-      operationId: companyShow
-      summary: Read the caller's company profile + invoice defaults
-      description: >
-        The user's own business identity and invoice settings (name, address, tax/VAT
-        ids, bank details, number format + next number, default VAT rate, payment terms,
-        template, accent/heading colours). Non-secret — served in the clear. `has_logo`
-        indicates whether a company logo is stored (fetch it at /company/logo).
-      responses:
-        "200":
-          description: The company profile.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  company: { $ref: "#/components/schemas/CompanyProfile" }
-    put:
-      tags: [Company]
-      operationId: companyUpdate
-      summary: Update the caller's company profile
-      description: >
-        Update any subset of the company/invoice fields. Send JSON, or multipart to
-        also set a raster `logo` (png/jpg/gif/webp, ≤2 MB; inline SVG is rejected as a
-        stored-XSS vector) or `remove_logo=true`. Throttle 60/min.
+  /mail/messages:
+    post:
+      tags: [Mail]
+      operationId: mailMessagesImport
+      summary: Import an encrypted RFC822 message
       requestBody:
         required: true
         content:
-          application/json:
-            schema: { $ref: "#/components/schemas/CompanyProfile" }
           multipart/form-data:
             schema:
-              allOf:
-                - $ref: "#/components/schemas/CompanyProfile"
-                - type: object
-                  properties:
-                    logo: { type: string, format: binary }
-                    remove_logo: { type: boolean }
-      responses:
-        "200":
-          description: Saved profile.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  company: { $ref: "#/components/schemas/CompanyProfile" }
-        "422": { description: Validation error. }
-        "429": { description: Rate limit exceeded. }
-
-  /company/logo:
-    get:
-      tags: [Company]
-      operationId: companyLogo
-      summary: Stream the caller's company logo
-      description: >
-        Returns the stored raster logo inline (sandboxed, nosniff). 404 if none is set.
-        Throttle 120/min.
-      responses:
-        "200":
-          description: The logo image bytes.
-          content:
-            application/octet-stream:
-              schema: { type: string, format: binary }
-        "404": { description: No logo stored. }
-
-  /mail/accounts:
-    get:
-      tags: [Mail]
-      operationId: mailAccountsIndex
-      summary: List the caller's mail accounts
-      description: >
-        Owner-scoped; each account includes its archived-message count. Never
-        includes the account password (see the Mail tag description).
-      responses:
-        "200":
-          description: The accounts.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  accounts:
-                    type: array
-                    items: { $ref: "#/components/schemas/MailAccount" }
-        "403": { description: Module disabled for this account. }
-    post:
-      tags: [Mail]
-      operationId: mailAccountsStore
-      summary: Create a mail account
-      description: "user_id is stamped server-side from the authenticated caller, never from the request body. Throttle 30/min."
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
               type: object
-              required: [name, host, port, username, password, encryption]
+              additionalProperties: false
+              required: [file, sealed_key, dedup]
               properties:
-                name: { type: string, maxLength: 200 }
-                host: { type: string, maxLength: 255, description: "SSRF-guarded — a link-local / cloud-metadata host is rejected (422)." }
-                port: { type: integer, minimum: 1, maximum: 65535 }
-                username: { type: string, maxLength: 255 }
-                password: { type: string, maxLength: 2000, description: "Stored `encrypted` at rest; never returned by any endpoint." }
-                encryption: { type: string, enum: [ssl, tls, starttls, none] }
-                folders: { type: array, nullable: true, items: { type: string, maxLength: 255 } }
-                backfill_since: { type: string, format: date, nullable: true }
-                delete_after_import: { type: boolean, description: "Auto-delete newly archived messages from the origin server (destructive)." }
-                skip_spam: { type: boolean, description: "Do not archive spam (default true)." }
-                sync_interval_minutes: { type: integer, minimum: 1, maximum: 1440, nullable: true, description: "Per-account fetch interval in minutes (null = workspace default)." }
-                enabled: { type: boolean, description: "Default true when omitted." }
+                file: { type: string, format: binary, description: "Upload as sealed.bin. One secretstream frame with a 24 byte header and a little endian uint32 frame length. Maximum 32769 KiB." }
+                sealed_key: { type: string, maxLength: 2048, description: "JSON hybrid envelope wrapping the message key for the owner." }
+                dedup:
+                  type: string
+                  pattern: "^[a-f0-9]{64}$"
+                  description: >
+                    Hex HMAC-SHA256 over raw message bytes. Derive a 32 byte key
+                    from the vault key using HKDF-SHA256 with empty salt and
+                    UTF-8 info ledgerline/mail/dedup/v1.
       responses:
-        "201":
-          description: Created.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  account: { $ref: "#/components/schemas/MailAccount" }
-        "403": { description: Module disabled for this account. }
-        "422": { description: "Validation error, including an unsafe host (SafeHost rule)." }
-
-  /mail/accounts/{account}:
-    put:
-      tags: [Mail]
-      operationId: mailAccountsUpdate
-      summary: Update a mail account
-      description: >
-        Owner-scoped (404 for a foreign account — no existence leak). Every
-        field except `password` is a full replace; an omitted `folders` /
-        `backfill_since` / `enabled` key leaves the stored value unchanged. A
-        BLANK or omitted `password` keeps the stored one (KeepBlankSecrets) —
-        the current password is never round-tripped to the client to prove
-        "unchanged". Throttle 30/min.
-      parameters:
-        - name: account
-          in: path
-          required: true
-          schema: { type: integer }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name, host, port, username, encryption]
-              properties:
-                name: { type: string, maxLength: 200 }
-                host: { type: string, maxLength: 255, description: "SSRF-guarded — a link-local / cloud-metadata host is rejected (422)." }
-                port: { type: integer, minimum: 1, maximum: 65535 }
-                username: { type: string, maxLength: 255 }
-                password: { type: string, maxLength: 2000, nullable: true, description: "Omit or send blank to keep the stored password." }
-                encryption: { type: string, enum: [ssl, tls, starttls, none] }
-                folders: { type: array, nullable: true, items: { type: string, maxLength: 255 } }
-                backfill_since: { type: string, format: date, nullable: true }
-                delete_after_import: { type: boolean, description: "Auto-delete newly archived messages from the origin server (destructive)." }
-                skip_spam: { type: boolean, description: "Do not archive spam (default true)." }
-                sync_interval_minutes: { type: integer, minimum: 1, maximum: 1440, nullable: true, description: "Per-account fetch interval in minutes (null = workspace default)." }
-                enabled: { type: boolean }
-      responses:
-        "200":
-          description: Updated.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  account: { $ref: "#/components/schemas/MailAccount" }
-        "403": { description: Module disabled for this account. }
-        "404": { description: Not the caller's account. }
-        "422": { description: "Validation error, including an unsafe host (SafeHost rule)." }
-    delete:
-      tags: [Mail]
-      operationId: mailAccountsDestroy
-      summary: Delete a mail account
-      description: >
-        Owner-scoped (404 for a foreign account). Cascades the account's sync
-        cursors and message-ledger rows (FK cascadeOnDelete). The sealed
-        message blobs those rows referenced are NOT unlinked here — mail_blobs
-        cascades with the user, not the account, so the ledger row (and its
-        disk bytes) survives with nothing referencing it anymore; the daily
-        `mail:sweep-orphans` job reclaims it after the grace window (or the
-        GDPR account-erasure contributor, promptly, on full account deletion).
-        Throttle 30/min.
-      parameters:
-        - name: account
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "204": { description: Deleted. }
-        "403": { description: Module disabled for this account. }
-        "404": { description: Not the caller's account. }
-
-  /mail/accounts/{account}/sync:
-    post:
-      tags: [Mail]
-      operationId: mailAccountsSync
-      summary: Trigger an on-demand sync for the account
-      description: >
-        Dispatches the same SyncMailAccount producer job the scheduler uses
-        for this one account (fetch + seal + archive; async — the response
-        does not wait for it). Owner-scoped (404 for a foreign account).
-        Throttle 30/min.
-      parameters:
-        - name: account
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: Sync dispatched.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  dispatched: { type: boolean }
-        "403": { description: Module disabled for this account. }
-        "404": { description: Not the caller's account. }
-        "429": { description: Rate limit exceeded. }
-
-  /mail/accounts/{account}/sync/cancel:
-    post:
-      tags: [Mail]
-      operationId: mailAccountsSyncCancel
-      summary: Cancel an in-flight sync
-      description: >
-        Cancels the running ingest batch (each IngestMailChunk checks the
-        batch's cancelled flag and stops) and settles the account to idle.
-        Already-archived messages are kept; un-ingested Maildir files remain and
-        a LATER scheduled sync resumes them — disable the account to prevent
-        that. Idempotent (no-op when nothing is running). Owner-scoped. Throttle
-        30/min.
-      parameters:
-        - name: account
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: Sync cancelled (or nothing was running).
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  cancelled: { type: boolean }
-        "403": { description: Module disabled for this account. }
-        "404": { description: Not the caller's account. }
-        "429": { description: Rate limit exceeded. }
-
-  /mail/accounts/{account}/status:
-    get:
-      tags: [Mail]
-      operationId: mailAccountsStatus
-      summary: Current sync status + message count for the account
-      description: "Owner-scoped (404 for a foreign account)."
-      parameters:
-        - name: account
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: Status.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status: { type: string, enum: [idle, syncing, error] }
-                  last_error: { type: string, nullable: true }
-                  last_synced_at: { type: string, format: date-time, nullable: true }
-                  message_count: { type: integer }
-        "403": { description: Module disabled for this account. }
-        "404": { description: Not the caller's account. }
-
-  /mail/messages:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/MailImportResult" } } } }
+        "200": { description: Already imported, content: { application/json: { schema: { $ref: "#/components/schemas/MailImportResult" } } } }
+        "413": { description: Storage quota exceeded. }
+        "422": { description: Invalid upload. }
     get:
       tags: [Mail]
       operationId: mailMessagesIndex
@@ -7071,150 +5928,6 @@ paths:
                       current_page: { type: integer }
                       last_page: { type: integer }
         "403": { description: Module disabled for this account. }
-
-  /mail/messages/{message}/pushback:
-    post:
-      tags: [Mail]
-      operationId: mailMessagesPushback
-      summary: Push an archived message back to its origin IMAP mailbox (IMAP APPEND)
-      description: >
-        The one deliberate write-to-origin action: APPENDs the message to its
-        origin IMAP mailbox. Zero-knowledge — the server cannot read the sealed
-        archive, so the CLIENT decrypts the message and posts the plaintext
-        RFC822 (base64) here purely so the server can hand it to IMAP; nothing is
-        persisted/cached/logged (Cache-Control: no-store). Owner-scoped; the IMAP
-        host is SSRF-guarded. Throttle 30/min. Max 50 MiB.
-      parameters:
-        - name: message
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [raw_b64]
-              properties:
-                raw_b64: { type: string, description: "base64 of the full decrypted RFC822 message." }
-                folder: { type: string, description: "Target IMAP folder; defaults to the message's archived folder." }
-      responses:
-        "200":
-          description: Appended to the origin mailbox.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  pushed: { type: boolean }
-        "403": { description: Module disabled. }
-        "404": { description: Not the caller's message/account. }
-        "413": { description: Message too large. }
-        "422": { description: Invalid message. }
-        "502": { description: IMAP append failed (no internals leaked). }
-        "429": { description: Rate limit exceeded. }
-
-  /mail/accounts/{account}/logs:
-    get:
-      tags: [Mail]
-      operationId: mailAccountLogs
-      summary: Per-account sync/ingest diagnostic log (owner-scoped, metadata only)
-      description: >
-        Read-only diagnostic log of an account's sync/ingest activity — which
-        folders were fetched, per-folder archive counts, mbsync errors, origin
-        deletes. Metadata only (never message content/subjects/addresses),
-        redacted, newest first, paginated. Owner-scoped (404 for another user's
-        account). Short retention (mail-logs:prune). Throttle 240/min.
-      parameters:
-        - name: account
-          in: path
-          required: true
-          schema: { type: integer }
-        - name: page
-          in: query
-          schema: { type: integer, default: 1 }
-        - name: level
-          in: query
-          schema: { type: string, enum: [info, warn, error] }
-        - name: per_page
-          in: query
-          schema: { type: integer, default: 100, maximum: 200 }
-      responses:
-        "200":
-          description: Log lines, newest first.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        id: { type: integer }
-                        level: { type: string, enum: [info, warn, error] }
-                        event: { type: string, description: "e.g. sync_started, folder_fetched, chunk_ingested, mbsync_failed, origin_deleted, sync_done." }
-                        folder: { type: string, nullable: true }
-                        message: { type: string, nullable: true }
-                        created_at: { type: string, format: date-time, nullable: true }
-                  meta:
-                    type: object
-                    properties:
-                      current_page: { type: integer }
-                      last_page: { type: integer }
-                      total: { type: integer }
-        "403": { description: Module disabled. }
-        "404": { description: Not the caller's account. }
-        "429": { description: Rate limit exceeded. }
-
-  /mail/messages/{message}/delete-origin:
-    post:
-      tags: [Mail]
-      operationId: mailMessagesDeleteOrigin
-      summary: Delete an archived message from its origin IMAP mailbox (UID STORE \Deleted + EXPUNGE)
-      description: >
-        A deliberate, destructive write-to-origin action (like push-back):
-        removes the message from its ORIGIN IMAP mailbox by RFC822 Message-Id
-        (UID SEARCH HEADER Message-Id → UID STORE +FLAGS (\Deleted) → UID EXPUNGE,
-        fallback EXPUNGE). Frees space upstream AFTER archiving; works for any
-        archived message regardless of when it was imported. Zero-knowledge — the
-        server cannot read the sealed archive, so the CLIENT decrypts the message
-        and posts only its (non-secret) Message-Id here so the server can locate +
-        delete it; nothing is persisted/cached/logged (Cache-Control: no-store).
-        The IMMUTABLE local archive copy is NOT touched. Owner-scoped; the IMAP
-        host is SSRF-guarded. Runs behind an explicit user confirmation.
-        Throttle 30/min.
-      parameters:
-        - name: message
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [message_id]
-              properties:
-                message_id: { type: string, description: "The RFC822 Message-Id header value (e.g. <abc@host>) used to locate the message on the origin." }
-                folder: { type: string, description: "IMAP folder to search; defaults to the message's archived folder." }
-      responses:
-        "200":
-          description: Deleted from the origin mailbox (0 if no match).
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  deleted: { type: integer, description: "Number of messages expunged on the origin." }
-        "403": { description: Module disabled. }
-        "404": { description: Not the caller's message/account. }
-        "422": { description: Missing/invalid Message-Id. }
-        "502": { description: IMAP delete failed (no internals leaked). }
-        "429": { description: Rate limit exceeded. }
 
   /mail/messages/trash:
     post:
@@ -7337,36 +6050,6 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { count: { type: integer } } }
-        "403": { description: Module disabled. }
-        "429": { description: Rate limit exceeded. }
-
-  /calendar/ics-fetch:
-    get:
-      tags: [Calendar]
-      operationId: calendarIcsFetch
-      summary: Fetch a subscribed public iCalendar feed (SSRF-guarded proxy)
-      description: >
-        Fetches a PUBLIC .ics feed the user subscribed to and returns its body so the
-        client can parse + overlay it read-only. The subscription list (URLs) lives
-        client-side in the sealed calendar store; the client passes one URL here. A
-        user-initiated, SSRF-guarded outbound fetch of PUBLIC data (holidays, sports,
-        …) — same class as geocode/maps-resolve. `webcal://` is normalised to https.
-        Nothing is persisted/logged (Cache-Control: no-store); the body is capped
-        (~2 MB) and must contain BEGIN:VCALENDAR. Throttle 30/min.
-      parameters:
-        - name: url
-          in: query
-          required: true
-          schema: { type: string, maxLength: 2048 }
-          description: The https:// or webcal:// iCalendar URL to fetch.
-      responses:
-        "200":
-          description: The iCalendar body.
-          content:
-            application/json:
-              schema: { type: object, properties: { ics: { type: string } } }
-        "422": { description: Unsafe URL (SSRF-blocked) or the response is not iCalendar. }
-        "502": { description: Fetch failed. }
         "403": { description: Module disabled. }
         "429": { description: Rate limit exceeded. }
 
@@ -7617,10 +6300,7 @@ paths:
       operationId: settingsShow
       summary: Read the caller's per-user settings
       description: >
-        Non-secret per-user settings a mobile client needs beyond display prefs:
-        the birthday/anniversary notification channels (on the ZK critical path —
-        the client detects a due date and relays via POST /contacts/notify, which
-        the server intersects with these channels) and the personal file version cap.
+        Personal file version cap and notification preferences. Detect contact reminders locally.
       responses:
         "200": { description: "Settings.", content: { application/json: { schema: { $ref: "#/components/schemas/UserSettings" } } } }
         "401": { description: Unauthenticated. }
@@ -7852,17 +6532,6 @@ paths:
       responses:
         "200": { description: "Cleared.", content: { application/json: { schema: { type: object, properties: { message: { type: string } } } } } }
         "403": { description: Not an admin. }
-  /users/{user}/avatar:
-    parameters: [{ name: user, in: path, required: true, schema: { type: integer } }]
-    get:
-      tags: [Users]
-      operationId: usersAvatar
-      summary: Stream a user's avatar (admin)
-      description: "Non-secret. 404 if none stored."
-      responses:
-        "200": { description: "Image.", content: { image/*: { schema: { type: string, format: binary } } } }
-        "403": { description: Not an admin. }
-        "404": { description: No avatar. }
   /users/{user}/invite-link:
     parameters: [{ name: user, in: path, required: true, schema: { type: integer } }]
     post:
@@ -7908,57 +6577,6 @@ paths:
       responses:
         "200": { description: "Stream.", content: { text/csv: { schema: { type: string, format: binary } }, application/x-ndjson: { schema: { type: string, format: binary } } } }
         "403": { description: Not an admin. }
-
-  # ── Per-user Paperless ──
-  /paperless/terms:
-    get:
-      tags: [Paperless]
-      operationId: paperlessTerms
-      summary: Cached Paperless term quick-picks
-      description: "{configured, tags, document_types, correspondents} from the local cache (no live call). Throttle 60/min."
-      responses:
-        "200": { description: "Terms.", content: { application/json: { schema: { type: object, required: [configured, tags, document_types, correspondents], properties: { configured: { type: boolean }, tags: { type: array, items: { $ref: "#/components/schemas/PaperlessTerm" } }, document_types: { type: array, items: { $ref: "#/components/schemas/PaperlessTerm" } }, correspondents: { type: array, items: { $ref: "#/components/schemas/PaperlessTerm" } } } } } } }
-        "401": { description: Unauthenticated. }
-    post:
-      tags: [Paperless]
-      operationId: paperlessCreateTerm
-      summary: Create a Paperless tag / document type / correspondent
-      description: "Creates it in the live Paperless + caches. 422 if not configured or the call fails. Throttle 30/min."
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [kind, name], properties: { kind: { type: string, enum: [tag, document_type, correspondent] }, name: { type: string, maxLength: 255 } } } } } }
-      responses:
-        "200": { description: "Created/found.", content: { application/json: { schema: { type: object, required: [ok, id, name], properties: { ok: { type: boolean }, id: { type: integer }, name: { type: string } } } } } }
-        "401": { description: Unauthenticated. }
-        "422": { description: Not configured / validation / Paperless error. }
-  /paperless/documents:
-    post:
-      tags: [Paperless]
-      operationId: paperlessSubmit
-      summary: Forward a decrypted document to Paperless (transient cleartext)
-      description: >
-        **Transient-cleartext boundary** (like /gallery/process + /invoices/ocr):
-        the client posts the already-decrypted bytes; the server forwards them to
-        the user's own Paperless and stores/logs nothing (`Cache-Control: no-store`).
-        Returns the Paperless async task id. Throttle 20/min.
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema: { type: object, required: [file], properties: { file: { type: string, format: binary, description: "Decrypted PDF/image, max 50 MB." }, title: { type: string, maxLength: 255 }, created: { type: string, format: date }, correspondent: { type: integer }, document_type: { type: integer }, tags: { type: array, items: { type: integer } } } }
-      responses:
-        "200": { description: "Accepted.", content: { application/json: { schema: { type: object, required: [ok, task], properties: { ok: { type: boolean }, task: { type: string } } } } } }
-        "401": { description: Unauthenticated. }
-        "413": { description: File exceeds 50 MB. }
-        "422": { description: Not configured / validation / Paperless error. }
-  /paperless/sync:
-    post:
-      tags: [Paperless]
-      operationId: paperlessSync
-      summary: Refresh the cached Paperless terms from the live instance
-      description: "Pulls all tags/document types/correspondents into the cache. {ok, counts}. Empty counts when unconfigured (no error). Throttle 20/min."
-      responses:
-        "200": { description: "Synced.", content: { application/json: { schema: { type: object, required: [ok, counts], properties: { ok: { type: boolean }, counts: { type: object, properties: { tag: { type: integer }, document_type: { type: integer }, correspondent: { type: integer } } } } } } } }
-        "401": { description: Unauthenticated. }
-        "422": { description: Paperless error. }
 
   # ── Admin: backup ──
   /backup/destinations:
@@ -8121,54 +6739,39 @@ paths:
       tags: [PublicShare]
       operationId: publicShareMeta
       summary: Public share metadata (no auth)
-      description: "Non-secret: whether a password is needed + validity. The share key lives in the URL fragment (never sent to the server)."
+      description: "Check validity and legacy gate metadata. Detect local passwords from the sealed manifest prefix. The share key lives in the URL fragment (never sent to the server)."
       security: []
       parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
       responses:
-        "200": { description: "Meta.", content: { application/json: { schema: { type: object, required: [found, expired, kind, needs_password, allow_download], properties: { found: { type: boolean }, expired: { type: boolean }, kind: { type: string }, needs_password: { type: boolean }, allow_download: { type: boolean }, name: { type: string, nullable: true } } } } } }
+        "200": { description: "Meta.", content: { application/json: { schema: { type: object, required: [found, expired, kind, needs_password, allow_download], properties: { found: { type: boolean }, expired: { type: boolean }, kind: { type: string }, needs_password: { type: boolean }, allow_download: { type: boolean } } } } } }
         "404": { description: Not found. }
         "410": { description: Expired. }
-  /s/{token}/unlock:
-    post:
-      tags: [PublicShare]
-      operationId: publicShareUnlock
-      summary: Unlock a password-protected share (stateless HMAC grant)
-      description: "On success returns a short-lived (1h) HMAC grant token to pass on /manifest + /blob via `?grant=` or the `X-Share-Grant` header. Hard-throttled 10/min."
-      security: []
-      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [password], properties: { password: { type: string, maxLength: 200 } } } } } }
-      responses:
-        "200": { description: "Grant.", content: { application/json: { schema: { type: object, required: [ok, grant], properties: { ok: { type: boolean }, grant: { type: string } } } } } }
-        "404": { description: Not found / expired. }
-        "422": { description: Wrong password. }
   /s/{token}/manifest:
     get:
       tags: [PublicShare]
       operationId: publicShareManifest
       summary: Sealed share manifest (no auth)
-      description: "Returns the opaque sealed manifest (client decrypts with the fragment key). Password shares require the grant."
+      description: "Returns the opaque sealed manifest (client decrypts with the fragment key). Derive password protection locally."
       security: []
       parameters:
         - { name: token, in: path, required: true, schema: { type: string } }
-        - { name: grant, in: query, required: false, schema: { type: string }, description: "HMAC grant from /unlock (or X-Share-Grant header)." }
       responses:
         "200": { description: "Sealed manifest.", content: { application/json: { schema: { type: object, required: [sealed, allow_download], properties: { sealed: { type: string }, allow_download: { type: boolean } } } } } }
-        "403": { description: Grant missing/invalid. }
+        "403": { description: Legacy password gate. }
         "404": { description: Not found / expired. }
   /s/{token}/blob/{ref}:
     get:
       tags: [PublicShare]
       operationId: publicShareBlob
       summary: Stream a sealed share blob (no auth)
-      description: "Raw ciphertext (client decrypts with the per-blob key from the manifest). Requires allow_download + (for password shares) the grant."
+      description: "Raw ciphertext (client decrypts with the per-blob key from the manifest). Requires allow_download."
       security: []
       parameters:
         - { name: token, in: path, required: true, schema: { type: string } }
         - { name: ref, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: grant, in: query, required: false, schema: { type: string } }
       responses:
         "200": { description: "Sealed bytes.", content: { application/octet-stream: { schema: { type: string, format: binary } } } }
-        "403": { description: Download disabled / grant invalid. }
+        "403": { description: Download disabled or legacy gate. }
         "404": { description: Not found / expired / ref not in share. }
 
   /store/{module}/history:

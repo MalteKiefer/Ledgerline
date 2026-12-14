@@ -48,8 +48,9 @@ export function makeStore(module, blankFn) {
         ready: false,
         loaded: false,
         _timer: null,
-        _saving: false,
-        _again: false,
+        _generation: 0,
+        _chain: null,
+        _queued: false,
         _onError: null,
         _afterRebase: null,
         // The manifest we last loaded / committed. Our delta is derived against this
@@ -59,20 +60,6 @@ export function makeStore(module, blankFn) {
 
         newId() { return newId(); },
         _blank() { return blankFn(); },
-
-        // Non-secret per-slice record counts for the server's root_write trail: array
-        // keys → length, object maps (knownFingerprints/couplings/…) → key count.
-        // Scalars (v, invoiceSeq, flags) are skipped. Cardinality only, never content.
-        _counts(src) {
-            const d = src ?? this.data ?? {};
-            const c = {};
-            for (const k of Object.keys(d)) {
-                const val = d[k];
-                if (Array.isArray(val)) c[k] = val.length;
-                else if (isPlainObj(val)) c[k] = Object.keys(val).length;
-            }
-            return c;
-        },
 
         // Forward-compat: ensure every key of the blank shape exists on a manifest.
         _ensureShape(obj) {
@@ -84,13 +71,19 @@ export function makeStore(module, blankFn) {
         async _fetchManifest() {
             const d = await fetch('/store/' + module, {
                 headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-            }).then((r) => r.json());
+            }).then((r) => {
+                if (!r.ok) throw new Error('module store unavailable: ' + module);
+                return r.json();
+            });
+            if (!d || !Number.isInteger(d.version) || (!d.ciphertext && d.version !== 0)) throw new Error('Invalid sealed module response');
             const data = d.ciphertext ? window.Vault.openManifest(d.ciphertext) : this._blank();
             return { version: d.version ?? 0, data: this._ensureShape(data) };
         },
 
         async load() {
+            const generation = this._generation;
             const { version, data } = await this._fetchManifest();
+            if (generation !== this._generation) throw new Error('Store reset during load');
             this.version = version;
             this.data = data;
             this._base = jsonClone(this.data);
@@ -99,7 +92,10 @@ export function makeStore(module, blankFn) {
             return this.data;
         },
 
-        reset() { this.data = null; this.version = 0; this.ready = false; this.loaded = false; this._base = null; clearTimeout(this._timer); },
+        reset() {
+            this._generation++; clearTimeout(this._timer); this._timer = null;
+            this.data = null; this.version = 0; this.ready = false; this.loaded = false; this._base = null;
+        },
 
         // Proactively pull the latest server manifest and merge our pending in-memory
         // delta onto it IN PLACE (bound refs stay live) — like the 409 rebase but
@@ -133,22 +129,34 @@ export function makeStore(module, blankFn) {
         // last-writer-wins on the whole blob. On 429 honour Retry-After (does not
         // consume the conflict budget). Exhausting the budget surfaces an error;
         // never silently drops a change.
-        async flush() {
-            if (! this.loaded) return;
-            if (this._saving) { this._again = true; return; }
-            this._saving = true;
+        flush() {
+            clearTimeout(this._timer); this._timer = null;
+            if (!this.loaded) return Promise.resolve(false);
+            if (this._queued) return this._chain;
+            this._queued = true;
+            const generation = this._generation;
+            this._chain = (this._chain || Promise.resolve()).then(() => {
+                this._queued = false;
+                return generation === this._generation && this.loaded && this._doFlush(generation);
+            });
+            return this._chain;
+        },
+
+        async _doFlush(generation) {
             let ok = false;
             try {
                 let conflicts = 0;
                 while (! ok && conflicts < MAX_CONFLICT_RETRIES) {
+                    if (generation !== this._generation) return false;
                     // Snapshot exactly what we seal into this PUT. On success _base must
                     // become THIS snapshot — not the live this.data, which a component
                     // may have mutated during the await (records added mid-flight are not
                     // in the body). Advancing _base past what we actually sent would hide
                     // those mid-flight records from the next 409 delta and drop them.
                     const sent = jsonClone(this.data);
-                    const body = JSON.stringify({ ciphertext: window.Vault.sealManifest(sent), version: this.version, counts: this._counts(sent) });
+                    const body = JSON.stringify({ ciphertext: window.Vault.sealManifest(sent), version: this.version });
                     const res = await fetch('/store/' + module, { method: 'PUT', headers: jsonHeaders(), body });
+                    if (generation !== this._generation) return false;
                     if (res.ok) {
                         this.version = (await res.json()).version ?? this.version + 1;
                         this._base = sent;
@@ -163,6 +171,7 @@ export function makeStore(module, blankFn) {
                         if (this._afterRebase) this._afterRebase();
                         this.version = server.version;
                     } else if (res.status === 429) {
+                        conflicts++;
                         const ra = parseInt(res.headers.get('Retry-After') || '', 10);
                         await new Promise((r) => setTimeout(r, Number.isFinite(ra) && ra > 0 ? ra * 1000 : 1500));
                     } else {
@@ -170,13 +179,12 @@ export function makeStore(module, blankFn) {
                     }
                 }
                 if (! ok) throw new Error('module store conflict budget exhausted: ' + module);
+                return true;
             } catch (e) {
                 // Never swallow silently — a failed flush means an unpersisted change.
                 console.error('[store] flush failed for module:', module, e);
                 if (this._onError) this._onError();
-            } finally {
-                this._saving = false;
-                if (this._again) { this._again = false; this.touch(); }
+                return false;
             }
         },
     };
@@ -184,12 +192,14 @@ export function makeStore(module, blankFn) {
 
 /** The per-module blank shapes (each module's own sealed collection). */
 export const MODULE_BLANKS = {
+    company: () => ({ v: 3, profile: {} }),
+    profile: () => ({ v: 3, avatar: null }),
     notes: () => ({ v: 3, notes: [] }),
     todos: () => ({ v: 3, todos: [], todoLists: [] }),
     bookmarks: () => ({ v: 3, bookmarks: [], bookmarkFolders: [] }),
     contacts: () => ({ v: 3, contacts: [] }),
     invoices: () => ({ v: 3, invoices: [], invoiceSeq: 0 }),
-    passwords: () => ({ v: 3, secrets: [], secretFolders: [], pwVaultMigrated: false }),
+    passwords: () => ({ v: 3, secrets: [], secretFolders: [] }),
     health: () => ({ v: 3, healthEntries: [], healthProfile: null }),
     sharing: () => ({ v: 3, knownFingerprints: {} }),
     explore: () => ({ v: 3, tracks: [], couplings: {}, settings: { couplingTimeToleranceS: 3600, couplingDistanceToleranceM: 100 } }),

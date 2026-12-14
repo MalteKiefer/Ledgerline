@@ -39,18 +39,20 @@ async function rawShardRetry(base, token, prefix, ref) {
 // collDesc }. `collections` = [{ key, rootRef, rootKey, rootHash }].
 async function fetchState(base, token, prefix, recordKey, collections, vk) {
     const d = await api.getShardedRoot(base, token, prefix);
+    if (!Number.isSafeInteger(d?.version) || d.version < 0 || (!d.ciphertext && d.version !== 0)) throw new Error('Invalid sealed root response');
     const blank = { v: 3, [recordKey]: [] };
     for (const c of collections) blank[c.key] = [];
     const state = { version: d.version ?? 0, data: blank, shards: [], shardBits: 0, collDesc: {} };
     if (! d.ciphertext) return state;
     const root = await openManifest(d.ciphertext, vk);
-    if (! (root.v === 3 && Array.isArray(root.shards))) return state;
+    if (root.v !== 3 || !Array.isArray(root.shards)) throw new Error('Invalid sealed root');
     state.shardBits = root.shardBits ?? 0;
     const parts = await Promise.all(root.shards.map(async (s) => {
         const bytes = await rawShardRetry(base, token, prefix, s.ref);
         const plain = await decryptContent(bytes, s.key, vk);
         const arr = JSON.parse(new TextDecoder().decode(plain));
-        return Array.isArray(arr) ? arr : [];
+        if (!Array.isArray(arr)) throw new Error('Invalid sealed collection');
+        return arr;
     }));
     const records = [];
     for (const arr of parts) records.push(...arr);
@@ -60,7 +62,8 @@ async function fetchState(base, token, prefix, recordKey, collections, vk) {
             const bytes = await rawShardRetry(base, token, prefix, root[c.rootRef]);
             const plain = await decryptContent(bytes, root[c.rootKey], vk);
             const arr = JSON.parse(new TextDecoder().decode(plain));
-            state.data[c.key] = Array.isArray(arr) ? arr : [];
+            if (!Array.isArray(arr)) throw new Error('Invalid sealed collection');
+            state.data[c.key] = arr;
             state.collDesc[c.key] = { ref: root[c.rootRef], key: root[c.rootKey], hash: root[c.rootHash] };
         }
     }

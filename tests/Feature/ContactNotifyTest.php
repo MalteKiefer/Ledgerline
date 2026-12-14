@@ -18,37 +18,34 @@ class ContactNotifyTest extends TestCase
     {
         $user = $this->signIn();
         $this->put(route('settings.contacts.update'), [
-            'birthday' => ['mail', 'ntfy', 'mail'],
+            'birthday' => ['desktop', 'desktop'],
             'anniversary' => ['desktop'],
         ])->assertRedirect();
 
         $s = UserSetting::for($user->id);
-        $this->assertSame(['mail', 'ntfy'], $s->contact_birthday_channels);
+        $this->assertSame(['desktop'], $s->contact_birthday_channels);
         $this->assertSame(['desktop'], $s->contact_anniversary_channels);
     }
 
-    public function test_notify_relays_only_the_users_enabled_channels(): void
-    {
-        $user = $this->signIn();
-        UserSetting::for($user->id)->update(['contact_birthday_channels' => ['mail', 'ntfy']]);
-
-        $mock = Mockery::mock(ChannelNotifier::class);
-        $mock->shouldReceive('send')->once()->with(['mail', 'ntfy'], 'Birthday', Mockery::type('string'), Mockery::type('array'));
-        $this->app->instance(ChannelNotifier::class, $mock);
-
-        $this->postJson(route('contacts.notify'), ['kind' => 'birthday', 'title' => 'Birthday', 'body' => 'X has a birthday today.'])
-            ->assertOk()->assertJson(['sent' => true]);
-    }
-
-    public function test_notify_does_nothing_when_no_channels_enabled(): void
+    public function test_external_contact_channels_are_rejected(): void
     {
         $this->signIn();
+        $this->put(route('settings.contacts.update'), [
+            'birthday' => ['mail', 'ntfy'], 'anniversary' => ['webhook'],
+        ])->assertSessionHasErrors(['birthday.0', 'birthday.1', 'anniversary.0']);
+    }
 
+    public function test_contact_notifications_never_relay_or_store_private_names(): void
+    {
+        $user = $this->signIn();
+        UserSetting::for($user->id)->update(['contact_birthday_channels' => ['desktop', 'mail', 'ntfy']]);
         $mock = Mockery::mock(ChannelNotifier::class);
         $mock->shouldNotReceive('send');
         $this->app->instance(ChannelNotifier::class, $mock);
-
-        $this->postJson(route('contacts.notify'), ['kind' => 'anniversary', 'title' => 'Anniversary', 'body' => 'X.'])
-            ->assertOk()->assertJson(['sent' => false]);
+        foreach (['/contacts/notify', '/api/v1/contacts/notify'] as $path) {
+            $this->postJson($path, ['kind' => 'birthday', 'title' => 'Birthday', 'body' => 'Private Name'])
+                ->assertGone()->assertDontSee('Private Name');
+        }
+        $this->assertDatabaseMissing('app_notifications', ['body' => 'Private Name']);
     }
 }

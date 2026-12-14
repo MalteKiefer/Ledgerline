@@ -11,11 +11,15 @@ import { fetchBlobBuffer } from '../shared/blob-io.js';
 import { parseMessage, parseDate, displayAddress, splitMessage, isSpam, parseAuthResults, rawHeaderBlock } from '../shared/mime.js';
 import { formatDate, saveBlobAs } from '../shared/dom.js';
 import { mailRemote, mailScripts } from '../shared/prefs.js';
-import { loadEnvelopes, putEnvelopes } from '../shared/mail-cache.js';
+import { discardLegacyMailCache } from '../shared/mail-cache.js';
+import { sealEml, sealForOwner } from '../shared/mail-import.js';
 import { isPgpEncrypted, extractPgpMessage, decrypt as pgpDecrypt } from '../shared/pgp.js';
 import { isSmimeEncrypted, decryptSmime } from '../shared/smime.js';
 import { padBlob } from '../shared/padme.js';
 import { fileSig } from '../shared/file-sig.js';
+
+// Remove the previous plaintext cache on app startup even if Mail is not opened.
+discardLegacyMailCache();
 
 const DECRYPT_CONCURRENCY = 8;
 
@@ -36,7 +40,7 @@ function b64ToBytes(b64) {
     return out;
 }
 // Safety cap on how many ledger rows to pull for one scope (newest first). With
-// the envelope index + IndexedDB cache only NEW rows are ever decrypted, so this
+// the sealed envelope index only new rows need full body decryption, so this
 // can be large; it only bounds a pathological mailbox.
 const MAX_LOAD = 50000;
 const LEDGER_PAGE = 1000;
@@ -52,7 +56,8 @@ export default (config) => ({
     error: '',
     showTrash: false,
     selected: [],
-    bulkBusy: false,
+    importing: false,
+    importResult: '',
     // filters
     fAccount: '',
     fFolder: 'INBOX', // default the archive view to the INBOX folder
@@ -74,7 +79,14 @@ export default (config) => ({
     },
 
     async init() {
-        this.$watch('unlocked', (v) => { if (v && this.cache.length === 0) this.load(); });
+        this.$watch('unlocked', (v) => {
+            if (v) { this.load(); return; }
+            this.closeMessage();
+            this.cache = [];
+            this.importResult = '';
+            this.selected = [];
+            this.fText = '';
+        });
         this.$watch('fAccount', () => this.load());
         this.$watch('showTrash', () => this.load());
         for (const k of ['fFolder', 'fText', 'fFrom', 'fTo']) this.$watch(k, () => { this.page = 1; });
@@ -89,8 +101,11 @@ export default (config) => ({
         this.progress = 0;
         this.progressTotal = 0;
         try {
-            await this.ensureAccounts();
             const ledger = await this.fetchLedger();
+            if (!this.fAccount) {
+                this.accounts = [...new Set(ledger.map((m) => m.account_id).filter(Boolean))]
+                    .map((id) => ({ id, name: '#' + id }));
+            }
 
             // Warm the identity-key cache ONCE up front. Every decryptMailBlob
             // needs it; without pre-warming, the concurrent decrypt pool would
@@ -102,30 +117,25 @@ export default (config) => ({
                 try { await window.Vault.ensureIdentityKeys(); } catch { /* locked / transient — decrypts will surface it */ }
             }
 
-            // The list/search index is the per-message ENVELOPE, cached in
-            // IndexedDB. We only decrypt what is not cached: server-stored
-            // envelopes (tiny, fast) or — for messages that have none yet — the
-            // full body ONCE (then build + upload its envelope for next time).
-            const cached = await loadEnvelopes();
+            // Decrypted search data lives only in this unlocked view.
+            const cached = new Map();
             const needEnv = [];
             const needBackfill = [];
             for (const m of ledger) {
-                if (cached.has(m.id)) continue;
                 if (m.envelope && m.envelope_key) needEnv.push(m);
                 else needBackfill.push(m);
             }
             this.progressTotal = needEnv.length + needBackfill.length;
 
-            const fresh = [];
             await this._pool(needEnv, DECRYPT_CONCURRENCY, async (m) => {
-                try { const e = await this._decryptEnvelope(m); fresh.push(e); cached.set(m.id, e); } catch { /* skip */ }
+                try { const e = await this._decryptEnvelope(m); cached.set(m.id, e); } catch { /* skip */ }
                 this.progress++;
             });
             await this._pool(needBackfill, 4, async (m) => {
-                try { const e = await this._backfill(m); fresh.push(e); cached.set(m.id, e); } catch { /* skip */ }
+                try { const e = await this._backfill(m); cached.set(m.id, e); } catch { /* skip */ }
                 this.progress++;
             });
-            if (fresh.length) putEnvelopes(fresh);
+            if (!this.unlocked) return;
 
             this.cache = ledger.map((m) => this._buildRow(m, cached.get(m.id)));
             // Default-to-INBOX only holds if the mailbox actually has an INBOX
@@ -140,13 +150,51 @@ export default (config) => ({
         }
     },
 
-    async ensureAccounts() {
-        if (this.accounts.length) return;
+    async importMail(input) {
+        if (this.importing || !this.unlocked || !input.files?.length) return;
+        const files = Array.from(input.files);
+        input.value = '';
+        this.importing = true;
+        this.importResult = '';
+        this.progress = 0;
+        this.progressTotal = files.length;
+        let added = 0, duplicates = 0;
         try {
-            const res = await getJson(this.config.accountsUrl);
-            this.accounts = (res.accounts ?? []).map((a) => ({ id: a.id, name: a.name }));
-        } catch {
-            // Non-fatal; the mailbox column falls back to the account id.
+            for (const file of files) {
+                if (!this.unlocked) break;
+                try {
+                    const body = await sealEml(file, window.Vault);
+                    const send = () => fetch(this.config.importUrl, {
+                        method: 'POST', body, headers: { Accept: 'application/json', 'X-CSRF-TOKEN': this.config.csrf },
+                    });
+                    let res = await send();
+                    if (res.status === 429) {
+                        // A large import can cross the per-minute limit. Retry the
+                        // same ciphertext once after the server's throttle window.
+                        const delay = Math.min(60, Math.max(1, Number(res.headers.get('Retry-After')) || 60));
+                        await new Promise((resolve) => setTimeout(resolve, (delay + 1) * 1000));
+                        if (!this.unlocked) break;
+                        res = await send();
+                    }
+                    if ([401, 403, 419, 429].includes(res.status)) break;
+                    if (!res.ok) continue;
+                    const result = await res.json();
+                    if (result.duplicate === true) duplicates++;
+                    else if (result.id) added++;
+                } catch { /* Count this failure and continue with the other files. */ }
+                finally { this.progress++; }
+            }
+        } finally {
+            this.importing = false;
+            this.importResult = this.config.importSummary.replace(':added', added).replace(':duplicates', duplicates)
+                .replace(':failed', files.length - added - duplicates);
+        }
+        if (added && this.unlocked) {
+            this.fFolder = 'INBOX';
+            this.fText = this.fFrom = this.fTo = '';
+            this.fAccount = '';
+            this.showTrash = false;
+            await this.load();
         }
     },
 
@@ -230,7 +278,7 @@ export default (config) => ({
 
     async _uploadEnvelope(id, env) {
         const json = new TextEncoder().encode(JSON.stringify(env));
-        const sealed = await window.Vault.sealMailBlob(json);
+        const sealed = await sealForOwner(json, window.Vault);
         await postForm(this.config.envelopeBase.replace('__id__', id), {
             envelope: bytesToB64(sealed.blob),
             envelope_key: sealed.sealedKey,
@@ -268,7 +316,6 @@ export default (config) => ({
             } catch { /* skip one */ }
             this.reindexDone++;
         });
-        if (fresh.length) putEnvelopes(fresh);
         this.reindexing = false;
         window.llToast?.(this.config.reindexDoneMsg.replace(':n', String(fresh.length)));
     },
@@ -398,10 +445,7 @@ export default (config) => ({
     bodyHtml: '',      // sanitized HTML body (inline, default case)
     bodyFrame: '',     // srcdoc for the sandboxed iframe (scripts on, or remote images)
     frameSandbox: '',  // sandbox attribute for the body iframe (scripts vs no-scripts)
-    _raw: null,        // decrypted RFC822 bytes of the open message (for push-back)
-    pushing: false,
-    pushed: false,
-    pushError: '',
+    _raw: null,        // decrypted RFC822 bytes of the open message (for EML export)
     _urls: [],         // object URLs to revoke on close
 
     get bodyText() {
@@ -422,14 +466,13 @@ export default (config) => ({
         this.bodyHtml = '';
         this.bodyFrame = '';
         this._raw = null;
-        this.pushed = false;
-        this.pushError = '';
         this.openError = '';
         this.openLoading = true;
         try {
             const buffer = await fetchBlobBuffer(this.config.rawBase.replace('__id__', r.id));
             const bytes = await window.Vault.decryptMailBlob(r.sealedKey, buffer);
-            this._raw = bytes; // ORIGINAL bytes (kept intact for push-back)
+            if (!this.unlocked || this.open?.id !== r.id) return;
+            this._raw = bytes; // ORIGINAL bytes (kept intact for EML export)
             this.msg = parseMessage(bytes);
 
             // Spam flag + SPF/DKIM/DMARC + raw headers come from the ORIGINAL
@@ -598,28 +641,15 @@ export default (config) => ({
         for (const u of this._urls) URL.revokeObjectURL(u);
         this._urls = [];
         this.open = null;
+        this.bodyHtml = this.bodyFrame = this.rawHead = '';
+        this.auth = {};
         this.msg = null;
         this._raw = null;
     },
 
-    // Push the open message BACK to its origin IMAP mailbox (IMAP APPEND). The
-    // client sends the decrypted RFC822 to the server, which APPENDs it — the
-    // one deliberate write-to-origin action, behind a confirm.
-    async pushBack() {
-        if (!this._raw || this.pushing) return;
-        if (!await this.$store.confirm.ask(this.config.pushConfirmMsg)) return;
-        this.pushing = true;
-        try {
-            await postForm(this.config.pushbackBase.replace('__id__', this.open.id), {
-                raw_b64: bytesToB64(this._raw),
-                folder: this.open.folder,
-            });
-            window.llToast?.(this.config.pushDone);
-        } catch {
-            window.llToast?.(this.config.pushFailed);
-        } finally {
-            this.pushing = false;
-        }
+    exportEml() {
+        if (!this.unlocked || !this._raw) return;
+        saveBlobAs(new Blob([this._raw], { type: 'message/rfc822' }), this.open.id + '.eml');
     },
 
     // Soft-hide (trash) or restore messages by id — immutable, never a hard
@@ -694,58 +724,6 @@ export default (config) => ({
         await this.restoreIds([...this.selected]);
         this.selected = [];
     },
-    async bulkPushBack() {
-        if (!this.selected.length || this.bulkBusy) return;
-        if (!await this.$store.confirm.ask(this.config.pushConfirmMsg)) return;
-        this.bulkBusy = true;
-        this.progress = 0;
-        this.progressTotal = this.selected.length;
-        let ok = 0;
-        const rows = this.selected.map((id) => this.cache.find((r) => r.id === id)).filter(Boolean);
-        await this._pool(rows, 3, async (r) => {
-            try {
-                const buffer = await fetchBlobBuffer(this.config.rawBase.replace('__id__', r.id));
-                const bytes = await window.Vault.decryptMailBlob(r.sealedKey, buffer);
-                await postForm(this.config.pushbackBase.replace('__id__', r.id), { raw_b64: bytesToB64(bytes), folder: r.folder });
-                ok++;
-            } catch { /* skip one */ }
-            this.progress++;
-        });
-        this.bulkBusy = false;
-        this.selected = [];
-        window.llToast?.(this.config.pushBulkDone.replace(':n', String(ok)));
-    },
-
-    // Delete the selected messages from their ORIGIN mailbox (destructive
-    // write-to-origin). The local immutable archive copy is NOT touched. The
-    // server can't read the sealed blob, so we decrypt each message here and
-    // send only its (non-secret) Message-Id for the server to locate + delete
-    // on the origin. Messages without a Message-Id are skipped.
-    async bulkDeleteOrigin() {
-        if (!this.selected.length || this.bulkBusy) return;
-        if (!await this.$store.confirm.ask(this.config.deleteOriginConfirmMsg)) return;
-        this.bulkBusy = true;
-        this.progress = 0;
-        this.progressTotal = this.selected.length;
-        let ok = 0;
-        let skipped = 0;
-        const rows = this.selected.map((id) => this.cache.find((r) => r.id === id)).filter(Boolean);
-        await this._pool(rows, 3, async (r) => {
-            try {
-                const buffer = await fetchBlobBuffer(this.config.rawBase.replace('__id__', r.id));
-                const bytes = await window.Vault.decryptMailBlob(r.sealedKey, buffer);
-                const mid = (splitMessage(bytes).headers['message-id'] || '').trim();
-                if (!mid) { skipped++; this.progress++; return; }
-                const res = await postForm(this.config.deleteOriginBase.replace('__id__', r.id), { message_id: mid, folder: r.folder });
-                if ((res?.deleted ?? 0) > 0) ok++; else skipped++;
-            } catch { skipped++; }
-            this.progress++;
-        });
-        this.bulkBusy = false;
-        this.selected = [];
-        window.llToast?.(this.config.deleteBulkDone.replace(':n', String(ok)).replace(':s', String(skipped)));
-    },
-
     // Only these types are ever rendered INLINE (same-origin blob URL). Mail
     // attachments are fully attacker-controlled, so opening e.g. text/html or
     // image/svg+xml inline would execute script on the app origin (XSS).
@@ -774,26 +752,6 @@ export default (config) => ({
     },
 
     // ---- Save an attachment into another module ----
-
-    // Whether the "send to Paperless" action applies (PDF + Paperless configured).
-    canPaperless(att) {
-        return (att.contentType || '').toLowerCase() === 'application/pdf' && !!this.$store.paperless?.configured;
-    },
-
-    // Send a PDF attachment to Paperless via the shared transfer dialog (leaves ZK,
-    // exactly like the Files/invoice → Paperless flow). The bytes are already
-    // decrypted client-side; we just hand the dialog a Blob.
-    attachmentToPaperless(att) {
-        const store = this.$store.paperless;
-        if (!store || !store.configured) return;
-        const name = att.filename || 'attachment.pdf';
-        store.begin(name, { title: name, created: (this.open?.dateLabel ? undefined : undefined) }, { context: { source: 'mail' } });
-        try {
-            store.setFile(new Blob([att.bytes], { type: att.contentType || 'application/pdf' }));
-        } catch {
-            store.fail(this.config.saveFailed);
-        }
-    },
 
     // Save an attachment into the personal Files store (zero-knowledge: encrypt in
     // the browser under the personal VK, upload only ciphertext, register the file

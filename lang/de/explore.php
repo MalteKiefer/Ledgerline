@@ -6,7 +6,7 @@ return [
     'title' => 'Entdecken',
     'heatmap' => 'Heatmap',
     'subtitle' => 'Deine Touren und verorteten Fotos auf einer privaten Karte.',
-    'search_ph' => 'Ort, POI, Koordinaten oder Google-Maps-Link suchen',
+    'search_ph' => 'Streckenname oder Koordinaten',
     'search_go' => 'Suchen',
     'search_result' => 'Gefunden: :place',
     'search_not_found' => 'Nichts zu dieser Suche gefunden.',
@@ -21,7 +21,7 @@ return [
     'empty_tracks' => 'Noch keine Touren. Importiere eine GPX-, KML-, KMZ-, TCX- oder FIT-Datei zum Loslegen.',
     'empty_media' => 'Keine verorteten Fotos gefunden. Importiere Touren, um Fotos automatisch anhand der Uhrzeit zu platzieren.',
     'load_failed' => 'Karte konnte nicht geladen werden.',
-    'map_unavailable' => 'Die Karte ist nicht verfügbar (kein Tile-Server konfiguriert).',
+    'map_unavailable' => 'Das Koordinatengitter konnte nicht angezeigt werden.',
 
     // Import
     'import' => 'Tour importieren',

@@ -5,9 +5,6 @@
         galleryRawBase: '{{ url('/gallery/raw') }}',
         usageUrl: '{{ url('/explore/usage') }}',
         deleteUrl: '{{ url('/explore/blob') }}',
-        routeUrl: '{{ url('/maps/route') }}',
-        geocodeUrl: '{{ url('/gallery/geocode') }}',
-        resolveUrl: '{{ url('/maps/resolve') }}',
         token: '{{ csrf_token() }}',
      }, {
         loadFailed: @js(__('explore.load_failed')),
@@ -214,15 +211,7 @@
                 <template x-if="planning">
                   <div class="border-b border-black/[0.06] dark:border-white/10 bg-accent/5 px-4 py-3">
                     <p class="text-xs text-gray-700 dark:text-gray-300">{{ __('explore.planning_hint') }}</p>
-                    {{-- Opt-in auto-routing: snap waypoints to real paths (default OFF). --}}
-                    <label class="mt-2 flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
-                      <input type="checkbox" x-model="autoRoute" @change="toggleAutoRoute()" class="rounded">
-                      <span>{{ __('explore.auto_route') }}</span>
-                      <span x-show="routing" class="text-accent">{{ __('explore.auto_route_routing') }}</span>
-                    </label>
-                    <p class="mt-1 text-[11px] text-gray-400 dark:text-gray-500">{{ __('explore.auto_route_hint') }}</p>
-
-                    {{-- Live plan stats: waypoints, distance, (routed) duration + ascent/descent. --}}
+                    {{-- Local plan distance and waypoint count. --}}
                     <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
                       <div>
                         <dt class="text-gray-500 dark:text-gray-400">{{ __('explore.plan_waypoints') }}</dt>
@@ -232,39 +221,7 @@
                         <dt class="text-gray-500 dark:text-gray-400">{{ __('explore.plan_distance') }}</dt>
                         <dd class="font-medium text-gray-900 dark:text-gray-100" x-text="fmtDistance(planDistanceM)"></dd>
                       </div>
-                      <div x-show="planDurationS !== null">
-                        <dt class="text-gray-500 dark:text-gray-400">{{ __('explore.plan_duration') }}</dt>
-                        <dd class="font-medium text-gray-900 dark:text-gray-100" x-text="fmtDuration(planDurationS)"></dd>
-                      </div>
-                      <div x-show="planAscentM !== null">
-                        <dt class="text-gray-500 dark:text-gray-400">{{ __('explore.ascent') }}</dt>
-                        <dd class="font-medium text-gray-900 dark:text-gray-100" x-text="fmtEle(planAscentM)"></dd>
-                      </div>
-                      <div x-show="planDescentM !== null">
-                        <dt class="text-gray-500 dark:text-gray-400">{{ __('explore.descent') }}</dt>
-                        <dd class="font-medium text-gray-900 dark:text-gray-100" x-text="fmtEle(planDescentM)"></dd>
-                      </div>
                     </dl>
-
-                    {{-- Live elevation profile (GraphHopper only) or a subtle hint. --}}
-                    <div class="mt-3" x-show="planPoints.length >= 2 && autoRoute && ! routing">
-                      <p class="mb-1 text-[11px] font-medium text-gray-600 dark:text-gray-400">{{ __('explore.elevation_profile') }}</p>
-                      <div x-show="planHasElevation" x-ref="planElevation" class="w-full"></div>
-                      <p x-show="! planHasElevation" x-cloak class="text-[11px] text-gray-400 dark:text-gray-500">{{ __('explore.no_elevation') }}</p>
-                    </div>
-
-                    {{-- Surface breakdown (GraphHopper only). --}}
-                    <div class="mt-3" x-show="planSurfaces.length">
-                      <p class="mb-1 text-[11px] font-medium text-gray-600 dark:text-gray-400">{{ __('explore.surfaces') }}</p>
-                      <div class="flex flex-wrap gap-1.5">
-                        <template x-for="s in planSurfaces" :key="s.surface">
-                          <span class="inline-flex items-center gap-1 rounded-full bg-black/[0.04] dark:bg-white/10 px-2 py-0.5 text-[11px] text-gray-700 dark:text-gray-300">
-                            <span x-text="surfaceLabel(s.surface)"></span>
-                            <span class="text-gray-400 dark:text-gray-500" x-text="fmtDistance(s.distM)"></span>
-                          </span>
-                        </template>
-                      </div>
-                    </div>
 
                     <div class="mt-3 flex flex-wrap items-center gap-2">
                       <x-button variant="primary" size="sm" icon="check" @click="savePlan()" ::disabled="planPoints.length < 2">

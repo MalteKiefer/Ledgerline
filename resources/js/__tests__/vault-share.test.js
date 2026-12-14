@@ -26,16 +26,23 @@ describe('VaultShareCrypto', () => {
     });
 
     describe('fingerprint', () => {
+        it('binds the post quantum half even if the classical key is unchanged', async () => {
+            const a = await VaultShareCrypto.newIdentity();
+            const b = await VaultShareCrypto.newIdentity();
+            expect(await VaultShareCrypto.fingerprint(a.pub, a.mlkemEk))
+                .not.toBe(await VaultShareCrypto.fingerprint(a.pub, b.mlkemEk));
+            await expect(VaultShareCrypto.fingerprint(a.pub, '')).rejects.toThrow();
+        });
         it('is deterministic: same public key always produces the same fingerprint', async () => {
             const id = await VaultShareCrypto.newIdentity();
-            const fp1 = await VaultShareCrypto.fingerprint(id.pub);
-            const fp2 = await VaultShareCrypto.fingerprint(id.pub);
+            const fp1 = await VaultShareCrypto.fingerprint(id.pub, id.mlkemEk);
+            const fp2 = await VaultShareCrypto.fingerprint(id.pub, id.mlkemEk);
             expect(fp1).toBe(fp2);
         });
 
         it('produces a 32-character lowercase hex string (16 bytes)', async () => {
             const id = await VaultShareCrypto.newIdentity();
-            const fp = await VaultShareCrypto.fingerprint(id.pub);
+            const fp = await VaultShareCrypto.fingerprint(id.pub, id.mlkemEk);
             expect(fp).toHaveLength(32);
             expect(fp).toMatch(/^[0-9a-f]+$/);
         });
@@ -43,8 +50,8 @@ describe('VaultShareCrypto', () => {
         it('produces different fingerprints for different public keys', async () => {
             const id1 = await VaultShareCrypto.newIdentity();
             const id2 = await VaultShareCrypto.newIdentity();
-            const fp1 = await VaultShareCrypto.fingerprint(id1.pub);
-            const fp2 = await VaultShareCrypto.fingerprint(id2.pub);
+            const fp1 = await VaultShareCrypto.fingerprint(id1.pub, id1.mlkemEk);
+            const fp2 = await VaultShareCrypto.fingerprint(id2.pub, id2.mlkemEk);
             expect(fp1).not.toBe(fp2);
         });
 
@@ -54,8 +61,8 @@ describe('VaultShareCrypto', () => {
             // recomputing fingerprint(A) will not equal fingerprint(B).
             const real = await VaultShareCrypto.newIdentity();
             const substitute = await VaultShareCrypto.newIdentity();
-            const realFp = await VaultShareCrypto.fingerprint(real.pub);
-            const computedFp = await VaultShareCrypto.fingerprint(substitute.pub);
+            const realFp = await VaultShareCrypto.fingerprint(real.pub, real.mlkemEk);
+            const computedFp = await VaultShareCrypto.fingerprint(substitute.pub, substitute.mlkemEk);
             expect(computedFp).not.toBe(realFp);
         });
     });

@@ -1,8 +1,7 @@
 // Contacts module (vCard 4.0, ZK). Extracted from app.js.
-import { getJson, postForm } from '../shared/api';
+import { postForm } from '../shared/api';
 import { fetchDecrypt, queueBlobDelete } from '../shared/blob-io';
 import { padBlob } from '../shared/padme';
-import { loadLeaflet } from '../shared/lazy-loaders';
 import { zkModule, bootGalleryStore } from '../shared/zk-module';
 import { contactNameParts, contactDisplayName } from '../shared/contact-utils';
 
@@ -204,30 +203,8 @@ const VCard = {
 // Dedupe the gallery-link reconcile across component mounts.
 let _contactsReconAt = 0;
 
-// One-time dual-read migration: move contact records from the old single-blob
-// module store (/store/contacts) into the sharded store (LLContactsStore, spec §3b).
-// Runs only while the sharded store is empty; then blanks the monolith byte-exact so a
-// later "delete all" can't re-import. Mirrors notes/invoices.
-async function migrateContactsFromMonolith(ms) {
-    if ((ms.data.contacts?.length ?? 0) > 0) return; // already sharded
-    let d = null;
-    try { d = await getJson('/store/contacts'); } catch (e) { return; }
-    if (! d || ! d.ciphertext) return;
-    let old = null;
-    try { old = window.Vault.openManifest(d.ciphertext); } catch (e) { return; }
-    if (! Array.isArray(old.contacts) || old.contacts.length === 0) return;
-    ms.data.contacts.push(...old.contacts);
-    await ms.flush(); // persist into the sharded store first
-    // NOTE: we deliberately do NOT blank the old /store/contacts monolith yet (unlike
-    // notes/passwords/invoices). A native client (Android/iOS/Extension) that hasn't been
-    // updated still reads the monolith — blanking it would show EMPTY contacts there during
-    // the rollout window. The empty-sharded guard above prevents a re-import, so leaving the
-    // monolith intact is safe. Re-enable the byte-exact blank (sealManifest {v:3,contacts:[]}
-    // PUT at d.version) once all clients read the sharded store.
-}
-
 export default (config = {}, labels = {}) => ({
-    ...zkModule({ store: 'contacts', instance: () => window.LLContactsStore, afterLoad: (self, ms) => migrateContactsFromMonolith(ms), map: { contacts: 'contacts' }, onLock: (self) => { self.currentId = null; self._revokeAvatars(); } }),
+    ...zkModule({ store: 'contacts', instance: () => window.LLContactsStore, map: { contacts: 'contacts' }, onLock: (self) => { self.currentId = null; self._revokeAvatars(); } }),
     contacts: [],
     currentId: null,
     editing: false, // detail pane opens read-only; edit via a button
@@ -249,8 +226,7 @@ export default (config = {}, labels = {}) => ({
     },
 
     // Zero-knowledge birthday / anniversary alerts: the client (which holds the
-    // decrypted data) detects a due date and relays a one-off message through the
-    // user's chosen channels. Deduped once per year per contact via a flag in the
+    // decrypted data) detects a due date and displays a local message. Deduped once per year per contact via a flag in the
     // sealed manifest; a 7-day look-back catches days the app wasn't opened.
     _checkAnniversaries() {
         if (this.state !== 'ready') return;
@@ -278,7 +254,7 @@ export default (config = {}, labels = {}) => ({
         const name = this.displayName(c);
         const title = kind === 'birthday' ? labels.bdayTitle : labels.annivTitle;
         const body = (kind === 'birthday' ? labels.bdayBody : labels.annivBody).replace(':name', name);
-        postForm(config.notifyUrl, { kind, title, body }).catch(() => {});
+        window.llToast?.(title + " · " + body);
     },
 
     // Display preferences (name order + sort) are per-device UI state, not
@@ -340,39 +316,6 @@ export default (config = {}, labels = {}) => ({
         return [...list].sort((a, b) => dir * this._sortKey(a).localeCompare(this._sortKey(b)));
     },
 
-    // OpenStreetMap search link for an address (opened in a new tab on click).
-    osmUrl(a) {
-        const q = [a.street, [a.zip, a.city].filter(Boolean).join(' '), a.region, a.country].filter(Boolean).join(', ');
-        return 'https://www.openstreetmap.org/search?query=' + encodeURIComponent(q);
-    },
-    _addrQuery(a) {
-        return [a.street, a.zip, a.city, a.region, a.country].filter(Boolean).join(', ').trim();
-    },
-    _geoCache: {},
-    // Geocode an address (server proxy) and drop a small pin map beside it in the
-    // read-only view. Results are cached per address string; a miss hides the map.
-    async contactMap(el, a) {
-        const q = this._addrQuery(a);
-        if (! el || ! q) { if (el) el.style.display = 'none'; return; }
-        let pt = this._geoCache[q];
-        if (pt === undefined) {
-            try {
-                const geoData = await getJson('/gallery/geocode?q=' + encodeURIComponent(q));
-                const r = (geoData.results || [])[0];
-                pt = r && r.lat != null ? { lat: r.lat, lng: r.lng } : null;
-            } catch (e) { pt = null; }
-            this._geoCache[q] = pt;
-        }
-        if (! pt) { el.style.display = 'none'; return; }
-        el.style.display = '';
-        if (el._map) { el._map.remove(); el._map = null; }
-        const L = await loadLeaflet();
-        const map = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false, touchZoom: false, zoomAnimation: false }).setView([pt.lat, pt.lng], 14);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
-        L.marker([pt.lat, pt.lng]).addTo(map);
-        el._map = map;
-        setTimeout(() => { if (el._map) el._map.invalidateSize(); }, 120);
-    },
     // Format an ISO date (yyyy-mm-dd) for display in the reader's locale.
     fmtDate(d) {
         if (! d) return '';

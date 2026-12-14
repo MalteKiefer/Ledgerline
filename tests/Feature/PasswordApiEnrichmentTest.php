@@ -8,19 +8,6 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/**
- * Sanctum bearer-token (device ability) tests for the password enrichment
- * endpoints mirrored to /api/v1 for mobile parity.
- *
- * These exercise the same controllers used by the web routes (PasswordIconController,
- * PasswordBreachController, TwoFactorDirectoryController) via Sanctum bearer auth,
- * confirming the controllers are guard-agnostic.
- *
- * Uses real tokens (createToken) rather than Sanctum::actingAs because the
- * UpdateTokenIp middleware needs a persisted PersonalAccessToken row.
- * Outbound calls are avoided by exercising the validation / early-return paths
- * in each controller before any HTTP egress occurs.
- */
 class PasswordApiEnrichmentTest extends TestCase
 {
     use RefreshDatabase;
@@ -42,7 +29,7 @@ class PasswordApiEnrichmentTest extends TestCase
     }
 
     // =========================================================================
-    // GET /api/v1/passwords/icon  (PasswordIconController@fetch)
+    // GET /api/v1/passwords/icon
     // =========================================================================
 
     public function test_icon_unauthenticated_returns_401(): void
@@ -61,30 +48,14 @@ class PasswordApiEnrichmentTest extends TestCase
         $response->assertForbidden();
     }
 
-    public function test_icon_missing_domain_returns_null_icon(): void
+    public function test_device_icon_lookup_is_disabled(): void
     {
-        // No 'domain' param → controller regex fails → returns {icon: null} (no egress).
-        $user = User::factory()->create();
-
-        $response = $this->getJson('/api/v1/passwords/icon', $this->bearer($user));
-
-        $response->assertOk();
-        $response->assertJson(['icon' => null]);
-    }
-
-    public function test_icon_invalid_domain_returns_null_icon(): void
-    {
-        // Malformed domain → regex guard fails → {icon: null} (no egress).
-        $user = User::factory()->create();
-
-        $response = $this->getJson('/api/v1/passwords/icon?domain=not-a-valid-domain-!!', $this->bearer($user));
-
-        $response->assertOk();
-        $response->assertJson(['icon' => null]);
+        $this->getJson('/api/v1/passwords/icon?domain=private.example.com', $this->bearer(User::factory()->create()))
+            ->assertGone()->assertExactJson(['error' => 'client_processing_required']);
     }
 
     // =========================================================================
-    // GET /api/v1/passwords/breach  (PasswordBreachController@range)
+    // GET /api/v1/passwords/breach
     // =========================================================================
 
     public function test_breach_unauthenticated_returns_401(): void
@@ -103,24 +74,10 @@ class PasswordApiEnrichmentTest extends TestCase
         $response->assertForbidden();
     }
 
-    public function test_breach_missing_prefix_returns_422(): void
+    public function test_device_breach_lookup_is_disabled(): void
     {
-        // No 'prefix' param → empty string fails /^[0-9A-F]{5}$/ → abort(422) (no egress).
-        $user = User::factory()->create();
-
-        $response = $this->getJson('/api/v1/passwords/breach', $this->bearer($user));
-
-        $response->assertUnprocessable();
-    }
-
-    public function test_breach_invalid_prefix_returns_422(): void
-    {
-        // Too short / invalid chars → abort(422) (no egress).
-        $user = User::factory()->create();
-
-        $response = $this->getJson('/api/v1/passwords/breach?prefix=XYZ', $this->bearer($user));
-
-        $response->assertUnprocessable();
+        $this->getJson('/api/v1/passwords/breach?prefix=ABCDE', $this->bearer(User::factory()->create()))
+            ->assertGone()->assertExactJson(['error' => 'client_processing_required']);
     }
 
     // =========================================================================

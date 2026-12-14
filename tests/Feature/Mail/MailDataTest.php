@@ -137,7 +137,7 @@ class MailDataTest extends TestCase
         $blocked = User::factory()->create(['role' => 'user', 'modules' => ['dashboard']]);
         $token = $blocked->createToken('device', ['device'])->plainTextToken;
         $this->withHeader('Authorization', 'Bearer '.$token)
-            ->getJson('/api/v1/mail/accounts')
+            ->getJson('/api/v1/mail/messages')
             ->assertForbidden();
     }
 
@@ -146,7 +146,7 @@ class MailDataTest extends TestCase
         $allowed = User::factory()->create(['role' => 'user', 'modules' => ['dashboard', 'mail']]);
         $token = $allowed->createToken('device', ['device'])->plainTextToken;
         $this->withHeader('Authorization', 'Bearer '.$token)
-            ->getJson('/api/v1/mail/accounts')
+            ->getJson('/api/v1/mail/messages')
             ->assertOk();
     }
 }

@@ -1,5 +1,7 @@
+import { addCoordinateGrid, localCoordinates } from '../shared/offline-map';
+import { shareKeys, sealLabel } from '../shared/share-password';
 // Gallery module (ZK photos/albums/people/search/map). Extracted from app.js.
-import { getJson, postForm } from '../shared/api';
+import { postForm } from '../shared/api';
 import { fetchDecrypt, fetchDecryptWorker, queueBlobDelete, thumbLane } from '../shared/blob-io';
 import { padBlob } from '../shared/padme';
 import { formatBytes } from '../shared/file-categories';
@@ -10,7 +12,7 @@ import { contactNameParts, contactDisplayName, contactsSortPref } from '../share
 import { dec6 } from '../shared/canonical-json';
 import { fileSigFromBlob } from '../shared/file-sig';
 import {
-    pickDerivationPath, scaleDownSize, readJpegExif,
+    differenceHash, scaleDownSize, readJpegExif,
     THUMB_WIDTH, MEDIUM_WIDTH, THUMB_QUALITY, MEDIUM_QUALITY,
 } from '../shared/gallery-derive';
 
@@ -25,7 +27,6 @@ export default (config = {}, labels = {}) => {
 // during the O(n²) duplicate/face passes freezes the tab even for a few dozen
 // photos. These live in the factory closure, one set per component instance.
 const metaCache = {};   // photoId -> decrypted { exif, embedding, phash, faces, ... }
-const searchEmb = {};   // photoId -> normalised Float32Array (CLIP), for cosine
 return {
     state: 'boot', // boot | locked | ready | error
     index: { v: 1, photos: [], albums: [], people: [] },
@@ -323,11 +324,7 @@ return {
                         // Upload the paired .MOV as this still's motion clip.
                         const clip = motionFor.get(file);
                         if (clip) { const m = await uploadOne(clip, null); photo.motionRef = m.id; photo.motionKey = m.key; }
-                        // A11: derive thumb/medium/dims ON-DEVICE for browser-decodable
-                        // formats (canvas + WebP) so the full-resolution original never
-                        // leaves the browser. HEIC/HEIF + video defer to /process
-                        // (thumbPending) via the backlog. ML (CLIP/faces) always server.
-                        if (photo.media_type !== 'video') await this._deriveOnDevice(photo, file);
+                        await this._deriveOnDevice(photo, file);
                         this.index.photos.unshift(photo);
                         entry.state = 'done'; entry.progress = 100;
                         this._save();
@@ -386,7 +383,7 @@ return {
         return m || labels.uploadErrGeneric || 'Error';
     },
 
-    /* ---- Backlog: process un-processed uploads (transient plaintext) ---- */
+    /* ---- Retry local preview generation ---- */
     _backlogRunning: false,
     async runBacklog() {
         if (this._backlogRunning || this.state !== 'ready') return;
@@ -414,7 +411,7 @@ return {
                 // since the last flush — pending() already makes that idempotent.
                 if (++sinceFlush >= 8) { sinceFlush = 0; await window.LLGalleryStore.flush(); }
                 // Batched: a short breather every 10 photos so a big import doesn't
-                // hammer /gallery/process into timeouts/502s.
+                // overload the browser.
                 if (this.progress.done % 10 === 0) await new Promise((r) => setTimeout(r, 700));
             }
         } finally {
@@ -457,15 +454,6 @@ return {
                 await new Promise((r) => setTimeout(r, 4000));
                 await this.retryFailed(true);
             }
-            // Deferred vision pass: fills in embeddings + faces that the fast
-            // upload skipped, so photos appear first and ML catches up after.
-            const mlDone = await this.runMlBacklog();
-            // Cluster if asked to, OR whenever the ML pass just detected faces on
-            // new photos — otherwise a reload that finishes the backlog would fill
-            // faces into the meta but never group them into people.
-            if ((withScans || mlDone > 0) && this.state === 'ready' && ! this.dupScanning && ! this.peopleScanning) {
-                await this.scanFaces();
-            }
             if (withScans && this.state === 'ready' && ! this.dupScanning && ! this.peopleScanning) {
                 await this.scanDuplicates();
             }
@@ -473,18 +461,7 @@ return {
             this._pipelineRunning = false;
         }
     },
-    // "Run all" from the Activity panel: if photos still need the ML face pass,
-    // force it (deepFaceRescan analyzes + clusters), else run the normal pipeline;
-    // finish with a duplicate pass either way.
-    async runAllJobs() {
-        if (this._pipelineRunning || this.deepScanning || this.state !== 'ready') return;
-        if (this.unanalyzedCount() > 0) {
-            await this.deepFaceRescan();
-            if (! this.dupScanning) await this.scanDuplicates();
-        } else {
-            await this.runPipeline();
-        }
-    },
+    runAllJobs() { return this.runPipeline(); },
     _procErrorText(e) {
         const m = (e && e.message) || '';
         if (m === 'network') return labels.uploadErrNetwork || 'Network error';
@@ -549,134 +526,94 @@ return {
     },
 
     async _processOne(p) {
-        // 1. Decrypt the original.
         const plain = await this._decryptBlob(p.originalRef, p.originalKey);
         const file = new File([plain], p.name || 'photo', { type: p.mime || 'application/octet-stream' });
-        // Backfill the exact-duplicate signature for photos uploaded before it existed.
-        if (! p.sig) p.sig = await this._fileSig(file);
-        // 2. Transient transform on the server (plaintext in, derived out, discarded).
-        const fd = new FormData();
-        fd.append('_token', config.token);
-        fd.append('file', file, file.name);
-        // Fast upload: skip the CLIP embedding + face detection so the photo
-        // appears immediately; the deferred ML backlog fills them in later.
-        fd.append('ml', '0');
-        const res = await fetch(config.processUrl, { method: 'POST', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: fd });
-        if (! res.ok) {
-            let detail = '';
-            try { detail = (await res.json()).message || ''; } catch (e) { /* not JSON (e.g. 502/504) */ }
-            throw new Error(detail ? 'server:' + detail : 'http:' + res.status);
-        }
-        const d = await res.json();
-        // 3. Encrypt + store the derived blobs.
-        const meta = {
-            exif: d.exif, place: d.place, embedding: d.embedding, phash: d.phash,
-            embModel: Array.isArray(d.embedding) ? config.clipModel : null,
-            faces: [], width: d.width, height: d.height, duration: d.duration, content_id: d.content_id,
-        };
-        p.embModel = meta.embModel; // mirror on the index for cheap re-embed checks
-        if (d.thumb) { const r = await this._encStore(this._b64bytes(d.thumb), 'thumb.enc'); p.thumbRef = r.id; p.thumbKey = r.key; p.thumbPending = false; }
-        if (d.medium) { const r = await this._encStore(this._b64bytes(d.medium), 'medium.enc'); p.mediumRef = r.id; p.mediumKey = r.key; }
-        if (d.motion) { const r = await this._encStore(this._b64bytes(d.motion), 'motion.enc'); p.motionRef = r.id; p.motionKey = r.key; }
-        for (const f of (d.faces || [])) {
-            const face = { score: f.score, box: f.box, embedding: f.embedding };
-            if (f.crop) { const r = await this._encStore(this._b64bytes(f.crop), 'crop.enc'); face.cropRef = r.id; face.cropKey = r.key; }
-            meta.faces.push(face);
-        }
-        // 4. Seal the metadata blob.
-        const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
-        const mr = await this._encStore(metaBytes, 'meta.enc');
-        p.metaRef = mr.id; p.metaKey = mr.key;
-        // 5. Promote display fields onto the index entry (sealed, so client-only):
-        // date/dims + GPS (for the map) + camera (for fast metadata search).
-        p.taken_at = d.exif?.taken_at || p.created;
-        // Persist the resolved capture date onto the sealed manifest entry so the
-        // dashboard's "on this day" widget can read it without re-decrypting meta.
-        const entry = this.index.photos.find((x) => x.id === p.id);
-        if (entry && entry.taken_at !== p.taken_at) { entry.taken_at = p.taken_at; this._save(); }
-        p.width = d.width; p.height = d.height; p.duration = d.duration;
-        // lat/lng are stored as fixed 6-dp decimal STRINGS (or null) — hot records
-        // carry no floats (§4.1/§5.2), so a float never corrupts the shard's
-        // canonical-JSON hash. Consumers parse back to Number where a number is needed.
-        p.lat = dec6(d.exif?.lat); p.lng = dec6(d.exif?.lon);
-        p.geoChecked = true; // coords are now known (or known-absent) — map skip
-        p.camera = d.exif?.camera ?? null;
-        // Faces were skipped in this fast pass — leave hasFaces UNKNOWN (null), not
-        // 0, so the photo counts as un-analyzed until the ML pass actually runs.
-        p.hasFaces = null;
-        p.faceCropRefs = [];
-        // The CLIP embedding + faces were skipped (fast upload) — mark the photo
-        // for the deferred ML pass and cache its fresh meta for the merge.
-        p.mlPending = true;
-        metaCache[p.id] = meta;
-        // Prime the decrypted thumbnail so the grid updates live (reactive cache).
-        this.thumbFor(p);
+        if (!p.sig) p.sig = await this._fileSig(file);
+        await this._deriveOnDevice(p, file);
+        if (!p.thumbRef) throw new Error(labels.procErrFailed || 'Local preview unavailable');
     },
 
-    /**
-     * A11 (§8.1/§8.2/§8.3): derive a photo's thumb + medium renditions and its
-     * dimensions ON-DEVICE, so a browser-decodable original never leaves the
-     * browser for /process. Canvas + WebP mirror the server's THUMB_WIDTH/
-     * MEDIUM_WIDTH + quality so a browser-derived rendition is interchangeable
-     * with a server one. EXIF (capture date / GPS / camera) is recovered from the
-     * JPEG header on-device (no lib for other formats → left absent). CLIP + faces
-     * stay server-side (mlPending). Non-decodable formats (HEIC/HEIF) get
-     * thumbPending=true and defer to the /process backlog. Never throws — any
-     * failure falls back to the pending path so the photo is never lost.
-     */
-    async _deriveOnDevice(p, file) {
-        if (pickDerivationPath(p.mime, p.name) !== 'canvas') {
-            // Can't decode here (HEIC/HEIF) — defer thumb/medium/dims + EXIF + ML
-            // to the server /process backlog (it fills them all in one pass).
-            p.thumbPending = true;
-            return;
-        }
+    // Use only codecs available on this device. The encrypted original remains
+    // downloadable even when this browser cannot decode it.
+    async _videoFrame(file) {
+        const video = document.createElement('video');
+        const url = URL.createObjectURL(file);
+        let timer;
         try {
-            const bmp = await this._decodeBitmap(file);
+            await new Promise((resolve, reject) => {
+                timer = setTimeout(reject, 15000);
+                video.onloadeddata = resolve;
+                video.onerror = reject;
+                video.muted = true;
+                video.src = url;
+            });
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            canvas.getContext('2d').drawImage(video, 0, 0);
+            canvas.duration = Number.isFinite(video.duration) ? video.duration : null;
+            return canvas;
+        } finally {
+            clearTimeout(timer);
+            video.removeAttribute('src');
+            URL.revokeObjectURL(url);
+        }
+    },
+
+    async _deriveOnDevice(p, file) {
+        try {
+            const bmp = p.media_type === 'video' ? await this._videoFrame(file) : await this._decodeBitmap(file);
             if (! bmp) { p.thumbPending = true; return; }
             const sw = bmp.width, sh = bmp.height;
+            const grid = document.createElement('canvas');
+            grid.width = 9; grid.height = 8;
+            const ctx = grid.getContext('2d');
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(bmp, 0, 0, 9, 8);
+            const phash = differenceHash(ctx.getImageData(0, 0, 9, 8).data);
             const thumb = await this._canvasWebp(bmp, THUMB_WIDTH, THUMB_QUALITY);
             const medium = await this._canvasWebp(bmp, MEDIUM_WIDTH, MEDIUM_QUALITY);
             if (typeof bmp.close === 'function') bmp.close();
             if (! thumb || ! medium) { p.thumbPending = true; return; }
             const tr = await this._encStore(thumb, 'thumb.enc');
             const mr = await this._encStore(medium, 'medium.enc');
-            p.thumbRef = tr.id; p.thumbKey = tr.key;
-            p.mediumRef = mr.id; p.mediumKey = mr.key;
-            p.width = sw; p.height = sh;
-
             // On-device EXIF (JPEG only) for the hot display fields. Fail-safe: any
             // absent/unparseable value stays null and we simply defer to `created`.
             let exif = { taken_at: null, lat: null, lon: null, camera: null };
             if (/^image\/jpe?g$/i.test(p.mime) || /\.jpe?g$/i.test(p.name)) {
                 try { exif = readJpegExif(await file.arrayBuffer()); } catch (e) { /* keep nulls */ }
             }
-            p.taken_at = exif.taken_at || p.created;
-            p.lat = dec6(exif.lat); p.lng = dec6(exif.lon);
-            // Coords are known (or known-absent) from the header → the map's
-            // meta-decrypt backfill can skip this photo.
-            p.geoChecked = true;
-            p.camera = exif.camera ?? null;
-
-            // Seal a meta blob so the viewer info panel + dedup + ML merge have a
-            // home (mirrors _processOne's shape). ML fills embedding/faces later.
+            // Keep existing annotations when repairing a missing preview.
+            const previous = p.metaRef ? JSON.parse(new TextDecoder().decode(await this._decryptBlob(p.metaRef, p.metaKey))) : null;
             const meta = {
                 exif: { taken_at: exif.taken_at, lat: exif.lat, lon: exif.lon, camera: exif.camera },
                 place: {}, embedding: null, phash: null, embModel: null,
-                faces: [], width: sw, height: sh, duration: null, content_id: null,
+                faces: [], width: sw, height: sh, duration: bmp.duration ?? null, content_id: null, ...previous,
             };
+            meta.phash ??= phash;
             const metaBlob = await this._encStore(new TextEncoder().encode(JSON.stringify(meta)), 'meta.enc');
+            p.thumbRef = tr.id; p.thumbKey = tr.key;
+            p.mediumRef = mr.id; p.mediumKey = mr.key;
+            p.width = sw; p.height = sh;
+
+            p.taken_at ??= meta.exif?.taken_at || p.created;
+            if (!p.geoEdited && !p.geoChecked) {
+                p.lat = dec6(meta.exif?.lat);
+                p.lng = dec6(meta.exif?.lon);
+                p.geoChecked = true;
+            }
+            p.camera ??= meta.exif?.camera ?? null;
+            p.duration = meta.duration;
             p.metaRef = metaBlob.id; p.metaKey = metaBlob.key;
             metaCache[p.id] = meta;
 
-            // Renditions are present; only the vision pass is outstanding.
             p.thumbPending = false;
-            p.hasFaces = null;    // unknown until the ML pass runs
-            p.faceCropRefs = [];
-            p.mlPending = true;   // CLIP + faces still run server-side (_analyzeOne)
+            p.hasFaces = meta.faces.length;
+            p.faceCropRefs = meta.faces.map(f => f.cropRef).filter(Boolean);
+            p.mlPending = false;
             this.thumbFor(p);     // prime the live grid thumbnail
         } catch (e) {
-            // Anything unexpected → hand the photo to the server backlog untouched.
+            // The local backlog retries failed previews.
             p.thumbPending = true;
         }
     },
@@ -726,188 +663,16 @@ return {
         return new Uint8Array(await blob.arrayBuffer());
     },
 
-    /**
-     * Deferred vision pass for one photo: decrypt its medium rendition, get the
-     * CLIP embedding + faces from the server, and merge them into the sealed
-     * metadata. Runs in the background after the fast upload already made the
-     * photo visible. The old meta blob is replaced (reconcile frees the orphan).
-     */
-    async _analyzeOne(p) {
-        const ref = p.mediumRef || p.originalRef;
-        const key = p.mediumKey || p.originalKey;
-        if (! ref) { p.mlPending = false; return; }
-        const bytes = await this._decryptBlob(ref, key);
-        const file = new File([bytes], 'medium.jpg', { type: 'image/jpeg' });
-        const fd = new FormData();
-        fd.append('_token', config.token);
-        fd.append('file', file, file.name);
-        const res = await fetch(config.analyzeUrl, { method: 'POST', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: fd });
-        if (! res.ok) {
-            let detail = '';
-            try { detail = (await res.json()).message || ''; } catch (e) { /* not JSON */ }
-            throw new Error(detail ? 'server:' + detail : 'http:' + res.status);
-        }
-        const d = await res.json();
-        // Merge into the current meta (decrypt if not cached).
-        let meta = metaCache[p.id];
-        if (! meta) {
-            try { meta = JSON.parse(new TextDecoder().decode(await this._decryptBlob(p.metaRef, p.metaKey))); }
-            catch (e) { meta = { faces: [] }; }
-        }
-        meta.embedding = d.embedding;
-        // Tag the CLIP model so a later model swap can ignore stale-space vectors
-        // (they'd give meaningless cosine scores) until the photo is re-analysed.
-        meta.embModel = Array.isArray(d.embedding) ? config.clipModel : null;
-        meta.faces = [];
-        for (const f of (d.faces || [])) {
-            const face = { score: f.score, box: f.box, embedding: f.embedding };
-            if (f.crop) { const r = await this._encStore(this._b64bytes(f.crop), 'crop.enc'); face.cropRef = r.id; face.cropKey = r.key; }
-            meta.faces.push(face);
-        }
-        // Re-seal the meta blob (replaces the old one; reconcile frees the orphan).
-        const mr = await this._encStore(new TextEncoder().encode(JSON.stringify(meta)), 'meta.enc');
-        p.metaRef = mr.id; p.metaKey = mr.key;
-        metaCache[p.id] = meta;
-        p.embModel = meta.embModel; // mirror on the index for cheap re-embed checks
-        if (Array.isArray(meta.embedding) && meta.embModel === config.clipModel) searchEmb[p.id] = this._norm(meta.embedding);
-        p.hasFaces = meta.faces.length;
-        p.faceCropRefs = meta.faces.map((f) => f.cropRef).filter(Boolean);
-        p.mlPending = false;
-    },
-
-    /**
-     * Background pass that runs the deferred ML (embedding + faces) for every
-     * photo still marked mlPending. Throttled + batched like the upload backlog so
-     * a large import doesn't hammer the ML sidecar; resumes across sessions.
-     */
-    mlProgress: { done: 0, total: 0 },
-    _mlRunning: false, // reactive so the activity panel can show ML backlog state
-    reindexProgress: null, // {done,total} while a CLIP re-embed runs, else null
-    async runMlBacklog() {
-        if (this._mlRunning || this.state !== 'ready') return 0;
-        const pending = () => this.index.photos.filter((p) => p.mlPending && ! p.trashed && ! p.failed && (p.mediumRef || p.originalRef));
-        const total = pending().length;
-        if (! total) return 0;
-        this._mlRunning = true;
-        this.mlProgress = { done: 0, total };
-        let sinceFlush = 0;
-        let done = 0;
-        try {
-            for (;;) {
-                const p = pending()[0];
-                if (! p) break;
-                try {
-                    await this._analyzeOne(p);
-                } catch (e) {
-                    // Leave mlPending set so it retries next run; don't fail the photo.
-                    p._mlTries = (p._mlTries || 0) + 1;
-                    // Give up after a few tries, but flag it so a deep rescan can retry.
-                    if (p._mlTries >= 3) { p.mlPending = false; p.mlFailed = true; }
-                }
-                this._save();
-                this.mlProgress = { done: Math.min(++done, total), total };
-                if (++sinceFlush >= 8) { sinceFlush = 0; await window.LLGalleryStore.flush(); }
-                if (done % 8 === 0) await new Promise((r) => setTimeout(r, 700));
-            }
-        } finally {
-            try { await window.LLGalleryStore.flush(); } catch (e) { /* debounce backstop */ }
-            this._mlRunning = false;
-        }
-        return done;
-    },
-    // Photos never successfully run through the ML face pass yet (no face count
-    // recorded) or that gave up earlier — these carry faces the clustering can't
-    // see until they're analyzed.
-    unanalyzedCount() {
-        return this._cache('unan', () => this.index.photos.filter((p) => ! p.trashed && (p.mediumRef || p.originalRef) && (p.hasFaces == null || p.mlFailed)).length);
-    },
-    // Force the deferred ML (embedding + faces) on every not-yet-analyzed photo,
-    // then re-cluster. This is what actually surfaces people across a large
-    // library where the background pass never finished.
-    deepScanning: false,
-    // What the People "Rescan" button should do: if photos still need the ML
-    // face pass (detection), run that first — clustering alone can only regroup
-    // faces that were already detected, so on an un-analyzed library it finds
-    // nothing new. Otherwise just re-cluster.
     async smartRescan() {
-        // People scanning always covers the whole library (the scope selector is
-        // for the duplicate scan) — a scoped re-cluster of a few photos surprised
-        // users by finishing instantly with no visible change.
         const prev = this.scanLimit;
         this.scanLimit = 0;
-        try {
-            if (this.unanalyzedCount() > 0) return await this.deepFaceRescan();
-            return await this.scanFaces();
-        } finally { this.scanLimit = prev; }
+        try { await this.scanFaces(); } finally { this.scanLimit = prev; }
     },
     // Diagnostics for the People panel: how many faces were actually detected and
     // in how many photos — makes it obvious whether detection (vs clustering) is
     // the problem when few or no people show up.
     facesDetected() { return this._cache('facesDet', () => this.index.photos.reduce((s, p) => s + (Number(p.hasFaces) || 0), 0)); },
     photosWithFaces() { return this._cache('photosFaces', () => this.index.photos.filter((p) => (Number(p.hasFaces) || 0) > 0).length); },
-    async deepFaceRescan() {
-        if (this.peopleScanning || this._mlRunning || this.deepScanning || this.state !== 'ready') return;
-        this.deepScanning = true;
-        try {
-            let any = false;
-            for (const p of this.index.photos) {
-                if (p.trashed || ! (p.mediumRef || p.originalRef)) continue;
-                if (p.hasFaces == null || p.mlFailed) { p.mlPending = true; p._mlTries = 0; delete p.mlFailed; any = true; }
-            }
-            if (any) this._save();
-            await this.runMlBacklog();
-            await this.scanFaces();
-        } finally {
-            this.deepScanning = false;
-        }
-    },
-    // Re-embed ONLY the CLIP search vector for photos on a stale/absent model
-    // (e.g. after a CLIP model swap). Deliberately does NOT touch faces or
-    // re-cluster people — a model change only affects text/image search, and
-    // the buffalo_l face model is unchanged, so the existing people stay intact.
-    async _reembedOne(p) {
-        const ref = p.mediumRef || p.originalRef, key = p.mediumKey || p.originalKey;
-        if (! ref) return;
-        const bytes = await this._decryptBlob(ref, key);
-        const fd = new FormData();
-        fd.append('_token', config.token);
-        fd.append('file', new File([bytes], 'medium.jpg', { type: 'image/jpeg' }), 'medium.jpg');
-        const res = await fetch(config.analyzeUrl, { method: 'POST', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: fd });
-        if (! res.ok) return;
-        const d = await res.json();
-        if (! Array.isArray(d.embedding)) return;
-        let meta = metaCache[p.id];
-        if (! meta) { try { meta = JSON.parse(new TextDecoder().decode(await this._decryptBlob(p.metaRef, p.metaKey))); } catch (e) { return; } }
-        meta.embedding = d.embedding;
-        meta.embModel = config.clipModel; // faces untouched
-        const mr = await this._encStore(new TextEncoder().encode(JSON.stringify(meta)), 'meta.enc');
-        p.metaRef = mr.id; p.metaKey = mr.key;
-        metaCache[p.id] = meta;
-        p.embModel = config.clipModel;
-        searchEmb[p.id] = this._norm(meta.embedding);
-    },
-    async reindexAll() {
-        if (this.deepScanning || this._mlRunning || this.state !== 'ready') return;
-        const todo = this.index.photos.filter((p) => ! p.trashed && (p.mediumRef || p.originalRef) && p.embModel !== config.clipModel);
-        if (! todo.length) { window.llToast?.(labels.reindexNone || 'Search index is already up to date.'); return; }
-        if (! await this.$store.confirm.ask((labels.reindexConfirm || 'Re-index :n photos for search?').replace(':n', todo.length))) return;
-        this._mlRunning = true;
-        this.reindexProgress = { done: 0, total: todo.length };
-        try {
-            let sinceFlush = 0;
-            for (const p of todo) {
-                try { await this._reembedOne(p); } catch (e) { /* skip, retry on a later run */ }
-                this.reindexProgress = { done: this.reindexProgress.done + 1, total: todo.length };
-                if (++sinceFlush >= 8) { sinceFlush = 0; this._save(); await window.LLGalleryStore.flush(); }
-            }
-            this._save();
-            await window.LLGalleryStore.flush();
-            window.llToast?.(labels.reindexDone || 'Search re-indexing complete.');
-        } finally {
-            this._mlRunning = false; this.reindexProgress = null;
-        }
-    },
-
     // Encrypt raw bytes with a fresh per-blob key and upload; returns { id, key }.
     async _encStore(bytes, name) {
         const enc = window.Vault.encryptContent(bytes, { name, mime: 'application/octet-stream' });
@@ -926,11 +691,6 @@ return {
     },
     _decryptBlob(ref, key) {
         return fetchDecrypt(config.rawBase, ref, key);
-    },
-    _b64bytes(b64) {
-        const bin = atob(b64); const out = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-        return out;
     },
     // Cheap exact-file signature: byte size + SHA-256 over the first and last
     // 1 MiB. Bounded memory (never buffers a whole video), and collisions for two
@@ -959,7 +719,6 @@ return {
         for (const k in this.motionUrls) URL.revokeObjectURL(this.motionUrls[k]);
         this.thumbs = {}; this.faceThumbs = {}; this.motionUrls = {}; this.dupGroups = null;
         for (const k in metaCache) delete metaCache[k];
-        for (const k in searchEmb) delete searchEmb[k];
     },
 
     /* ---- Live Photo hover-to-play (grid) ---- */
@@ -1186,7 +945,7 @@ return {
             if (this._locMap) { this._locMap.remove(); this._locMap = null; }
             this._locMarker = null;
             this._locMap = L.map(el).setView([startLat, startLng], hasMarker ? 13 : 4);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(this._locMap);
+            addCoordinateGrid(L, this._locMap);
             if (hasMarker) this._locMarker = L.marker([startLat, startLng]).addTo(this._locMap);
             this._locMap.on('click', (e) => {
                 this.loc.lat = e.latlng.lat; this.loc.lng = e.latlng.lng;
@@ -1236,15 +995,9 @@ return {
         this.loc = { open: false, bulk: false, target: null, lat: null, lng: null };
         this.geoQuery = ''; this.geoResults = []; this.geoBusy = false; this.geoSearched = false;
     },
-    // Forward-geocode an address query (server-proxied) to candidate places.
-    async geoSearch() {
-        const q = this.geoQuery.trim();
-        if (! q) { this.geoResults = []; this.geoSearched = false; return; }
-        this.geoBusy = true;
-        try {
-            const data = await getJson(config.geocodeUrl + '?q=' + encodeURIComponent(q));
-            this.geoResults = data.results || [];
-        } catch (e) { this.geoResults = []; } finally { this.geoBusy = false; this.geoSearched = true; }
+    geoSearch() {
+        this.geoResults = localCoordinates(this.geoQuery.trim());
+        this.geoSearched = !!this.geoQuery.trim();
     },
     // Drop the map marker on a chosen search result.
     pickGeoResult(r) {
@@ -1384,7 +1137,7 @@ return {
         this.reconcileBlobs();
     },
 
-    /* ---- Search (metadata + CLIP content, all client-side) ---- */
+    /* ---- Search local metadata ---- */
     query: '',
     searchResults: null, // null = not searching; array = results
     searching: false,
@@ -1402,23 +1155,7 @@ return {
         this.searching = true;
         const lc = q.toLowerCase();
         // Instant metadata matches from the (already decrypted) index.
-        const metaIds = this.libraryPhotos.filter((p) => (p.name || '').toLowerCase().includes(lc) || (p.camera || '').toLowerCase().includes(lc) || (p.caption || '').toLowerCase().includes(lc)).map((p) => p.id);
-        // CLIP content matches: embed the text, cosine vs cached image vectors.
-        let contentIds = [];
-        try {
-            await this._ensureEmbeddings();
-            const { embedding: qv } = await postForm(config.embedTextUrl, { q });
-            if (Array.isArray(qv)) {
-                const qn = this._norm(qv); // normalised → cosine is a plain dot product
-                const scored = Object.entries(searchEmb).map(([id, emb]) => [id, this._dot(qn, emb)]);
-                scored.sort((a, b) => b[1] - a[1]);
-                contentIds = scored.filter(([, s]) => s > 0.2).slice(0, 80).map(([id]) => id);
-            }
-        } catch (e) { /* fall back to metadata only */ }
-        const seen = new Set();
-        const order = [...contentIds, ...metaIds].filter((id) => (seen.has(id) ? false : seen.add(id)));
-        const byId = new Map(this.libraryPhotos.map((p) => [p.id, p]));
-        this.searchResults = order.map((id) => byId.get(id)).filter(Boolean);
+        this.searchResults = this.libraryPhotos.filter((p) => (p.name || '').toLowerCase().includes(lc) || (p.camera || '').toLowerCase().includes(lc) || (p.caption || '').toLowerCase().includes(lc));
         this.searching = false;
     },
     // Cheap vector helpers. Normalising once turns every later cosine into a
@@ -1435,13 +1172,6 @@ return {
         let d = 0; const n = Math.min(a.length, b.length);
         for (let i = 0; i < n; i++) d += a[i] * b[i];
         return d;
-    },
-    async _ensureEmbeddings() {
-        await this._ensureMeta();
-        for (const p of this.libraryPhotos) {
-            const m = metaCache[p.id];
-            if (m && Array.isArray(m.embedding) && m.embModel === config.clipModel && ! searchEmb[p.id]) searchEmb[p.id] = this._norm(m.embedding);
-        }
     },
     // Shared decrypted-metadata cache (embedding/phash/faces/place). Every
     // cross-photo feature — search, duplicates, faces — reads from here so each
@@ -1484,7 +1214,7 @@ return {
             if (! el || ! this.viewer.open) return;
             if (this._miniMap) { this._miniMap.remove(); this._miniMap = null; }
             this._miniMap = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, keyboard: false, touchZoom: false }).setView([lat, lng], 13);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(this._miniMap);
+            addCoordinateGrid(L, this._miniMap);
             L.marker([lat, lng]).addTo(this._miniMap);
             setTimeout(() => { if (this._miniMap) this._miniMap.invalidateSize(); }, 120);
         });
@@ -1587,7 +1317,6 @@ return {
     _shareBody(sealed, refs) {
         const body = { sealed_manifest: sealed, blob_refs: refs, allow_download: this.share.allowDownload };
         if (this.share.expiresAt) body.expires_at = new Date(this.share.expiresAt).toISOString();
-        if (this.share.password.trim()) body.password = this.share.password.trim();
         return body;
     },
 
@@ -1597,9 +1326,10 @@ return {
         this.share.busy = true; this.share.error = '';
         try {
             const sk = await window.ShareCrypto.newKey();
-            const { sealed, refs } = await this._buildShareManifest(al, sk, this.share.allowDownload);
-            const { token, version } = await postForm(config.sharesUrl, this._shareBody(sealed, refs));
-            al.share = { token, sk, allowDownload: this.share.allowDownload, hasPassword: ! ! this.share.password.trim(), expiresAt: this.share.expiresAt || null, created: new Date().toISOString(), version: version ?? 0 };
+            const keys = await shareKeys(sk, this.share.password.trim());
+            const { sealed, refs } = await this._buildShareManifest(al, keys.protectedKey || keys.sk, this.share.allowDownload);
+            const { token, version } = await postForm(config.sharesUrl, this._shareBody(sealLabel(sealed, keys), refs));
+            al.share = { token, ...keys, allowDownload: this.share.allowDownload, expiresAt: this.share.expiresAt || null, created: new Date().toISOString(), version: version ?? 0 };
             this.share.password = '';
             this.share.link = this._shareLink(token, sk);
             this._save();
@@ -1613,10 +1343,10 @@ return {
         if (! al || ! al.share || this.share.busy) return;
         this.share.busy = true; this.share.error = '';
         try {
-            const sk = al.share.sk;
-            const { sealed, refs } = await this._buildShareManifest(al, sk, this.share.allowDownload);
-            const body = this._shareBody(sealed, refs);
-            if (! this.share.password.trim() && ! al.share.hasPassword) body.clear_password = true;
+            const keys = await shareKeys(al.share.sk, this.share.password.trim(), al.share);
+            const { sealed, refs } = await this._buildShareManifest(al, keys.protectedKey || keys.sk, this.share.allowDownload);
+            const body = this._shareBody(sealLabel(sealed, keys), refs);
+            if (al.share.hasPassword && ! al.share.protectedKey) body.clear_password = true;
             // Optimistic concurrency: reject (409 → error) rather than clobber a
             // concurrent edit from another device. Older shares have no version → blind.
             if (al.share.version != null) body.expected_version = al.share.version;
@@ -1624,8 +1354,7 @@ return {
             if (upd && upd.version != null) al.share.version = upd.version;
             al.share.allowDownload = this.share.allowDownload;
             al.share.expiresAt = this.share.expiresAt || null;
-            if (this.share.password.trim()) al.share.hasPassword = true;
-            else if (body.clear_password) al.share.hasPassword = false;
+            Object.assign(al.share, keys);
             this.share.password = '';
             this._save();
         } catch (e) { this.share.error = labels.shareError || 'Error'; } finally { this.share.busy = false; }
@@ -1680,7 +1409,8 @@ return {
                 let b = null;
                 // Fold to an unsigned 64-bit value so the split never sees a
                 // negative (a signed int64 phash would).
-                if (m.phash != null && Number.isFinite(m.phash)) { try { b = BigInt.asUintN(64, BigInt(Math.trunc(m.phash))); } catch (e) { b = null; } }
+                if (Number.isFinite(m.phash)) b = BigInt.asUintN(64, BigInt(Math.trunc(m.phash)));
+                else if (typeof m.phash === 'string' && /^\d{1,20}$/.test(m.phash)) b = BigInt.asUintN(64, BigInt(m.phash));
                 if (b == null) { phNull[i] = true; phHi[i] = 0; phLo[i] = 0; }
                 else { phNull[i] = false; phHi[i] = Number(b >> 32n) >>> 0; phLo[i] = Number(b & 0xffffffffn) >>> 0; }
             }
@@ -1918,8 +1648,7 @@ return {
         if (! b || b.w < 16 || b.h < 16) { this.faceTag.box = null; return; }
         await this._analyzeManualFace(b);
     },
-    // Crop the drawn region (padded) from the displayed image, run detection on
-    // it, take the best face, seal it into the photo meta, open the assign picker.
+    // Store a manual face crop locally without sending biometric data for detection.
     async _analyzeManualFace(boxPx) {
         const img = this.$refs.vimg, p = this.viewer.photo;
         if (! img || ! p) return;
@@ -1933,20 +1662,13 @@ return {
             canvas.width = Math.round(nw); canvas.height = Math.round(nh);
             canvas.getContext('2d').drawImage(img, nx, ny, nw, nh, 0, 0, canvas.width, canvas.height);
             const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.92));
-            const fd = new FormData();
-            fd.append('_token', config.token);
-            fd.append('file', new File([blob], 'face.jpg', { type: 'image/jpeg' }));
-            const res = await fetch(config.analyzeUrl, { method: 'POST', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: fd });
-            if (! res.ok) throw new Error('http');
-            const d = await res.json();
-            const det = (d.faces || []).filter((f) => Array.isArray(f.embedding)).sort((a, b) => (b.score || 0) - (a.score || 0))[0];
-            if (! det) { window.llToast?.(labels.faceTagNone || 'No face found — draw a larger area'); this.faceTag.box = null; return; }
-            let meta = metaCache[p.id];
-            if (! meta) { try { meta = JSON.parse(new TextDecoder().decode(await this._decryptBlob(p.metaRef, p.metaKey))); } catch (e) { meta = { faces: [] }; } }
+            const meta = metaCache[p.id] || (p.metaRef
+                ? JSON.parse(new TextDecoder().decode(await this._decryptBlob(p.metaRef, p.metaKey)))
+                : { faces: [] });
             if (! Array.isArray(meta.faces)) meta.faces = [];
-            const cropBytes = det.crop ? this._b64bytes(det.crop) : new Uint8Array(await blob.arrayBuffer());
+            const cropBytes = new Uint8Array(await blob.arrayBuffer());
             const cr = await this._encStore(cropBytes, 'crop.enc');
-            const face = { score: det.score, box: det.box, embedding: det.embedding, cropRef: cr.id, cropKey: cr.key, manual: true };
+            const face = { box: [nx / img.naturalWidth, ny / img.naturalHeight, nw / img.naturalWidth, nh / img.naturalHeight], cropRef: cr.id, cropKey: cr.key, manual: true };
             const idx = meta.faces.push(face) - 1;
             const mr = await this._encStore(new TextEncoder().encode(JSON.stringify(meta)), 'meta.enc');
             p.metaRef = mr.id; p.metaKey = mr.key;
@@ -1955,7 +1677,7 @@ return {
             p.faceCropRefs = meta.faces.map((f) => f.cropRef).filter(Boolean);
             this.viewer.meta = meta;
             this._save();
-            this._manualFace = { photoId: p.id, idx, cropRef: cr.id, cropKey: cr.key, embedding: det.embedding };
+            this._manualFace = { photoId: p.id, idx, cropRef: cr.id, cropKey: cr.key };
             this.faceTag.box = null; this.faceTag.active = false;
             this.assignQuery = ''; this.assignPicker = true;
         } catch (e) {
@@ -1979,7 +1701,6 @@ return {
         const mf = this._manualFace;
         if (! mf || ! pp) return;
         if (! (pp.faces || (pp.faces = [])).some((f) => f.photoId === mf.photoId && f.idx === mf.idx)) {
-            this._centroidAdd(pp, mf.embedding);
             pp.faces.push({ photoId: mf.photoId, idx: mf.idx, cropRef: mf.cropRef, cropKey: mf.cropKey, manual: true });
         }
         pp.pinned = true; // manual training — anchor this person in every future scan
@@ -1989,7 +1710,7 @@ return {
     assignToNew() {
         const mf = this._manualFace;
         if (! mf) return;
-        const pp = { id: window.LLGalleryStore.newId(), name: this.assignQuery.trim(), hidden: false, pinned: true, centroid: mf.embedding.slice(), faces: [{ photoId: mf.photoId, idx: mf.idx, cropRef: mf.cropRef, cropKey: mf.cropKey, manual: true }] };
+        const pp = { id: window.LLGalleryStore.newId(), name: this.assignQuery.trim(), hidden: false, pinned: true, centroid: [], faces: [{ photoId: mf.photoId, idx: mf.idx, cropRef: mf.cropRef, cropKey: mf.cropKey, manual: true }] };
         (this.index.people = this.index.people || []).push(pp);
         this._save();
         this.closeAssign();
@@ -2484,7 +2205,7 @@ return {
         for (const pp of (this.index.people || [])) pp.faces = (pp.faces || []).filter((f) => f.photoId !== p.id);
         // A cluster that has lost all (or its last remaining) faces is gone for good.
         this.index.people = (this.index.people || []).filter((pp) => (pp.faces || []).length >= 2);
-        delete metaCache[p.id]; delete searchEmb[p.id];
+        delete metaCache[p.id];
         if (this.thumbs[p.id]) { URL.revokeObjectURL(this.thumbs[p.id]); delete this.thumbs[p.id]; }
         // Do NOT eager-delete the per-photo blobs here. If a concurrent device restored
         // this photo, the durable flush that follows 409-rebases and the reconcile

@@ -78,13 +78,13 @@ class VaultLifecycleApiTest extends TestCase
             ->assertJsonPath('contact_birthday_channels', []);
 
         $this->putJson('/api/v1/settings', [
-            'contact_birthday_channels' => ['ntfy', 'mail', 'ntfy'],
+            'contact_birthday_channels' => ['desktop', 'desktop'],
             'file_max_versions' => 25,
         ], $h)->assertOk()
             ->assertJsonPath('file_max_versions', 25)
-            ->assertJsonCount(2, 'contact_birthday_channels');
+            ->assertJsonPath('contact_birthday_channels', ['desktop']);
 
-        $this->putJson('/api/v1/settings', ['contact_birthday_channels' => ['bogus']], $h)
+        $this->putJson('/api/v1/settings', ['contact_birthday_channels' => ['ntfy', 'mail', 'webhook']], $h)
             ->assertStatus(422);
 
         $this->assertSame(25, UserSetting::for($user->id)->file_max_versions);

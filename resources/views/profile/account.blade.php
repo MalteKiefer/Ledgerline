@@ -5,8 +5,8 @@
         {{-- Avatar: upload with square crop (max 10 MB), or remove --}}
         <div class="mt-5 ll-card flex flex-wrap items-center gap-4"
              x-data="{
-                has: {{ $user->avatar ? 'true' : 'false' }},
-                src: '{{ route('profile.avatar') }}?v=' + Date.now(),
+                get src() { return this.$store.privateAvatar.src; },
+                get has() { return !!this.src; },
                 busy: false,
                 error: '',
                 maxBytes: 10 * 1024 * 1024,
@@ -21,13 +21,7 @@
                     if (!bytes) return; // cancelled
                     this.busy = true;
                     try {
-                        const fd = new FormData();
-                        fd.append('_token', '{{ csrf_token() }}');
-                        fd.append('avatar', new Blob([bytes], { type: 'image/jpeg' }), 'avatar.jpg');
-                        const res = await fetch('{{ route('profile.avatar.store') }}', { method: 'POST', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: fd });
-                        if (!res.ok) throw new Error('upload failed');
-                        this.has = true;
-                        this.src = '{{ route('profile.avatar') }}?v=' + Date.now();
+                        await this.$store.privateAvatar.save(bytes);
                         window.llToast?.(@js(__('pages.profile.avatar_saved')));
                     } catch { this.error = @js(__('pages.profile.avatar_failed')); }
                     finally { this.busy = false; }
@@ -36,9 +30,7 @@
                     if (!await this.$store.confirm.ask(@js(__('pages.profile.avatar_remove_confirm')))) return;
                     this.busy = true;
                     try {
-                        const res = await fetch('{{ route('profile.avatar.destroy') }}', { method: 'DELETE', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '{{ csrf_token() }}' } });
-                        if (!res.ok) throw new Error('remove failed');
-                        this.has = false;
+                        await this.$store.privateAvatar.save(null);
                     } catch { this.error = @js(__('pages.profile.avatar_failed')); }
                     finally { this.busy = false; }
                 },
@@ -51,7 +43,8 @@
                 <p class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ __('pages.profile.avatar') }}</p>
                 <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{{ __('pages.profile.avatar_upload_hint') }}</p>
                 <x-alert variant="error" x-show="error" x-cloak x-text="error" class="mt-2 !px-2.5 !py-1.5 text-xs" />
-                <div class="mt-2 flex flex-wrap gap-2">
+                <x-button x-show="!$store.vault.unlocked" @click="$dispatch('vault-panel')">{{ __('vault.unlock') }}</x-button>
+                <div x-show="$store.vault.unlocked" class="mt-2 flex flex-wrap gap-2">
                     <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:opacity-90" :class="busy ? 'pointer-events-none opacity-60' : ''">
                         <x-icon name="arrow-up-tray" class="h-4 w-4" />
                         <span x-text="has ? @js(__('pages.profile.avatar_change')) : @js(__('pages.profile.avatar_upload'))"></span>

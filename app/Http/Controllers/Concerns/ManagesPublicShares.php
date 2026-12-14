@@ -8,7 +8,6 @@ use App\Models\AuditLog;
 use App\Models\PublicShare;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
 /**
@@ -33,13 +32,14 @@ trait ManagesPublicShares
             'blob_refs.*' => ['string', 'uuid'],
             'allow_download' => ['boolean'],
             'expires_at' => ['nullable', 'date', 'after:now'],
-            'password' => ['nullable', 'string', 'min:4', 'max:200'],
+            'password' => ['prohibited'],
         ];
     }
 
     protected function createShare(Request $request, string $kind): JsonResponse
     {
         $user = $this->requireUser($request);
+        abort_if($request->filled('password'), 410, 'Protect share keys on the client.');
         $request->validate($this->shareRules());
 
         $token = $this->uniqueShareToken();
@@ -48,8 +48,6 @@ trait ManagesPublicShares
         $share->user_id = (int) $user->id;
         $share->kind = $kind;
         $this->applyShareData($share, $request);
-        $password = $request->string('password')->value();
-        $share->password_hash = $password !== '' ? Hash::make($password) : null;
         $share->save();
 
         // NEVER log the full token — it grants access. Log the row id + kind only.
@@ -64,6 +62,7 @@ trait ManagesPublicShares
     protected function updateShareRecord(Request $request, string $token): JsonResponse
     {
         $share = $this->ownedShare($request, $token);
+        abort_if($request->filled('password'), 410, 'Protect share keys on the client.');
         $request->validate($this->shareRules() + ['clear_password' => ['boolean'], 'expected_version' => ['sometimes', 'integer', 'min:0']]);
 
         // Optimistic concurrency (store merge-safety spec §6.4): a stale editor is
@@ -78,11 +77,6 @@ trait ManagesPublicShares
         $this->applyShareData($share, $request);
         if ($request->boolean('clear_password')) {
             $share->password_hash = null;
-        } else {
-            $password = $request->string('password')->value();
-            if ($password !== '') {
-                $share->password_hash = Hash::make($password);
-            }
         }
         $share->version = (int) $share->version + 1;
         $share->save();

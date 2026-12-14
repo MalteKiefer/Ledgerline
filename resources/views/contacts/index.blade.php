@@ -5,9 +5,8 @@
         blobBase: '{{ route('contacts.blob.destroy', ['blob' => '__id__']) }}',
         reconcileUrl: '{{ route('contacts.blobs.reconcile') }}',
         usageUrl: '{{ route('contacts.usage') }}',
-        notifyUrl: '{{ route('contacts.notify') }}',
-        birthdayChannels: @js((array) (\App\Models\UserSetting::for(auth()->id())->contact_birthday_channels ?? [])),
-        anniversaryChannels: @js((array) (\App\Models\UserSetting::for(auth()->id())->contact_anniversary_channels ?? [])),
+        birthdayChannels: @js(in_array('desktop', (array) \App\Models\UserSetting::for(auth()->id())->contact_birthday_channels, true) ? ['desktop'] : []),
+        anniversaryChannels: @js(in_array('desktop', (array) \App\Models\UserSetting::for(auth()->id())->contact_anniversary_channels, true) ? ['desktop'] : []),
         token: '{{ csrf_token() }}',
      }, {
         bdayTitle: @js(__('contacts.bday_alert_title')),
@@ -162,11 +161,10 @@
                     <template x-if="(current.addresses||[]).length"><div><p class="text-xs font-semibold uppercase tracking-wide text-gray-400">{{ __('contacts.addresses') }}</p>
                         <template x-for="(a, i) in current.addresses" :key="i">
                             <div class="mt-1 flex flex-col gap-1.5 sm:flex-row sm:items-start">
-                                <a :href="osmUrl(a)" target="_blank" rel="noopener noreferrer" :title="'{{ __('contacts.open_map') }}'" class="group flex min-w-0 flex-1 items-start gap-1.5 rounded-md p-1 -mx-1 hover:bg-accent/5">
+                                <div class="flex min-w-0 flex-1 items-start gap-1.5 p-1">
                                     <x-icon name="map-pin" class="mt-0.5 h-4 w-4 shrink-0 text-gray-400 group-hover:text-gray-700 dark:group-hover:text-gray-200" />
-                                    <span class="min-w-0"><template x-for="line in addressLines(a)" :key="line"><span class="block text-accent group-hover:underline" x-text="line"></span></template><span class="text-xs text-gray-400" x-text="typeLabel(a.type)"></span></span>
-                                </a>
-                                <div class="h-28 w-full shrink-0 overflow-hidden rounded-md border border-gray-200 dark:border-gray-700 sm:w-44" x-init="$nextTick(() => contactMap($el, a))"></div>
+                                    <span class="min-w-0"><template x-for="line in addressLines(a)" :key="line"><span class="block text-accent" x-text="line"></span></template><span class="text-xs text-gray-400" x-text="typeLabel(a.type)"></span></span>
+                                </div>
                             </div>
                         </template></div></template>
                     <template x-if="current.bday || current.anniversary"><div class="flex flex-wrap gap-6">

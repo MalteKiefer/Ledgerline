@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 return [
     'title' => 'Mail',
-    'subheading' => 'Receive and archive mail zero-knowledge — read, filter and search it here.',
+    'subheading' => 'Read, filter and search mail encrypted on your device.',
+    'import_eml' => 'Import EML',
+    'export_eml' => 'Download EML',
+    'import_hint' => 'Up to 32 MiB per message. Only encrypted messages are uploaded.',
+    'import_summary' => ':added imported, :duplicates duplicates, :failed skipped or failed.',
 
     // List
     'loading' => 'Loading accounts…',

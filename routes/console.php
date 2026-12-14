@@ -13,21 +13,6 @@ Artisan::command('inspire', function () {
 // dispatch them. Requires the system scheduler (`php artisan schedule:run`).
 Schedule::command('backups:run-due')->everyMinute()->withoutOverlapping();
 
-// Refresh the cached Paperless tags / document types / correspondents hourly so
-// the transfer modal always has an up-to-date quick-pick list.
-Schedule::command('paperless:sync')->hourly()->withoutOverlapping();
-
-// Dispatch a pull-only IMAP sync for every enabled mail account on the
-// configured interval. Each dispatch is a queued producer job guarded by its
-// own per-account no-overlap lock, so this scheduler tick never runs mbsync
-// itself — it only enqueues. Runs EVERY MINUTE and each account decides due-ness
-// from its own effective interval (per-account override, else the workspace
-// default config('mail_archive.sync_interval_minutes')) — so the fetch cadence
-// is per-account.
-Schedule::command('mail:sync-accounts')
-    ->everyMinute()
-    ->withoutOverlapping();
-
 // Fire due calendar reminders (opaque timestamps → generic push). Every minute.
 Schedule::command('calendar:dispatch-reminders')
     ->everyMinute()

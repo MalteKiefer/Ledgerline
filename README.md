@@ -1,17 +1,14 @@
 # Ledgerline
 
-Ledgerline is a **self-hosted, zero-knowledge personal cloud**. Photos, files,
-notes, todos, bookmarks, contacts, invoices, health data and passwords live on
-your own server, but the server only ever holds **ciphertext** — everything is
-encrypted and decrypted in your browser (or in the native apps / browser
-extension). Even the person operating the server cannot read your data, and a
-full copy of the database and object store yields nothing but opaque blobs.
+Ledgerline is a **self-hosted personal cloud**. The browser encrypts vault
+content before upload and decrypts it on an unlocked device. The server stores
+ciphertext alongside account, access and operational metadata. The web client
+depends on the integrity of the JavaScript served by your installation.
 
-Authentication is **first-party** (Laravel Fortify): e-mail + password with
-optional TOTP two-factor. The app login is deliberately **separate** from the
-zero-knowledge vault passphrase — signing in never gives the server the keys to
-your data. All assets are bundled and served locally — no external CDNs, fonts,
-or trackers.
+Laravel Fortify handles account sign-in with an email address, password and
+optional TOTP second factor. Choose a separate vault passphrase. Resetting the
+account password cannot recover encrypted content. Keep the vault recovery
+code somewhere safe, separate from the server and its backups.
 
 > **New to the codebase?** `CLAUDE.md` is the working context + security decision
 > log. This README is the maintained feature + security description. The
@@ -52,53 +49,51 @@ or trackers.
 
 ## Modules
 
-- **Dashboard** — a client-side start page aggregating widgets (upcoming todos,
-  birthdays/anniversaries, health values + quick-add, "on this day" photos,
-  storage usage, counters, password-health snapshot, recent notes). Built purely
-  from the already-decrypted stores; no server-side aggregation.
-- **Gallery** — photos & videos, HEIC/AVIF + Apple Live Photos, albums, a map
-  view, timeline, duplicate detection (pHash + CLIP), and **People** (in-browser
-  face clustering + manual tagging). Thumbnails/mediums are derived on-device
-  (canvas + WebP) where the browser can decode; ML runs over
-  decrypted-in-memory renditions; blobs at rest stay sealed.
-- **Files** — a nestable folder browser with versioning, per-user quota, WebDAV
-  access, and unified sharing (internal folder shares + public links).
-- **Notes / Todos / Bookmarks** — sealed records rendered client-side (Markdown
-  via marked + DOMPurify).
-- **Passwords** — a full password manager: 9 item types (login, password, card,
-  wifi, license, server, passkey, identity, secure note), per-item version
-  history, client-side TOTP, password generator, strength (zxcvbn-ts), breach
-  check (HIBP k-anonymity), 2FA-directory hints, WiFi-QR, favicon/BIMI, import
-  (Bitwarden/LastPass/KeePass/1Password), client-side export, and **shareable
-  vaults**.
-- **Contacts** — zero-knowledge vCard 4.0 contacts (no CardDAV), encrypted
-  avatars, address mini-maps, bidirectional link to gallery People.
-- **Finance** — a zero-knowledge finance hub. **Invoices** with print/PDF
-  templates, per-year GoBD-safe numbering, and ZUGFeRD/Factur-X (EN 16931) XML
-  export + e-invoice import. **Payment methods** (bank accounts / cards / PayPal,
-  IBAN & card numbers sealed). **Bank-statement import** (MT940 + CSV with a
-  column-mapping step, parsed client-side, signature dedup) with auto-matching of
-  incoming payments to invoices. **Receipts** — drag-and-drop upload, client-side
-  OCR + heuristic pattern recognition (merchant, total, date, invoice number,
-  category, VAT rate), content-hash (SHA-256) duplicate detection, a per-merchant
-  category learning component, an inline document preview beside the metadata, and
-  a ZIP export for the accountant. **Statistics** + a **VAT return** overview, all
-  computed client-side from the decrypted records. No server-side aggregation, no
-  plaintext columns.
-- **Explore** — a map-centric view unifying gallery photo/video pins with
-  self-recorded/imported **GPS tracks** (GPX/KML/KMZ/TCX/FIT, parsed client-side)
-  and automatic photo-to-track coupling. Track points, couplings and tolerances
-  live sealed in the `explore` store. The map renders with Leaflet + OpenStreetMap
-  raster tiles loaded directly in the browser (same as the gallery location
-  picker; allowed by the existing `img-src *.tile.openstreetmap.org` CSP) — no
-  tile server, relay or `.mbtiles` needed. (Offline vector maps are a later
-  iOS-client addition.)
-- **Health** — zero-knowledge health tracking (weight, blood pressure, pulse,
-  SpO₂, temperature, glucose), charts (uPlot), and a doctor-export.
-- **Backup** — encrypted, incremental backups to S3/B2/SFTP/WebDAV.
-- **Paperless** — per-user Paperless-ngx integration.
-- **Browser extension** (Chromium, MV3) — zero-knowledge password autofill,
-  bookmarks CRUD, and a **WebAuthn authenticator** (passkeys).
+- **Dashboard** combines upcoming tasks, birthdays, health readings, photos and
+  recent notes from stores decrypted in the browser.
+- **Gallery** organizes photos and videos into albums and a timeline. The
+  browser generates previews and perceptual hashes for media it can decode.
+  Tag people manually. Uploads do not trigger server image analysis.
+- **Files** provides folders, version history, quotas, internal folder sharing
+  and public links.
+- **Notes, Todos and Bookmarks** keep content in separate encrypted stores.
+  Markdown rendering and search run locally.
+- **Passwords** supports shared vaults, version history, passkeys, TOTP,
+  password generation, strength checks, import and export. To check for
+  breaches, select a local file with one `SHA1:count` entry per line.
+  Results reflect the coverage and date of that file. Passwords, hash prefixes
+  and site domains stay local during the check.
+- **Contacts** supports vCards, encrypted avatars and links to people in the
+  gallery. The client calculates birthdays from unlocked contacts. No birthday
+  list is sent to the notification service.
+- **Calendar** stores events and calendars in the vault. Import a local
+  `.ics` file and repeat the import to refresh the data. Remote subscription
+  URLs are disabled. Generic scheduled reminders expose event identifiers
+  and delivery times to the scheduler.
+- **Explore** combines photos with recorded or imported GPS tracks. Explore
+  and Gallery use a coordinate grid drawn in the browser. Enter coordinates
+  directly. There are no external map tiles, address lookups or routing calls.
+- **Finance** keeps invoices, receipts, payment methods and bank transactions
+  encrypted. Company details and the invoice logo live in the encrypted
+  `company` store. The browser handles PDF generation, invoice numbering,
+  XML import and export, receipt OCR, MT940 and CSV parsing, payment matching
+  and VAT summaries. Review extracted values, matches and invoice numbers
+  before issuing documents. Download an `.eml` draft with the PDF attached,
+  send it in your mail client and mark the invoice as sent. Server OCR,
+  invoice delivery over SMTP and Paperless synchronization are disabled.
+- **Mail archive** accepts local `.eml` files up to 32 MiB each. The browser
+  encrypts messages before upload and handles OpenPGP and S/MIME locally.
+  Archive actions leave the original mailbox unchanged. There is no server
+  IMAP synchronization. Enabling remote images may reveal your IP address
+  and when you opened the message to senders.
+- **Health** tracks measurements including weight, blood pressure, pulse and
+  glucose with charts and local export.
+- **Profile** stores the profile picture in the encrypted `profile` store.
+  Account details needed for sign-in and administration remain visible.
+- **Backups** cover the database and encrypted blobs. See [Backups](#backups)
+  for destination layout, archive encryption and recovery.
+- **Browser extension** supports password autofill, bookmarks and passkeys
+  in Chromium browsers.
 
 ---
 
@@ -108,16 +103,14 @@ or trackers.
 | ------------- | -------------- | ------------------------------------------------------- |
 | PHP           | 8.5            | `declare(strict_types=1)`, full type hints, PHPStan L10 |
 | Laravel       | 13.x           | Framework (`composer.json` requires `^13.8`)            |
-| PostgreSQL    | 17 (pgvector)  | `vector` extension for CLIP/face similarity             |
+| PostgreSQL    | 18 (pgvector)  | Application database                                    |
 | Valkey        | 8.x            | Cache, session, queue (Redis-compatible, `predis`)      |
-| Node.js       | 22 LTS / Vite 8 / Tailwind 4 | Asset build                               |
+| Node.js       | 24 LTS / Vite 8 / Tailwind 4 | Asset build                               |
 | Alpine.js     | 3.x (modular)  | `resources/js/app.js` + `shared/*` + `components/*`     |
 | libsodium     | wrappers-sumo  | Symmetric client crypto (`resources/js/vault.js`)       |
 | @noble/post-quantum + @noble/hashes | pinned | ML-KEM-768 + HKDF (PQ-hybrid KEM)          |
 | Laravel Fortify | 1.x          | First-party auth (email+password, TOTP 2FA, reset/verify) |
 | Laravel Sanctum | 4.x          | Bearer tokens for the mobile/CLI/extension API          |
-| sabre/dav     | 4.x            | WebDAV (files-over-WebDAV + a backup destination)       |
-| immich-machine-learning | optional | Face detection + CLIP embeddings (profile-gated)      |
 
 ---
 
@@ -128,23 +121,12 @@ Ledgerline is designed to run as a Docker Compose stack. To operate it you need:
 | Requirement | Version / notes |
 | --- | --- |
 | **Docker + Docker Compose** | Compose v2 (the `docker compose` plugin). The production image is built locally from the repo `Dockerfile`. |
-| **PostgreSQL 17 with pgvector** | Provided by the bundled `db` service (`pgvector/pgvector:pg17`). The `vector` extension backs CLIP / face-similarity duplicate detection. |
+| **PostgreSQL 18** | The bundled `db` service uses `pgvector/pgvector:pg18`. |
 | **Valkey 8** | Provided by the bundled `valkey` service. Redis-protocol compatible; used for cache, session and queue via the pure-PHP `predis` client (no `phpredis` extension needed). |
 | **(No external identity provider)** | Authentication is first-party (Laravel Fortify): e-mail + password with optional TOTP 2FA. The first user is bootstrapped with `php artisan user:set-password` (mail-independent). An SMTP server is optional (configured in-app; used for password reset / verification / invite links) — without it, `user:set-password` and admin-generated invite links are the account-provisioning paths. |
 | **Object storage (optional but recommended)** | An S3-compatible bucket (Amazon S3, Cloudflare R2, Backblaze B2, Hetzner Object Storage, MinIO, …) for the private `files` blob disk. If omitted, blobs are stored on the local `app-storage` volume. |
 | **A TLS-terminating reverse proxy** | Production expects **Caddy on the host** (or any equivalent) in front of the app, which binds to `127.0.0.1:${APP_PORT}` only. The proxy terminates TLS 1.3 and forwards `X-Forwarded-*`. Secure cookies + HSTS are emitted when `SESSION_SECURE_COOKIE=true`. |
-| **Node.js 22 LTS** | Only for local (non-Docker) development / building assets. In the Docker build, assets are compiled in a Node 22 stage automatically. |
-
-Optional, profile-gated sidecars (all self-hosted, all off by default):
-
-| Service | Compose profile | Purpose |
-| --- | --- | --- |
-| `ml` (immich-machine-learning) | `ml` | CLIP object/scene tagging + smart search and facial recognition. Reached over the internal network at `http://ml:3003`. |
-| `photon` (Photon geocoder) | `geocode` | Self-hosted reverse geocoding so photo coordinates for the imported region never leave the host (falls back to public Nominatim on a miss). |
-| `graphhopper` (GraphHopper router) | `maps` | Self-hosted Explore tour auto-routing with elevation + OSM surface data (alternative to the default public OSRM). |
-
-All images are pinned by immutable digest; every service runs non-root with
-`no-new-privileges` and `cap_drop: [ALL]` (selective capability re-add).
+| **Node.js 24 LTS** | Only for local (non-Docker) development / building assets. In the Docker build, assets are compiled in a Node 24 stage automatically. |
 
 ---
 
@@ -229,24 +211,10 @@ start (isolated behind a lock so `worker`/`scheduler` skip it). No manual
 - **`worker`** — `queue:work` for photo/video processing, backups, etc. Scale it:
   `docker compose up -d --scale worker=10`.
 - **`scheduler`** — `schedule:work` (orphan sweeps, token pruning, backups).
-- **`db`** — PostgreSQL 17 + pgvector.
+- **`db`** — PostgreSQL 18 + pgvector.
 - **`valkey`** — cache / session / queue.
 
-### 7. (Optional) enable sidecars
-
-```bash
-docker compose --profile ml up -d        # ML sidecar (also set ML_ENABLED=true / FACE_ENABLED=true)
-docker compose --profile geocode up -d   # Photon geocoder (also set PHOTON_URL=http://photon:2322)
-docker compose --profile maps up -d      # GraphHopper router (see .env.docker.example for graph setup)
-```
-
-Enabling a profile only starts the container — you still flip the matching feature
-flags in `.env` (e.g. `ML_ENABLED`, `PHOTON_URL`, `MAPS_ROUTE_ENGINE`) and
-re-run `docker compose up -d` so the app picks them up. The ML and GraphHopper
-sidecars download / import models or graphs on first use and can take minutes to
-become healthy — watch with `docker compose logs -f <service>`.
-
-### 8. Put a reverse proxy in front (TLS)
+### 7. Put a reverse proxy in front (TLS)
 
 The app binds to `127.0.0.1:${APP_PORT}` (default `8300`). Put a TLS-terminating
 reverse proxy on the host in front of it; keep `SESSION_SECURE_COOKIE=true` so
@@ -254,7 +222,7 @@ Secure cookies + HSTS are emitted. Copy-ready, hardened configs for **Caddy,
 nginx, Apache, Traefik and lighttpd** are in
 [Reverse proxy configuration](#reverse-proxy-configuration) below.
 
-### 9. Verify
+### 8. Verify
 
 ```bash
 docker compose ps                              # every service healthy
@@ -617,18 +585,6 @@ password floor are workspace/framework settings, not env:
 | `PAIRING_MAX_DEVICES` | Max paired devices per user (oldest revoked past the cap). Runtime override: the admin `max_connected_devices` setting. | `3` | no |
 | `SANCTUM_TOKEN_PREFIX` | Optional token prefix (for secret-scanner detection). | `''` | no |
 
-### Machine learning (image recognition)
-
-| Variable | Purpose | Default | Required |
-| --- | --- | --- | --- |
-| `ML_ENABLED` | Enable the ML sidecar (CLIP tagging + smart search). | `false` | no |
-| `ML_URL` | Internal URL of the `ml` service. | `http://ml:3003` | no |
-| `ML_CLIP_MODEL` | CLIP model name. | `XLM-Roberta-Large-Vit-B-32` (config) / `ViT-B-32__openai` (`.env.docker.example`) | no |
-| `FACE_ENABLED` | Enable facial recognition. | `false` | no |
-| `ML_FACE_MODEL` | Face model name. | `buffalo_l` | no |
-| `GALLERY_FACE_MIN_SCORE` | Minimum face-detection confidence. | `0.7` | no |
-| `FILES_SEMANTIC_SEARCH` | Enable semantic file search. | `true` | no |
-
 ### Gallery, files, contacts, explore (quotas & limits)
 
 | Variable | Purpose | Default | Required |
@@ -653,38 +609,17 @@ password floor are workspace/framework settings, not env:
 | `EXPLORE_BLOB_ORPHAN_GRACE_HOURS` | Grace before an unreferenced explore blob is swept. | `24` | no |
 | `VAULT_MANIFEST_MAX_BYTES` | Max sealed-manifest size accepted server-side. | `16000000` | no |
 
-### Geocoding (photo GPS → place name)
-
-| Variable | Purpose | Default | Required |
-| --- | --- | --- | --- |
-| `GALLERY_GEOCODE_ON_UPLOAD` | Auto-geocode on upload (a boundary crossing; off by default). | `false` | no |
-| `PHOTON_URL` | Self-hosted Photon reverse-geocoder URL; queried first so covered points stay in-boundary. | `''` (empty) | no |
-| `GEOCODER_URL` | Public fallback geocoder (queried only on a Photon miss). | `https://nominatim.openstreetmap.org` | no |
-| `GALLERY_GEOCODE_INTERVAL_MS` | Rate-limit between geocode calls. | `1100` | no |
-| `GALLERY_GEOCODE_GRID_KM` | Snap-to-grid size for geocode lookups (privacy). | `0.5` | no |
-| `PHOTON_IMPORT_MODE` | Photon container import mode (`db` prebuilt / `jsonl`). | `db` | no |
-| `PHOTON_REGION` | Photon coverage region(s). | `germany` | no |
-
-### Maps / Explore auto-routing
-
-| Variable | Purpose | Default | Required |
-| --- | --- | --- | --- |
-| `MAPS_ROUTE_ENGINE` | Routing upstream protocol: `osrm` or `graphhopper`. | `osrm` | no |
-| `MAPS_ROUTE_UPSTREAM` | Router base URL. Empty **disables** auto-routing (straight lines only, no egress). | `https://router.project-osrm.org` | no |
-| `MAPS_ROUTE_PROFILE` | Routing profile (`foot`/`hike`; must match GraphHopper config). | `foot` | no |
-| `GRAPHHOPPER_JAVA_OPTS` / `GRAPHHOPPER_CPU_LIMIT` / `GRAPHHOPPER_MEMORY_LIMIT` | GraphHopper container tuning (compose). | `-Xmx2g -Xms1g` / `2` / `3g` | no |
-
 ### Backups
 
 | Variable | Purpose | Default | Required |
 | --- | --- | --- | --- |
-| `BACKUP_PASSPHRASE` | Passphrase for the always-encrypted DB dump (keeps the key out of the DB that gets dumped). Prefer a mounted secret. | — | recommended |
+| `BACKUP_PASSPHRASE` | Passphrase for encrypted backup archives. Keep it outside the database. Prefer a mounted secret. | — | recommended |
 | `BACKUP_RECONCILE_HOURS` | Full list-and-prune vs. fast incremental delta cadence. | `24` | no |
 
 ### Server-side hashing (Argon2id)
 
-Only the optional public-share password gate is hashed server-side — never the
-encryption root.
+The server hashes account passwords. Vault passphrases and public link
+passwords are processed in the client.
 
 | Variable | Purpose | Default | Required |
 | --- | --- | --- | --- |
@@ -716,8 +651,6 @@ These are consumed by `docker-compose.yml` (not the application):
 | `APP_MEMORY_LIMIT` | Hard memory ceiling for the web app. | `8g` |
 | `WORKER_REPLICAS` / `WORKER_MEMORY_LIMIT` / `WORKER_PHP_MEMORY` | Queue-worker scaling / memory caps. | `1` / `768m` / `512` |
 | `SCHEDULER_CPU_LIMIT` / `SCHEDULER_MEMORY_LIMIT` | Scheduler limits. | `1` / `512m` |
-| `ML_CPU_LIMIT` / `ML_MEMORY_LIMIT` | ML sidecar limits. | `4` / `8g` |
-| `PHOTON_CPU_LIMIT` / `PHOTON_MEMORY_LIMIT` | Photon sidecar limits. | `2` / `4g` |
 | `NGINX_CLIENT_MAX_BODY_SIZE` | nginx upload limit (compose). | `560M` |
 
 > **Secrets from files.** Any of `APP_KEY`, `DB_PASSWORD`, `REDIS_PASSWORD`,
@@ -732,32 +665,28 @@ copy-ready templates.
 
 # Security — the full breakdown
 
-Ledgerline's core promise: **the server is a zero-knowledge relay.** It stores
-and returns ciphertext, enforces ownership and rate limits, and serves opaque
-bytes. It never has the keys to read anything. This section spells out exactly
-how that works — the key model, how each thing is sealed, and where the honest
-residual leaks are.
-
 ## Threat model: what the server can and cannot see
 
-**Assumptions.** The source code is public (no secrets in it). The database and
-object store may be exfiltrated in full. Backups may be exfiltrated. The hosting
-provider is untrusted for confidentiality. The network is hostile and recorded.
-Logs may be read by people who should not see user data. A privileged internal
-account may be compromised or coerced. For the extension, the browser and any
-web page it runs in are hostile to the extension's secrets.
+Client encryption protects vault content against disclosure of stored data.
+A copy of the database and blob disk contains encrypted records, wrapped
+keys and metadata. An attacker with that copy can try passphrase guesses
+offline. Use a strong, unique vault passphrase and protect the recovery code.
 
-**The server CAN see:** ciphertext blobs, an opaque sealed "root"
-(ciphertext + version + timestamp), a blob-size ledger (padded sizes), approximate
-item counts (≈ blob count), and coarse upload timing (snapped to the hour).
+**The web client trusts the delivered JavaScript.** A compromised server,
+build pipeline, extension or device can capture keys and plaintext during
+unlock or use. TLS protects transport but cannot make a compromised origin
+trustworthy. Encryption alone cannot prevent deletion, withheld updates or
+rollback to an older valid snapshot.
 
-**The server CANNOT see:** any plaintext content or metadata — file names, note
-bodies, passwords, photo pixels, contact fields, health values, folder
-structure, tags, search terms. None of it exists server-side in the clear, ever.
-A compelled operator produces only ciphertext.
+The server handles account credentials during sign-in, session and device
+authorization, access control, quotas, delivery settings and backup jobs.
+See [Residual metadata leakage](#residual-metadata-leakage-honest) for what
+can be inferred without opening the vault.
 
-A concise **STRIDE + LINDDUN** model is maintained in `CLAUDE.md`
-(section *Threat Model*), versioned with the architecture.
+**Exports leave the vault.** PDFs, email drafts, calendar files, password
+exports and other downloaded documents may contain plaintext. Protect local
+copies and check recipients before sharing. Disabling an integration cannot
+erase information already held by another service or an older backup.
 
 ## The key model (how keys are made and used)
 
@@ -780,29 +709,23 @@ Step by step:
 
 1. **Passphrase → KEK.** In the browser, `libsodium` runs **Argon2id** with
    `ops = 4`, `mem = 256 MiB` over your passphrase to derive a Key-Encryption-Key.
-   *(These parameters are deliberately fixed at a value that must run in a browser
-   — including WASM — and interoperate with mobile clients under their memory
-   ceilings. Raising them would break the weakest client, not add real security.)*
 2. **KEK → Vault Key (VK).** The KEK unwraps your **per-user Vault Key** — a random
    32-byte key. The VK is the root symmetric secret. **It never leaves the client**
    and is never sent to the server.
 3. **VK seals everything symmetric.** Manifests/module stores are sealed with
-   **XChaCha20-Poly1305 secretbox** under the VK. Each file/photo gets its own
+   **XSalsa20-Poly1305 secretbox** under the VK. Each file/photo gets its own
    random **content key**; the bytes are sealed with XChaCha20-Poly1305
-   **secretstream**, and the content key is `secretbox`-wrapped under the VK. So
-   one leaked wrapped content key exposes exactly one blob — never the VK, never
-   the library.
+   **secretstream**. The client wraps each content key under the VK with
+   `secretbox`. An exposed content key compromises the corresponding blob.
 4. **Recovery key.** At setup a second wrap of the VK is produced under a random
-   32-byte **recovery key** (shown once), so you can regain access if you forget
-   the passphrase.
+   32-byte **recovery code** (shown once) hashed to derive a recovery key.
 5. **Trusted-device persistence.** On a device you mark "trusted", the VK is
    wrapped with a **non-extractable AES-256-GCM key** held in IndexedDB (WebCrypto,
    fresh IV per wrap, bound to your user id) and kept for `VAULT_REMEMBER_DAYS`.
    On a "public computer" the VK is session-only with a short idle lock. Logout
    clears both.
 6. **Identity keypair (for sharing).** Separately, each user has an asymmetric
-   **hybrid identity keypair** (X25519 + ML-KEM-768) used *only* to wrap keys to
-   other users — see [Post-quantum hybrid KEM](#post-quantum-hybrid-kem-sharing--identity).
+   **hybrid identity keypair** (X25519 + ML-KEM-768) used for sharing and mail.
    Its secret halves are sealed under the VK; the public halves are published.
 
 The heavy per-photo/-file decryption runs in a bounded **Web Worker pool**, so the
@@ -815,7 +738,8 @@ There is **no monolith**. Each module owns its own opaque sealed store, so a wri
 to one module never re-seals the others.
 
 - **Per-module stores** (`module_stores`, one row per `(user, module)`): notes,
-  todos, bookmarks, contacts, invoices, passwords, health, sharing. Endpoint
+  todos, bookmarks, contacts, invoices, passwords, health, sharing, explore,
+  mailkeys, calendar, company and profile. Endpoint
   `GET/PUT /store/{module}` — read the sealed blob, decrypt + mutate client-side,
   write it back with optimistic-concurrency (version + ETag/304, 409 on conflict).
   An allow-list rejects unknown modules with 404.
@@ -834,28 +758,17 @@ ciphertext.
 
 ## Crypto contract: suite envelope, canonical JSON, Padmé
 
-These three rules make the ciphertext both crypto-agile and cross-client-stable
-(the same manifest is byte-reproducible from a web, iOS, Go-CLI, or Android
-client, gated by shared conformance fixtures/KATs in the repo).
-
-- **Suite envelope.** Every sealed manifest carries a `suite` tag (`suite = 1` is
-  the current baseline). An unknown suite **fails closed** on the client — the code
-  never guesses the crypto stack.
-- **Canonical JSON.** Anything sealed or hashed is serialized with keys sorted by
-  Unicode scalar, compact separators, **no Unicode normalization** (the only truly
-  byte-stable rule across languages), integers only in "hot" records, and decimals
-  as fixed 6-dp strings. This makes shard hashes reproducible everywhere.
-- **Padmé padding.** Blobs are padded to Padmé buckets and manifests to a Padmé
-  bucket with a 4 KiB floor, so stored ciphertext sizes leak only `O(log log n)`
-  bits about content size instead of the exact length. Padmé is applied on **every**
-  seal path, including the browser extension.
+- **Suite envelope.** Clients check the suite identifier before opening a
+  versioned manifest. The current baseline is `suite = 1`.
+- **Canonical JSON.** Stable key ordering and serialization give clients
+  reproducible input for shard hashes. Fresh nonces randomize encryption.
+- **Padmé padding.** Padding groups nearby sizes into buckets. Padded
+  manifests have a 4 KiB floor. Object counts and approximate sizes remain
+  observable.
 
 ## Post-quantum hybrid KEM (sharing + identity)
 
-The **symmetric core** (VK, blob/manifest sealing) is already safe against a
-quantum adversary — it's XChaCha20-Poly1305 with a 256-bit key. The only place
-classical asymmetric crypto would matter is **wrapping a key to another user**, so
-that path is post-quantum **hybrid**:
+Sharing and mail use hybrid key encapsulation to protect symmetric keys.
 
 - **Algorithm.** X25519 (classical) **+** ML-KEM-768 (FIPS 203, post-quantum),
   combined with **HKDF-SHA-256** over `ss_ec ‖ ss_pq` with info
@@ -887,10 +800,12 @@ zero-knowledge:
 - Each shared vault/folder has its own **VK_vault / VK_folder**. On invite, that
   key is **hybrid-wrapped** (above) to the recipient's published identity and
   stored as `wrapped_vault_key` ciphertext. The server never sees it in the clear.
-- **TOFU fingerprint verification.** The inviter's client recomputes the
-  recipient's key fingerprint and compares it to the trusted value stored in the
-  sealed `sharing` store; a changed fingerprint **blocks** the share (key-swap /
-  malicious-server defence).
+- **Identity verification.** The client computes
+  `BLAKE2b-128(X25519_public || ML-KEM-768_public)` over the concatenated
+  raw public keys and displays the result in hexadecimal. Compare it with
+  the recipient over an independent channel before trusting a new identity.
+  A stored fingerprint detects later changes to either key. Trust on first
+  use alone cannot detect substitution during the initial exchange.
 - **Accept** unwraps the vault key with the invitee's own hybrid identity —
   success proves the key was sealed to the real recipient.
 - **Rotate-on-removal.** Removing a member triggers a full **re-key** (fresh
@@ -905,20 +820,21 @@ zero-knowledge:
 
 ## Public share links
 
-`/s/{token}` links (a gallery album, a single file, or a folder) are a separate,
-deliberately **symmetric** format:
+A public link has a server-visible token and a random 32-byte secret in
+the URL fragment (`#…`). Browsers omit the fragment from HTTP requests.
+The receiving page can read it. Anyone with the complete link can open
+an unprotected share, so keep it out of logs, chat previews and screenshots.
 
-- A fresh random 32-byte **share key lives only in the URL fragment** (`#…`), which
-  browsers never send to the server. The manifest + referenced blobs are sealed
-  under that key. The server only serves the sealed manifest and the owner's
-  allow-listed blob refs.
-- Optional **password gate** (Argon2id, hard rate-limited, constant-time compare,
-  no oracle), optional expiry, optional download flag.
-- Blobs are served with immutable, sandboxed, `nosniff` headers; unknown/expired
-  tokens 404 uniformly (no existence oracle).
+For password protection the browser derives a key from the fragment and
+password using Argon2id with three passes and 64 MiB of memory. The first
+16 bytes of the decoded fragment provide the salt. The `argon2id-v1:`
+prefix identifies protected manifests. The server receives the sealed
+manifest and allowed blob references. The client checks the password by
+opening the manifest. A holder of the link and ciphertext can guess passwords
+offline. Choose a strong password and send it separately.
 
-There is no asymmetric key exchange here — the fragment key is the only key — so
-the post-quantum KEM does not apply to public links.
+Expiry and revocation restrict future server access. Recipients can retain
+copies of anything they opened, even when the download button is hidden.
 
 ## Passkeys / WebAuthn
 
@@ -1022,12 +938,10 @@ incomplete. Keep them until a new backup has passed a restore drill.
 
 ## Deletion & crypto-shred
 
-Deletion is **key destruction**: dropping a record + deleting its blobs leaves
-inert ciphertext. GDPR erasure is a full crypto-shred — it deletes module stores,
-blob ledgers, disk blobs (including shared-folder bytes, synchronously), shared
-vaults/members, public shares, and the user's wrapped keys, so nothing recoverable
-remains via any access path. Orphaned blobs are swept daily. The
-`store:reset-v3` command is the ops-gated bulk clean-slate (audited + alerted).
+Deleting live records and their keys cannot erase prior database dumps,
+historical archives, downloaded documents or copies held by recipients.
+Include backup retention, device copies and previous integrations in any
+erasure procedure.
 
 ## Transport, headers, SSRF
 
@@ -1036,32 +950,24 @@ remains via any access path. Orphaned blobs are swept daily. The
   `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, COOP `same-origin`,
   tight `Permissions-Policy`, `security.txt`. Untrusted blobs served under
   `default-src 'none'; sandbox`.
-- **SSRF guard** (`App\Support\OutboundUrl`) on **every** outbound call — geocoding,
-  the ML sidecar, backup destinations, favicon/BIMI, HIBP, 2fa.directory, ntfy /
-  webhooks / SMTP — with link-local/metadata blocking, IP pinning against DNS
-  rebinding, and no redirects.
-- **Rate limiting** across auth, pairing, recipient lookup, geocoding, ML, store
-  writes, blob uploads, backups and public-share unlock; per-principal and per-IP;
-  array/manifest size caps and streaming caps.
-
-Deliberate, user-initiated, SSRF-guarded boundary crossings (never automatic):
-the optional **ML sidecar** (transiently-decrypted photo bytes for faces / CLIP,
-RAII-unlinked in-request) and **geocoding** (grid-snapped lookups). Keep the ML
-sidecar internal and self-host Photon/Nominatim to keep these in-boundary.
+- **Outbound connections** include configured storage, backup destinations
+  and account notifications. Restrict network access and protect service
+  credentials. The server can read configuration needed to run these jobs.
+- **Rate limits** cover authentication, device pairing, recipient lookup,
+  store writes and blob transfers. They cannot limit offline guessing.
 
 ## Residual metadata leakage (honest)
 
-Zero-knowledge hides *content*; some *metadata* is inherent to any blob store and
-is mitigated, not eliminated:
-
-- **Item count ≈ blob count** — visible to the server. Inherent.
-- **Blob sizes** → mitigated by client-side **Padmé** padding.
-- **Upload timing** → mitigated by snapping `created_at` to the hour.
-- **Access pattern** → mitigated by immutable content-addressed caching + uniform
-  404-hiding.
-
-New features are reviewed against a metadata-leakage table (in `CLAUDE.md`) so
-they don't add a new observable.
+- Account names, email addresses, roles, device records, public keys,
+  sharing relationships, permissions and token lifetimes support access control.
+- The server can observe request IP addresses, timing, module names, object
+  identifiers, version changes, ciphertext sizes, quotas and access patterns.
+  Padding and coarse timestamps only reduce some of these signals.
+- Calendar reminders expose event and recurrence identifiers and scheduled
+  times. Mail archive records reveal message counts, sizes, timestamps,
+  folder and read or trash state. Deduplication tags reveal repeat imports.
+- Logs, infrastructure and backups can retain metadata beyond a session.
+  A notification or storage provider can also observe requests to its service.
 
 ## Supply chain & static analysis
 
@@ -1082,15 +988,11 @@ owner approval (`POST /api/v1/auth/pair/collect`), and receive a Sanctum bearer
 token sent as `Authorization: Bearer <token>` on every subsequent request. All
 endpoints are under `/api/v1`.
 
-**Zero-knowledge:** every content payload — `ciphertext`, `sealed_manifest`, blob
-upload bodies, `wrapped_vault_key` (a hybrid envelope), `wrapped_mlkem_secret_key`
-(a sealed seed) — is opaque ciphertext the server stores and returns without
-reading. Module records are read/written via `GET/PUT /store/{module}`; the files
-index via `GET/PUT /files/store`; gallery via `GET/PUT /gallery/store`. There is
-**no per-record endpoint** (that would break zero-knowledge).
+Use `GET` and `PUT` on `/store/{module}`, `/files/store` and `/gallery/store`
+for sealed stores. Encrypt content locally before sending it. Retired
+endpoints can return HTTP 410. Never retry by sending plaintext elsewhere.
 
-See [`openapi.yaml`](openapi.yaml) for the complete machine-readable reference
-(OpenAPI 3.1, 120 operations, verified 1:1 against the route table).
+See [the OpenAPI 3.1 reference](openapi.yaml) for supported operations.
 
 ---
 

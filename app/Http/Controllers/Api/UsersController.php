@@ -15,7 +15,6 @@ use App\Models\Group;
 use App\Models\InviteLink;
 use App\Models\User;
 use App\Notifications\InviteLinkNotification;
-use App\Support\BlobStore;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,7 +23,6 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Admin user management over the API (Sanctum device token + manage-global-settings).
@@ -200,24 +198,6 @@ class UsersController extends Controller
         ])->save();
 
         return response()->json(['message' => '2fa_reset']);
-    }
-
-    /**
-     * Stream a user's avatar (admin-gated by the route group); 404 if none stored.
-     *
-     * GET /api/v1/users/{user}/avatar
-     */
-    public function avatar(Request $request, User $user): StreamedResponse
-    {
-        $path = $user->avatar;
-        $disk = BlobStore::disk();
-        abort_if(! is_string($path) || $path === '' || ! $disk->exists($path), 404);
-
-        return $disk->response($path, 'avatar', [
-            'Cache-Control' => 'private, max-age=86400',
-            'X-Content-Type-Options' => 'nosniff',
-            'Content-Security-Policy' => "default-src 'none'; sandbox",
-        ], 'inline');
     }
 
     /**

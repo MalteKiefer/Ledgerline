@@ -8,9 +8,6 @@
         reconcileUrl: '{{ url('/files/blobs/reconcile') }}',
         uploadUrl: '{{ url('/files/upload') }}',
         rawBase: '{{ url('/files/raw') }}',
-        analyzeUrl: '{{ url('/gallery/analyze') }}',
-        embedTextUrl: '{{ url('/gallery/embed-text') }}',
-        semanticEnabled: {{ config('gallery.files_semantic') ? 'true' : 'false' }},
         blobBase: '{{ url('/files/blob') }}',
         chunkInitUrl: '{{ url('/files/upload/init') }}',
         chunkPartUrl: '{{ url('/files/upload/part') }}',
@@ -24,7 +21,6 @@
         folderLabel: @js(__('files.folder')),
         filetypeLabels: @js(collect(trans('filetype'))->all()),
         uploadUnreadable: @js(__('files.upload_unreadable')),
-        paperlessDecryptWarn: @js(__('files.paperless_decrypt_warn')),
         types: @js($typeLabels),
         stale: @js(__('files.vault_stale')),
         saveFailed: @js(__('files.save_failed')),
@@ -440,7 +436,6 @@
                     <h3 class="truncate text-base font-semibold text-gray-900 dark:text-gray-100" x-text="viewer.row?.name"></h3>
                     <div class="flex shrink-0 items-center gap-3">
                         <span x-show="viewerHasGallery" x-cloak class="text-xs tabular-nums text-gray-400 dark:text-gray-500" x-text="`${viewerIndex + 1} / ${viewerImages.length}`"></span>
-                        <x-icon-button name="share" x-show="viewer.kind === 'pdf' && $store.paperless.configured" @click="openPaperless(viewer.row)" title="{{ __('paperless.send_to_paperless') }}" aria-label="{{ __('paperless.send_to_paperless') }}" />
                         <x-icon-button name="arrow-down-tray" @click="download(viewer.row)" title="{{ __('files.download') }}" aria-label="{{ __('files.download') }}" />
                         <x-icon-button name="x-mark" @click="closeViewer()" title="{{ __('common.close') }}" aria-label="{{ __('common.close') }}" />
                     </div>
@@ -729,7 +724,6 @@
         </div>
     </template>
 
-    @include('_paperless_modal')
 
     @include('files._shared_dialogs')
   </div>

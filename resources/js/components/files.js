@@ -1,3 +1,4 @@
+import { shareKeys, sealLabel } from '../shared/share-password';
 // Files module (nestable ZK file browser). Extracted from app.js.
 import { apiRequest, jsonHeaders, postForm, getJson } from '../shared/api';
 import { jsonClone } from '../shared/clone';
@@ -9,16 +10,14 @@ import { parseTags, addTags, removeTagFrom, popTag } from '../shared/tag-chips';
 import { padBlob, padmeSize } from '../shared/padme';
 import { saveBlobAs, formatDate } from '../shared/dom';
 import { fileCategory, CATEGORY_ICON, categoryTint, fileTypeLabel, FOLDER_TINT, formatBytes } from '../shared/file-categories';
-import { normVec as _normVec, dotVec as _dotVec } from '../shared/vector-math';
 import { extractDocText } from '../shared/doc-text';
 import { loadCodeMirror, cmModule } from '../shared/lazy-loaders';
 
 // Heroicon path for the folder chip glyph (24-outline folder).
 const FOLDER_ICON_PATH = 'M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z';
 
-// Files-only module state (fulltext + CLIP-embedding search caches + reconcile dedupe).
+// Files-only module state (fulltext search cache + reconcile dedupe).
 const fileText = {};
-const fileEmb = {};
 let _filesReconAt = 0;
 
 export default (config = {}, labels = {}) => ({
@@ -36,7 +35,6 @@ export default (config = {}, labels = {}) => ({
     query: '',
     _q: '',            // debounced search term the row filter actually uses
     _searchTimer: null,
-    _semanticHits: null, // Set of image-file ids matching the query via CLIP, or null
     sortDir: 'asc',
     sortKey: 'name', // name | size | date
     layout: (typeof localStorage !== 'undefined' && localStorage.getItem('ll-files-layout')) || 'list', // list | grid
@@ -112,7 +110,6 @@ export default (config = {}, labels = {}) => ({
     languageOptions: [], // populated when the editor (CodeMirror) is loaded on first open
 
     async init() {
-        window.addEventListener('paperless-sent', (e) => this.onPaperlessSent(e.detail));
         this.initDropzone();
         // Switching view clears any selection, so a stale pick doesn't keep the
         // bulk bar / select-all checkbox active.
@@ -666,7 +663,6 @@ export default (config = {}, labels = {}) => ({
     _shareBody(sealed, refs) {
         const body = { kind: this.share.kind, sealed_manifest: sealed, blob_refs: refs, allow_download: true };
         if (this.share.expiresAt) body.expires_at = new Date(this.share.expiresAt).toISOString();
-        if (this.share.password.trim()) body.password = this.share.password.trim();
         return body;
     },
     async createShare() {
@@ -674,12 +670,13 @@ export default (config = {}, labels = {}) => ({
         this.share.busy = true; this.share.error = '';
         try {
             const sk = await window.ShareCrypto.newKey();
-            const { sealed, refs } = await this._buildShareManifest(sk);
+            const keys = await shareKeys(sk, this.share.password.trim());
+            const { sealed, refs } = await this._buildShareManifest(keys.protectedKey || keys.sk);
             if (! refs.length) { this.share.error = labels.shareEmpty || 'empty'; this.share.busy = false; return; }
-            const { token, version } = await postForm(config.fileSharesUrl, this._shareBody(sealed, refs));
+            const { token, version } = await postForm(config.fileSharesUrl, this._shareBody(sealLabel(sealed, keys), refs));
             const src = this._shareSrc();
-            if (src) src.share = { token, sk, kind: this.share.kind, hasPassword: ! ! this.share.password.trim(), expiresAt: this.share.expiresAt || null, created: new Date().toISOString(), version: version ?? 0 };
-            this.share.hasPassword = ! ! this.share.password.trim();
+            if (src) src.share = { token, ...keys, kind: this.share.kind, expiresAt: this.share.expiresAt || null, created: new Date().toISOString(), version: version ?? 0 };
+            this.share.hasPassword = keys.hasPassword;
             this.share.password = '';
             this.share.link = this._shareLink(token, sk);
             this.persist();
@@ -690,16 +687,18 @@ export default (config = {}, labels = {}) => ({
         if (! src?.share || this.share.busy) return;
         this.share.busy = true; this.share.error = '';
         try {
-            const { sealed, refs } = await this._buildShareManifest(src.share.sk);
-            const body = this._shareBody(sealed, refs);
-            if (! this.share.password.trim() && ! src.share.hasPassword) body.clear_password = true;
+            const keys = await shareKeys(src.share.sk, this.share.password.trim(), src.share);
+            const { sealed, refs } = await this._buildShareManifest(keys.protectedKey || keys.sk);
+            const body = this._shareBody(sealLabel(sealed, keys), refs);
+            if (src.share.hasPassword && ! src.share.protectedKey) body.clear_password = true;
             // Optimistic concurrency: 409 (→ error) rather than clobber a concurrent
             // edit from another device. Older shares have no version → blind path.
             if (src.share.version != null) body.expected_version = src.share.version;
             const upd = await postForm(`${config.fileSharesUrl}/${src.share.token}`, body, 'PUT');
             if (upd && upd.version != null) src.share.version = upd.version;
             src.share.expiresAt = this.share.expiresAt || null;
-            if (this.share.password.trim()) { src.share.hasPassword = true; this.share.hasPassword = true; } else if (body.clear_password) { src.share.hasPassword = false; this.share.hasPassword = false; }
+            Object.assign(src.share, keys);
+            this.share.hasPassword = keys.hasPassword;
             this.share.password = '';
             this.persist();
         } catch (e) { this.share.error = labels.shareError || 'error'; } finally { this.share.busy = false; }
@@ -759,7 +758,6 @@ export default (config = {}, labels = {}) => ({
     get rows() {
         const q = (this._q || '').trim(); // debounced + lowercased search term
         void this._contentReady; // re-filter as file content decrypts into the index
-        const sem = this._semanticHits; // CLIP image-file matches for this query
         const tag = this.activeTag;
         const factor = this.sortDir === 'desc' ? -1 : 1;
         const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
@@ -769,7 +767,7 @@ export default (config = {}, labels = {}) => ({
         const cmp = (a, b) => factor * (base(a, b) || byName(a, b));
         // Match the filename OR the extracted file content (lazily decrypted into
         // the module-scoped fileText index; warmed in the background on load).
-        const search = (list) => q === '' ? list : list.filter((x) => x.name.toLowerCase().includes(q) || (fileText[x.id] || '').includes(q) || (sem && sem.has(x.id)));
+        const search = (list) => q === '' ? list : list.filter((x) => x.name.toLowerCase().includes(q) || (fileText[x.id] || '').includes(q));
 
         const activeFiles = this._activeFiles();
         const activeFolders = this._activeFolders();
@@ -804,7 +802,7 @@ export default (config = {}, labels = {}) => ({
                 : list;
             // Match filename OR extracted content (folders have no content, so
             // fileText[id] is '' and they fall back to a name match).
-            if (q !== '') scoped = scoped.filter((x) => x.name.toLowerCase().includes(q) || (fileText[x.id] || '').includes(q) || (sem && sem.has(x.id)));
+            if (q !== '') scoped = scoped.filter((x) => x.name.toLowerCase().includes(q) || (fileText[x.id] || '').includes(q));
             if (tag !== '') scoped = scoped.filter((x) => (x.tags ?? []).includes(tag));
             return scoped;
         };
@@ -1696,46 +1694,17 @@ export default (config = {}, labels = {}) => ({
         const id = await this._uploadOne(cipher, {});
         return { ref: id, key: enc.encFileKey };
     },
-    _isImage(f) {
-        return /^image\//.test(f.mime || '') || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tif', 'tiff'].includes(((f.name || '').split('.').pop() || '').toLowerCase());
-    },
-    // CLIP-embed an image file via the gallery vision endpoint (transient
-    // plaintext window, like /gallery/process). Returns the raw vector or null.
-    async _embedImage(bytes, f) {
-        if (! config.semanticEnabled || ! config.analyzeUrl) return null; // opt-out: keeps Files fully in-browser
-        try {
-            const fd = new FormData();
-            fd.append('_token', config.token);
-            fd.append('file', new File([bytes], f.name || 'image', { type: f.mime || 'image/jpeg' }));
-            const res = await fetch(config.analyzeUrl, { method: 'POST', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: fd });
-            if (! res.ok) return null;
-            const d = await res.json();
-            return Array.isArray(d.embedding) ? d.embedding : null;
-        } catch (e) { return null; }
-    },
-    async _storeEmbedding(embedding) {
-        const bytes = new TextEncoder().encode(JSON.stringify(embedding));
-        const enc = await window.Vault.encryptFile(new File([bytes], 'emb.json', { type: 'application/json' }));
-        const cipher = new File([await padBlob(enc.blob)], 'blob.enc', { type: 'application/octet-stream' });
-        const id = await this._uploadOne(cipher, {});
-        return { ref: id, key: enc.encFileKey };
-    },
     async _extractInto(f) {
         const buf = await fetchDecrypt(config.rawBase, f.blob, f.encFileKey);
         const bytes = new Uint8Array(buf);
         let indexed = false;
         const text = await this._extractText(bytes, f.mime, f.name);
         if (text && text.trim()) { const s = await this._storeText(text); f.textRef = s.ref; f.textKey = s.key; fileText[f.id] = text.toLowerCase(); indexed = true; }
-        // Image files also get a CLIP embedding for semantic ("photo of X") search.
-        if (this._isImage(f)) {
-            const emb = await this._embedImage(bytes, f);
-            if (emb) { const e = await this._storeEmbedding(emb); f.embRef = e.ref; f.embKey = e.key; fileEmb[f.id] = _normVec(emb); indexed = true; }
-        }
         if (! indexed) f.textSkip = true; // nothing extractable — don't retry
         return indexed;
     },
     unextractedCount() {
-        return (this.manifest.files || []).filter((f) => ! f.trashed && ! f.textRef && ! f.embRef && ! f.textSkip && this._textCapable(f)).length;
+        return (this.manifest.files || []).filter((f) => ! f.trashed && ! f.textRef && ! f.textSkip && this._textCapable(f)).length;
     },
     // Index / OCR ONE file on demand (e.g. "scan this PDF"). Forces a redo even if
     // it was skipped before (so a scan that had no text layer gets OCR'd now).
@@ -1757,7 +1726,7 @@ export default (config = {}, labels = {}) => ({
     // Backfill: index every capable file not done yet.
     async extractAllText() {
         if (this._extracting || this.state !== 'ready') return;
-        const todo = (this.manifest.files || []).filter((f) => ! f.trashed && ! f.textRef && ! f.embRef && ! f.textSkip && this._textCapable(f));
+        const todo = (this.manifest.files || []).filter((f) => ! f.trashed && ! f.textRef && ! f.textSkip && this._textCapable(f));
         if (! todo.length) { window.llToast?.(labels.extractNone || 'Nothing to index.'); return; }
         if (! await this.$store.confirm.ask((labels.extractConfirm || 'Index :n files for content search?').replace(':n', todo.length))) return;
         this._extracting = true; this.extractProgress = { done: 0, total: todo.length };
@@ -1799,26 +1768,8 @@ export default (config = {}, labels = {}) => ({
         clearTimeout(this._searchTimer);
         this._searchTimer = setTimeout(() => {
             this._q = this.query.trim().toLowerCase();
-            if (this._q) { this._ensureContentIndex(); this._semanticSearch(this._q); }
-            else this._semanticHits = null;
+            if (this._q) this._ensureContentIndex();
         }, 250);
-    },
-    // Semantic image-file search: embed the query in CLIP space and cosine it
-    // against the (warmed) image-file embeddings, so "a photo of a passport"
-    // finds the scan even when the filename/text don't contain the words.
-    async _semanticSearch(q) {
-        try {
-            if (! config.semanticEnabled) return; // server-assisted; disabled → no query egress
-            if (! Object.keys(fileEmb).length) return; // nothing embedded yet
-            const res = await fetch(config.embedTextUrl, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ q }) });
-            if (! res.ok) return;
-            const qv = (await res.json()).embedding;
-            if (! Array.isArray(qv)) return;
-            const qn = _normVec(qv);
-            const hits = new Set();
-            for (const id in fileEmb) { if (_dotVec(qn, fileEmb[id]) > 0.22) hits.add(id); }
-            if (this._q === q) { this._semanticHits = hits; this._contentReady++; } // ignore stale
-        } catch (e) { /* ignore */ }
     },
     async _ensureContentIndex() {
         if (this._warming || this._contentWarmed) return;
@@ -1831,11 +1782,7 @@ export default (config = {}, labels = {}) => ({
                     try { const buf = await fetchDecrypt(config.rawBase, f.textRef, f.textKey); fileText[f.id] = new TextDecoder().decode(buf).toLowerCase(); }
                     catch (e) { /* skip */ }
                 }
-                if (f.embRef && fileEmb[f.id] == null) {
-                    try { const buf = await fetchDecrypt(config.rawBase, f.embRef, f.embKey); fileEmb[f.id] = _normVec(JSON.parse(new TextDecoder().decode(buf))); }
-                    catch (e) { /* skip */ }
-                }
-                if ((f.textRef || f.embRef) && ++n % 10 === 0) { this._contentReady++; await new Promise((r) => setTimeout(r, 150)); }
+                if (f.textRef && ++n % 10 === 0) { this._contentReady++; await new Promise((r) => setTimeout(r, 150)); }
             }
             this._contentWarmed = true;
             this._contentReady++;
@@ -2145,42 +2092,6 @@ export default (config = {}, labels = {}) => ({
     },
     sortArrow(key) {
         return this.sortKey === key ? (this.sortDir === 'asc' ? '↑' : '↓') : '';
-    },
-
-    // Open the Paperless modal immediately, then decrypt the PDF in the
-    // background so the dialog never blocks. allowDelete lets the modal offer
-    // to remove the stored file after upload.
-    async openPaperless(row) {
-        // Sending to Paperless takes the file OUT of the zero-knowledge vault: it
-        // is decrypted in the browser and uploaded as plaintext to Paperless.
-        // Warn before it leaves the encrypted store.
-        if (! await this.$store.confirm.ask(labels.paperlessDecryptWarn || '')) return;
-        const store = Alpine.store('paperless');
-        store.begin(row.name, {}, {
-            allowDelete: true,
-            context: { source: 'files', rowId: row.id, blob: row.blob },
-        });
-        try {
-            const plain = await this.fetchPlain(row);
-            store.setFile(new Blob([plain], { type: 'application/pdf' }));
-        } catch (e) {
-            store.fail(labels.downloadFailed);
-        }
-    },
-
-    // After a file-browser upload the user may choose to delete the original;
-    // remove it from the manifest and drop its blob (best effort).
-    onPaperlessSent(detail) {
-        const ctx = detail?.context;
-        if (! detail?.deleteAfter || ctx?.source !== 'files') return;
-        const row = this.manifest.files.find((x) => x.id === ctx.rowId);
-        if (! row) return;
-        // If the deleted file is the one open in the viewer, close it.
-        if (this.viewer.open && this.viewer.row?.id === row.id) this.closeViewer();
-        const blobs = [row.blob, ...(row.versions ?? []).map((v) => v.blob)];
-        this._spliceWhere(this.manifest.files, (x) => x.id === ctx.rowId);
-        this.persist();
-        this._freeBlobs(blobs);
     },
 
     /* ---- Preview & editor (all in the browser, nothing readable leaves it) ---- */
@@ -2641,7 +2552,7 @@ export default (config = {}, labels = {}) => ({
             if (! res.ok) { d.notice = labels.saveFailed || ''; return; }
             const data = await res.json();
             // Verify server fingerprint matches client-computed one.
-            const computed = await VaultShareCrypto.fingerprint(data.public_key);
+            const computed = await VaultShareCrypto.fingerprint(data.public_key, data.mlkem_public_key);
             if (computed !== data.fingerprint) {
                 d.notice = (labels.fingerprintChangedWarn || '') + ' (server/client mismatch)';
                 return;
@@ -2674,7 +2585,12 @@ export default (config = {}, labels = {}) => ({
             store.knownFingerprints = store.knownFingerprints || {};
             store.knownFingerprints[d.resolved.user_id] = d.resolved.fingerprint;
             // Persist the updated sharing store so the fingerprint is durably stored.
-            window.LLModuleStore.sharing.touch();
+            if (!await window.LLModuleStore.sharing.flush()) {
+                window.LLModuleStore.sharing.reset();
+                d.notice = labels.saveFailed || '';
+                d.resolved = null;
+                return;
+            }
         }
         d.sharing = true; d.notice = '';
         try {
@@ -2769,6 +2685,7 @@ export default (config = {}, labels = {}) => ({
                 (m) => m.id !== memberId && m.status === 'active' && m.public_key,
             );
             // Re-wrap the new vault key for each remaining member.
+            await VaultShareCrypto.verifyMembers(remaining);
             const members = await Promise.all(remaining.map(async (m) => ({
                 user_id: m.user_id,
                 wrapped_vault_key: await VaultShareCrypto.wrapVaultKeyFor(newVkB64, m.public_key, m.mlkem_public_key),

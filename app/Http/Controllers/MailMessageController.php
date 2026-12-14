@@ -8,23 +8,7 @@ use App\Models\MailMessage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
-/**
- * Read-only, owner-scoped listing of the archived-message LEDGER — never
- * content. Each row is only what the server itself ever stores: an id, which
- * account/folder it came from, its plaintext byte size, when it was archived,
- * and the sealed per-message key (`sealed_key`, a Store v3 §6.3 PQ-hybrid
- * envelope wrapped to the caller's own identity keys).
- *
- * This is the client's list source for the archive: for each row, the client
- * unwraps `sealed_key` with its identity SECRET keys (hybridUnwrap — the same
- * primitive used for cross-user vault sharing) to recover the per-message
- * symmetric key, then fetches `GET /mail/raw/{id}` (MailBlobController — the
- * message's own `id` doubles as the sealed blob's primary key, see
- * MaildirIngestor::ingestFile, so no extra lookup is needed) and opens it
- * with libsodium secretstream. There is deliberately NO server-decrypt
- * endpoint: the server sealed every message to the user's PUBLIC key and
- * cannot read it back.
- */
+/** Owner scoped listing of sealed messages and their delivery metadata. */
 class MailMessageController extends Controller
 {
     private const MAX_PER_PAGE = 1000;
@@ -51,7 +35,7 @@ class MailMessageController extends Controller
             ->when($wantTrashed, fn ($q) => $q->whereNotNull('trashed_at'), fn ($q) => $q->whereNull('trashed_at'))
             ->when($request->filled('account_id'), fn ($q) => $q->where('account_id', $request->integer('account_id')))
             ->when($request->filled('folder'), fn ($q) => $q->where('folder', $request->string('folder')->value()))
-            ->orderByDesc('created_at');
+            ->orderByDesc('created_at')->orderByDesc('id');
 
         $paginator = $query->paginate($perPage);
 

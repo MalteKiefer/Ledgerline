@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 return [
     'title' => 'Mail',
-    'subheading' => 'Empfange und archiviere Mail zero-knowledge — hier lesen, filtern und durchsuchen.',
+    'subheading' => 'Lies, filtere und durchsuche lokal verschlüsselte Nachrichten.',
+    'import_eml' => 'EML importieren',
+    'export_eml' => 'EML herunterladen',
+    'import_hint' => 'Bis zu 32 MiB pro Nachricht. Nur verschlüsselte Nachrichten werden hochgeladen.',
+    'import_summary' => ':added importiert, :duplicates Duplikate, :failed übersprungen oder fehlgeschlagen.',
 
     // List
     'loading' => 'Konten werden geladen…',

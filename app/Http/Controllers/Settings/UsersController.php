@@ -12,7 +12,6 @@ use App\Models\FileBlob;
 use App\Models\GalleryBlob;
 use App\Models\Group;
 use App\Models\User;
-use App\Support\BlobStore;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,7 +19,6 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Admin user management (workspace-wide, gated by manage-global-settings): list,
@@ -141,20 +139,6 @@ class UsersController extends Controller
         ])->save();
 
         return $this->savedSettings('users', 'settings.users', 'settings.users_2fa_reset_done');
-    }
-
-    /** Stream a user's avatar for the admin list (admin-gated by the route group). */
-    public function avatar(Request $request, User $user): StreamedResponse
-    {
-        $path = $user->avatar;
-        $disk = BlobStore::disk();
-        abort_if(! is_string($path) || $path === '' || ! $disk->exists($path), 404);
-
-        return $disk->response($path, 'avatar', [
-            'Cache-Control' => 'private, max-age=86400',
-            'X-Content-Type-Options' => 'nosniff',
-            'Content-Security-Policy' => "default-src 'none'; sandbox",
-        ], 'inline');
     }
 
     public function registration(Request $request): RedirectResponse

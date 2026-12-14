@@ -74,13 +74,10 @@
                 @php $use = $usage[$u->id] ?? ['used' => 0, 'quota' => null]; @endphp
                 <div class="ll-card">
                     <div class="flex items-center gap-3">
-                        @if ($u->avatar)
-                            <img src="{{ route('settings.users.avatar', $u) }}" alt="" class="h-9 w-9 shrink-0 rounded-xl object-cover">
-                        @else
-                            <span class="ll-chip flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style="background:{{ $u->role === 'admin' ? '#7066f5' : '#6b7280' }}">
+                        <span class="ll-chip flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style="background:{{ $u->role === 'admin' ? '#7066f5' : '#6b7280' }}">
                                 <x-icon name="user" class="h-4 w-4 text-white" />
                             </span>
-                        @endif
+
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-gray-100">
                                 <span class="truncate">{{ $u->name }}</span>

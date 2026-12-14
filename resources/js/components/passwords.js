@@ -1,3 +1,4 @@
+import { scanBreachList } from '../shared/breach-list';
 // Password manager (ZK). Extracted from app.js.
 import { zkModule } from '../shared/zk-module';
 import { jsonClone } from '../shared/clone';
@@ -9,32 +10,6 @@ import { apiRequest, jsonHeaders, getJson, postForm } from '../shared/api';
 import { estimateStrength } from '../shared/strength';
 import { buildBitwardenJson, buildCsv, encryptExport } from '../shared/vault-export';
 import { saveBlobAs } from '../shared/dom';
-
-// One-time dual-read migration of the PERSONAL vault from the old single-blob module
-// store (/store/passwords) to the sharded LLPasswordsStore. Runs only while the
-// sharded store is empty; moves secrets + secretFolders, flushes, then clears the old
-// monolith so a later delete-all can't re-import. Shared vaults are unaffected (they
-// live in SharedVaultStore). Best-effort — a failure leaves the data in the old store.
-async function migratePasswordsFromMonolith(ms) {
-    if ((ms.data.secrets?.length ?? 0) > 0 || (ms.data.secretFolders?.length ?? 0) > 0) return;
-    let d = null;
-    try {
-        d = await fetch('/store/passwords', { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } }).then((r) => r.json());
-    } catch (e) { return; }
-    if (! d || ! d.ciphertext) return;
-    let old = null;
-    try { old = window.Vault.openManifest(d.ciphertext); } catch (e) { return; }
-    const secrets = Array.isArray(old.secrets) ? old.secrets : [];
-    const folders = Array.isArray(old.secretFolders) ? old.secretFolders : [];
-    if (secrets.length === 0 && folders.length === 0) return;
-    ms.data.secrets.push(...secrets);
-    ms.data.secretFolders.push(...folders);
-    await ms.flush();
-    try {
-        const empty = window.Vault.sealManifest({ v: 3, secrets: [], secretFolders: [], pwVaultMigrated: true });
-        await fetch('/store/passwords', { method: 'PUT', headers: jsonHeaders(), body: JSON.stringify({ ciphertext: empty, version: d.version ?? 0 }) });
-    } catch (e) { /* the length guard still prevents re-import this session */ }
-}
 
 // Base set of secret field keys. versionDiff extends this with the extra
 // opaque-array fields so adding a new base secret can't silently leak in diffs.
@@ -58,7 +33,7 @@ export const TYPES = {
 };
 
 export default (config = {}, labels = {}) => ({
-    ...zkModule({ store: 'passwords', instance: () => window.LLPasswordsStore, afterLoad: (self, ms) => { migratePasswordsFromMonolith(ms); ms._afterRebase = () => { if (self.current && ! self.current.vaultId && self.current.id) { const live = (self.items || []).find((i) => i.id === self.current.id); if (live) self.current = live; } }; }, map: { secrets: 'items', secretFolders: 'folders' }, onLock: (self) => { self.current = null; self.draft = null; self.view = 'list'; self._sharedKeys = {}; self.sharedItems = {}; self.sharedVaults = []; self._sharedVersion = {}; self._sharedBase = {}; if (self._strengthTimer) { clearTimeout(self._strengthTimer); self._strengthTimer = null; } } }),
+    ...zkModule({ store: 'passwords', instance: () => window.LLPasswordsStore, afterLoad: (self, ms) => { ms._afterRebase = () => { if (self.current && ! self.current.vaultId && self.current.id) { const live = (self.items || []).find((i) => i.id === self.current.id); if (live) self.current = live; } }; }, map: { secrets: 'items', secretFolders: 'folders' }, onLock: (self) => { self.breachMap = {}; self.current = null; self.draft = null; self.view = 'list'; self._sharedKeys = {}; self.sharedItems = {}; self.sharedVaults = []; self._sharedVersion = {}; self._sharedBase = {}; if (self._strengthTimer) { clearTimeout(self._strengthTimer); self._strengthTimer = null; } } }),
 
     items: [],
     folders: [],
@@ -108,12 +83,12 @@ export default (config = {}, labels = {}) => ({
 
     async init() {
         await this._initZk();
-        this._migrateVaults();
+        this._ensureDefaultVault();
         this._totpTimer = setInterval(() => this._tickTotp(), 1000);
         this._tickTotp();
         this._autoSelect();
         // Keep the first matching entry selected as the state/filters change.
-        this.$watch('state', (s) => { if (s === 'ready') { this._migrateVaults(); this._autoSelect(); this._loadSharedVaults(); this._maybeOpenReset(); } });
+        this.$watch('state', (s) => { if (s === 'ready') { this._ensureDefaultVault(); this._autoSelect(); this._loadSharedVaults(); this._maybeOpenReset(); } });
         // Trusted-device auto-unlock: _initZk() may already have set state to
         // 'ready' BEFORE the watcher above was registered, so the watch never
         // fires and shared vaults would never load (shown right after create via
@@ -189,33 +164,11 @@ export default (config = {}, labels = {}) => ({
             .sort((a, b) => ((b.favorite ? 1 : 0) - (a.favorite ? 1 : 0)) || (a.title || '').localeCompare(b.title || ''));
     },
 
-    /* ---- Vaults (formerly folders) ----
-       One-time migration to the vault model: collapse everything into a single
-       "Privat" vault and drop the old folders. Vaults carry a `role` so vault
-       sharing (read / edit / manage) can be layered on later. Runs once, gated
-       by a durable flag in the sealed manifest. */
-    _migrateVaults() {
-        if (this.state !== 'ready' || ! window.LLPasswordsStore.data) return;
-        const store = window.LLPasswordsStore.data;
-        // Every vault gets a role (owner = manage) so the UI can gate actions.
-        for (const v of this.folders) if (! v.role) v.role = 'manage';
-        // No orphaned items: heal any personal item without a valid vault (e.g. one
-        // created before the "no vault" option was removed) into the first vault.
-        if (this.folders.length) {
-            const first = this.folders[0].id;
-            let healed = false;
-            for (const it of this.items) {
-                if (! it.folder || ! this.folders.some((f) => f.id === it.folder)) { it.folder = first; healed = true; }
-            }
-            if (healed) this._save();
-        }
-        if (store.pwVaultMigrated) return;
+    _ensureDefaultVault() {
+        if (this.state !== 'ready' || this.folders.length) return;
         const id = crypto.randomUUID();
-        const privat = { id, name: 'Privat', role: 'manage' };
-        this.folders.splice(0, this.folders.length, privat); // keep the bound ref
-        for (const it of this.items) it.folder = id;
-        store.pwVaultMigrated = true;
-        this.filterFolder = '';
+        this.folders.push({ id, name: 'Privat', role: 'manage' });
+        for (const it of this.items) if (!it.folder) it.folder = id;
         this._save();
     },
     // The user's role in a vault: 'read' | 'edit' | 'manage'. Owner = manage.
@@ -596,24 +549,23 @@ export default (config = {}, labels = {}) => ({
     // Domain of a login's first URL (for the icon fetch + avatar).
     primaryUrl(x) { const u = (x.fields?.urls || [])[0] || x.fields?.url || ''; return u; },
     _domain(x) { try { const u = this.primaryUrl(x); if (! u) return ''; return new URL(/^https?:\/\//.test(u) ? u : 'https://' + u).hostname; } catch (e) { return ''; } },
-    // Server-proxied favicon/BIMI fetch, cached as a data URI in the sealed item.
-    // Routes the persist through _persist() so shared items go to the correct vault store.
     async _fetchIcon(x) {
-        const domain = this._domain(x); if (! domain) return 'skip';
-        try {
-            const res = await fetch(`${config.iconUrl}?domain=${encodeURIComponent(domain)}`, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
-            if (res.status === 429) return '429';
-            if (! res.ok) return 'skip';
-            const { icon } = await res.json();
-            if (icon && x.icon !== icon) { x.icon = icon; await this._persist(x); }
-            return 'ok';
-        } catch (e) { return 'skip'; }
+        const domain = this._domain(x);
+        if (!domain) return;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = this.avatarColor(x);
+        ctx.fillRect(0, 0, 64, 64);
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 36px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(domain.replace(/^www\./, '')[0].toUpperCase(), 32, 45);
+        const icon = canvas.toDataURL();
+        if (x.icon !== icon) { x.icon = icon; await this._persist(x); }
     },
     _sleep(ms) { return new Promise((r) => setTimeout(r, ms)); },
-    // Usable image src for a login's stored icon. Only data:/http(s) URIs are
-    // rendered as <img>; imported items may carry a bare icon name (e.g. Apple
-    // Passwords' "person.crop.circle") which must never leak into an img src.
-    iconSrc(x) { const v = x && x.icon; return (typeof v === 'string' && /^(data:|https?:)/.test(v)) ? v : ''; },
+    iconSrc(x) { return /^data:image\/(png|jpeg|webp|gif);base64,/i.test(x?.icon) ? x.icon : ''; },
     // Per-type tint for the icon chip (iOS-style, mirrors the settings list chips).
     typeTint(t) {
         return ({
@@ -704,23 +656,21 @@ export default (config = {}, labels = {}) => ({
     },
     get healthCount() { return this.healthProblems.length; },
     async _sha1hex(str) { const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(str)); return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase(); },
-    async checkBreaches() {
-        if (this.breachChecking) return;
+    async checkBreaches(file) {
+        if (!file || this.breachChecking) return;
         this.breachChecking = true;
+        const epoch = this.$store.vault._unlockedAt;
+        const active = () => this.$store.vault.unlocked && epoch === this.$store.vault._unlockedAt;
         try {
-            const pws = [...new Set(this.healthItems.map((x) => this._pw(x)))];
-            for (const pw of pws) {
-                try {
-                    const hex = await this._sha1hex(pw); const prefix = hex.slice(0, 5); const suffix = hex.slice(5);
-                    const res = await fetch(`${config.breachUrl}?prefix=${prefix}`, { headers: { Accept: 'text/plain', 'X-Requested-With': 'XMLHttpRequest' } });
-                    if (! res.ok) { this.breachMap[pw] = 0; continue; }
-                    const text = await res.text();
-                    let count = 0;
-                    for (const line of text.split('\n')) { const idx = line.indexOf(':'); if (idx < 0) continue; if (line.slice(0, idx).trim().toUpperCase() === suffix) { count = parseInt(line.slice(idx + 1), 10) || 1; break; } }
-                    this.breachMap[pw] = count;
-                } catch (e) { /* skip */ }
+            const hashes = new Map();
+            for (const pw of new Set(this.healthItems.map((x) => this._pw(x)))) {
+                if (!active()) return;
+                hashes.set(await this._sha1hex(pw), pw);
             }
-        } finally { this.breachChecking = false; }
+            const matches = await scanBreachList(file, hashes, active);
+            if (active()) this.breachMap = Object.fromEntries([...hashes].map(([hash, pw]) => [pw, matches.get(hash) || 0]));
+        } catch { if (active()) window.llToast(labels.invalidList); }
+        finally { this.breachChecking = false; }
     },
     async toggleFavorite(x) { x.favorite = ! x.favorite; try { await this._persist(x); } catch (e) { window.llToast(labels.saveFailed || ''); } },
     async trash(x) {
@@ -920,8 +870,6 @@ export default (config = {}, labels = {}) => ({
         } finally { this.exportWorking = false; }
     },
 
-    // Re-fetch the site icon for every login (server-proxied; sequential to
-    // respect the endpoint throttle). Updates only entries whose icon changed.
     iconRefreshing: false,
     iconProgress: { done: 0, total: 0 },
     async refreshAllIcons() {
@@ -931,15 +879,8 @@ export default (config = {}, labels = {}) => ({
         this.iconProgress = { done: 0, total: list.length };
         try {
             for (const x of list) {
-                // Retry a rate-limited fetch with backoff; pace the rest so we stay
-                // under the endpoint throttle.
-                for (let tries = 0; ; tries++) {
-                    const r = await this._fetchIcon(x).catch(() => 'skip');
-                    if (r === '429' && tries < 5) { await this._sleep(1500 * (tries + 1)); continue; }
-                    break;
-                }
+                await this._fetchIcon(x);
                 this.iconProgress.done++;
-                await this._sleep(120);
             }
             window.llToast(labels.iconsDone || '');
         } finally { this.iconRefreshing = false; }
@@ -1216,13 +1157,14 @@ export default (config = {}, labels = {}) => ({
             if (! res.ok) { d.notice = labels.saveFailed || ''; return; }
             const data = await res.json();
             // Verify server fingerprint matches client-computed one.
-            const computed = await VaultShareCrypto.fingerprint(data.public_key);
+            const computed = await VaultShareCrypto.fingerprint(data.public_key, data.mlkem_public_key);
             if (computed !== data.fingerprint) {
                 d.notice = (labels.fingerprintChangedWarn || '') + ' (server/client mismatch)';
                 return;
             }
             d.resolved = data; // {user_id, public_key, fingerprint}
             // TOFU check: look up stored fingerprint in the shared sharing manifest.
+            if (!window.LLModuleStore.sharing.loaded) await window.LLModuleStore.sharing.load();
             const store = window.LLModuleStore.sharing.data;
             store.knownFingerprints = store.knownFingerprints || {};
             const stored = store.knownFingerprints[data.user_id];
@@ -1242,10 +1184,16 @@ export default (config = {}, labels = {}) => ({
         if (! d.resolved || d.fingerprintStatus === 'changed') return;
         if (d.fingerprintStatus === 'new') {
             // Store fingerprint in the shared sharing manifest on confirmation.
+            if (!window.LLModuleStore.sharing.loaded) await window.LLModuleStore.sharing.load();
             const store = window.LLModuleStore.sharing.data;
             store.knownFingerprints = store.knownFingerprints || {};
             store.knownFingerprints[d.resolved.user_id] = d.resolved.fingerprint;
-            window.LLModuleStore.sharing.touch();
+            if (!await window.LLModuleStore.sharing.flush()) {
+                window.LLModuleStore.sharing.reset();
+                d.notice = labels.saveFailed || '';
+                d.resolved = null;
+                return;
+            }
         }
         d.sharing = true; d.notice = '';
         try {
@@ -1475,6 +1423,7 @@ export default (config = {}, labels = {}) => ({
                 (m) => m.id !== memberId && m.status === 'active' && m.public_key,
             );
             // Re-wrap the new vault key for each remaining member.
+            await VaultShareCrypto.verifyMembers(remaining);
             const members = await Promise.all(remaining.map(async (m) => ({
                 user_id: m.user_id,
                 wrapped_vault_key: await VaultShareCrypto.wrapVaultKeyFor(newVkB64, m.public_key, m.mlkem_public_key),

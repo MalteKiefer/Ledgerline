@@ -30,7 +30,7 @@ final class EnsureModule
      *
      * @var array<string, string>
      */
-    private const ALIASES = ['invoices' => 'finance'];
+    private const ALIASES = ['invoices' => 'finance', 'company' => 'finance', 'mailkeys' => 'mail'];
 
     /**
      * @param  Closure(Request): Response  $next

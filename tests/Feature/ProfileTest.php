@@ -36,19 +36,14 @@ class ProfileTest extends TestCase
             ->assertSee('grace@example.com');
     }
 
-    public function test_profile_renders_the_avatar_when_present(): void
+    public function test_profile_uses_the_private_avatar_store_and_never_renders_the_legacy_path(): void
     {
         $user = User::factory()->create(['avatar' => 'avatars/1.png']);
-
-        // The hero and the account editor both display the saved avatar.
-        $this->actingAs($user)
-            ->get(route('profile'))
-            ->assertOk()
-            ->assertSee(route('profile.avatar'));
-        $this->actingAs($user)
-            ->get(route('profile.account'))
-            ->assertOk()
-            ->assertSee('has: true', false)
-            ->assertSee(route('profile.avatar').'?v=');
+        foreach (['profile', 'profile.account'] as $name) {
+            $this->actingAs($user)->get(route($name))->assertOk()
+                ->assertSee('$store.privateAvatar', false)
+                ->assertDontSee('avatars/1.png')
+                ->assertDontSee(route('profile.avatar'));
+        }
     }
 }

@@ -1,12 +1,11 @@
+import { addCoordinateGrid } from '../shared/offline-map';
 // Explore map module (ZK). Tracks, photo↔track couplings and the coupling
 // tolerances live in the sealed `explore` module store (window.LLModuleStore.
 // explore); the server only ever sees ciphertext. Gallery photos are read from
 // the already-decrypted gallery index (window.LLGalleryStore.data.photos) —
 // their sealed EXIF lat/lng place a pin, and photos without GPS are placed by
 // matching their capture time against an imported track (matchPhotoToTracks +
-// interpolatePosition). Leaflet renders raster OpenStreetMap tiles as <img>
-// (allowed by the CSP img-src) — same tile layer the gallery location-picker
-// and viewer mini-map use; no tile relay / tileserver is involved.
+// interpolatePosition). The basemap is a locally rendered coordinate grid.
 //
 // Everything heavy is lazy: Leaflet (loadLeaflet()), uPlot (loadUplot()) and the
 // KMZ unzip (fflate, dynamic import) are only pulled when the view needs them,
@@ -19,7 +18,7 @@ import { loadLeaflet } from '../shared/lazy-loaders';
 import { loadUplot } from '../shared/uplot-loader';
 import { fetchDecryptWorker, thumbLane } from '../shared/blob-io';
 import { padBlob } from '../shared/padme';
-import { buildPlannedTrack, hasElevation, downsampleProfile, normalizeRouteElevation, aggregateSurfaces } from '../shared/explore-detail';
+import { buildPlannedTrack, hasElevation, downsampleProfile } from '../shared/explore-detail';
 import { haversineM } from '../shared/track-parse';
 import { classifySearch } from '../shared/geo-search';
 import { escapeHtml, saveBlobAs, formatDate } from '../shared/dom';
@@ -44,12 +43,10 @@ export default (config = {}, labels = {}) => ({
     trackQuery: '',
     mediaQuery: '',
 
-    // Map search box: place / POI / coordinates / Google-Maps link. Coordinates
-    // and long Google links resolve locally (no egress); a place query hits the
-    // geocoder, a short google link hits /maps/resolve.
+    // Local map search over coordinates, full location links and track names.
     searchQuery: '',
     searching: false,
-    searchResults: [], // geocoder hits [{display,lat,lng}]
+    searchResults: [], // local matches [{display,lat,lng}]
     searchMsg: '',
     _searchMarker: null, // Leaflet marker for the last search hit
 
@@ -60,23 +57,9 @@ export default (config = {}, labels = {}) => ({
     // Tour-planning (hand-drawn route) mode.
     planning: false,
     planPoints: [],       // ordered [lat, lng] waypoints the user clicked (kept raw)
-    autoRoute: false,     // opt-in: snap waypoints to real paths via /maps/route (OFF = straight lines)
-    routing: false,       // an auto-route request is in flight
-    _routedGeometry: null, // snapped [lat,lng] geometry from the router (null = use straight waypoints)
-    // Rich metadata from the last successful auto-route (/maps/route): distance,
-    // duration, elevation profile + ascent/descent, surface breakdown. Null while
-    // straight-line or before the first route lands; cleared on waypoint edit /
-    // auto-route off / plan exit. `_mut` is bumped so the toolbar getters recompute.
-    _routeMeta: null,     // { distanceM, durationS, elevation:[{distM,eleM}]|null, ascentM, descentM, surfaces:[{surface,distM}]|null }
-    _routeSeq: 0,         // monotonic token so a stale route response can't overwrite a newer one
-    _routeTimer: null,    // debounce handle for auto-route on waypoint change
     _planLayer: null,     // Leaflet polyline of the growing route
     _planMarkers: [],     // small vertex markers
     _planClick: null,     // bound map click handler (removed on exit)
-    _planChart: null,     // uPlot instance for the live planning elevation profile
-    _planChartAbort: null,
-    _planElToken: 0,      // monotonic token guarding concurrent plan-chart renders
-
     // Store-bound collections (aliased to the sealed store's own objects so
     // mutations persist through touch()). `_mut` is bumped on every save so
     // store-derived getters recompute (the store data is NOT an Alpine proxy).
@@ -220,12 +203,7 @@ export default (config = {}, labels = {}) => ({
         if (! el.isConnected) return;
         try {
             this._map = L.map(el).setView(this._cam.center || [20, 0], this._cam.zoom ?? 2);
-            // Raster OSM tiles as <img> — same layer as the gallery location
-            // picker; allowed by the CSP img-src, no tile relay.
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                attribution: '© OpenStreetMap contributors',
-                maxZoom: 19,
-            }).addTo(this._map);
+            addCoordinateGrid(L, this._map);
             // Keep the camera across the view toggle.
             this._map.on('moveend', () => {
                 if (! this._map) return;
@@ -464,9 +442,7 @@ export default (config = {}, labels = {}) => ({
 
     /* ------------------------------------------------------------- Map search */
 
-    // Run the search box: coordinates + long Google-Maps links resolve locally;
-    // a short google link goes to /maps/resolve; anything else is a place/POI
-    // query to the geocoder (results shown in a dropdown).
+    // Coordinates, full map links and local track names only.
     async runSearch() {
         const action = classifySearch(this.searchQuery);
         if (! action) return;
@@ -475,29 +451,15 @@ export default (config = {}, labels = {}) => ({
 
         if (action.kind === 'coords') { this._goToPlace(action.lat, action.lng); return; }
 
-        this.searching = true;
-        try {
-            if (action.kind === 'resolve') {
-                const url = `${config.resolveUrl}?url=${encodeURIComponent(action.url)}`;
-                const res = await fetch(url, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
-                const d = res.ok ? await res.json() : {};
-                if (Number.isFinite(d.lat) && Number.isFinite(d.lng)) this._goToPlace(d.lat, d.lng);
-                else this.searchMsg = labels.searchNotFound || 'Nothing found.';
-                return;
+        if (action.q) {
+            const query = action.q.toLowerCase();
+            for (const track of this.tracks) {
+                if (!track.name?.toLowerCase().includes(query)) continue;
+                const point = track.points?.[0];
+                if (point) this.searchResults.push({ display: track.name, lat: point.lat, lng: point.lng });
             }
-            // Free-text place/POI query → geocoder.
-            const url = `${config.geocodeUrl}?q=${encodeURIComponent(action.q)}`;
-            const res = await fetch(url, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
-            const d = res.ok ? await res.json() : {};
-            const results = Array.isArray(d.results) ? d.results : [];
-            if (! results.length) { this.searchMsg = labels.searchNotFound || 'Nothing found.'; return; }
-            if (results.length === 1) { this.pickSearchResult(results[0]); return; }
-            this.searchResults = results;
-        } catch (e) {
-            this.searchMsg = labels.searchFailed || 'Search failed.';
-        } finally {
-            this.searching = false;
         }
+        if (!this.searchResults.length) this.searchMsg = labels.searchNotFound || 'Nothing found.';
     },
 
     pickSearchResult(r) {
@@ -876,12 +838,6 @@ export default (config = {}, labels = {}) => ({
         this.planning = true;
         this.selectedTrackId = null;
         this.planPoints = [];
-        this._routedGeometry = null;
-        this._routeMeta = null;
-        this.routing = false;
-        this._routeSeq++;            // invalidate any in-flight route from a prior session
-        if (this._routeTimer) { clearTimeout(this._routeTimer); this._routeTimer = null; }
-        this._destroyPlanChart();
         // Clear whatever route/pins were on the map so only the new plan shows.
         this._clearTrackLayers();
         this._clearMarkers();
@@ -893,12 +849,6 @@ export default (config = {}, labels = {}) => ({
     _exitPlan() {
         this.planning = false;
         this.planPoints = [];
-        this._routedGeometry = null;
-        this._routeMeta = null;
-        this.routing = false;
-        this._routeSeq++;            // any late route response is now stale
-        if (this._routeTimer) { clearTimeout(this._routeTimer); this._routeTimer = null; }
-        this._destroyPlanChart();
         if (this._map && this._planClick) { try { this._map.off('click', this._planClick); } catch (e) { /* ignore */ } }
         this._planClick = null;
         if (this._planLayer) { try { this._planLayer.remove(); } catch (e) { /* ignore */ } this._planLayer = null; }
@@ -909,136 +859,24 @@ export default (config = {}, labels = {}) => ({
 
     cancelPlan() { this._exitPlan(); },
 
-    // Toggle the opt-in auto-routing. Turning it ON re-routes the current
-    // waypoints; turning it OFF drops the snapped geometry back to straight
-    // lines. The raw clicked waypoints are always preserved either way.
-    // Reacts to the checkbox @change — x-model has ALREADY flipped `autoRoute`,
-    // so this only runs the side-effect (do NOT toggle again or it cancels out).
-    toggleAutoRoute() {
-        if (! this.autoRoute) {
-            this._routedGeometry = null;
-            this._routeMeta = null;
-            this.routing = false;
-            this._routeSeq++;
-            if (this._routeTimer) { clearTimeout(this._routeTimer); this._routeTimer = null; }
-            this._destroyPlanChart();
-            this._drawPlan();
-            return;
-        }
-        this._scheduleRoute();
-    },
-
     _addWaypoint(lat, lng) {
         this.planPoints.push([lat, lng]);
         // A new waypoint invalidates any previously snapped geometry + its rich
         // metadata until the re-route lands, so the preview/stats never show a
         // route for stale points.
-        this._routedGeometry = null;
-        this._routeMeta = null;
-        this._destroyPlanChart();
         this._drawPlan();
-        this._scheduleRoute();
     },
 
     undoWaypoint() {
         this.planPoints.pop();
-        this._routedGeometry = null;
-        this._routeMeta = null;
-        this._destroyPlanChart();
         this._drawPlan();
-        this._scheduleRoute();
     },
 
-    // Debounce an auto-route request (only when auto-route is on and there are
-    // at least two waypoints). Straight-line mode never calls the server.
-    _scheduleRoute() {
-        if (this._routeTimer) { clearTimeout(this._routeTimer); this._routeTimer = null; }
-        if (! this.autoRoute || this.planPoints.length < 2) return;
-        // Honour a rate-limit cooldown: while set, keep the straight-line preview
-        // and don't hammer the proxy/upstream (a 429 set this).
-        if (this._routeCooldownUntil && Date.now() < this._routeCooldownUntil) return;
-        this._routeTimer = setTimeout(() => { this._routeTimer = null; this._requestRoute(); }, 700);
-    },
-
-    // Ask the server-side proxy (/maps/route) to snap the current waypoints onto
-    // real paths. On success the snapped geometry becomes the preview + saved
-    // track; on failure/null we fall back to the straight-line waypoints and
-    // surface a subtle notice — the user's waypoints are never lost.
-    async _requestRoute() {
-        if (! this.autoRoute || this.planPoints.length < 2) return;
-        // Server caps a route at 100 waypoints — beyond that keep straight lines
-        // (don't fire a request that would 422) and tell the user.
-        if (this.planPoints.length > 100) {
-            this._routedGeometry = null;
-            this._routeMeta = null;
-            this._destroyPlanChart();
-            window.llToast?.(labels.routeTooMany || labels.routeFallback || '');
-            this._drawPlan();
-            return;
-        }
-        const seq = ++this._routeSeq;
-        const points = this.planPoints
-            .map(([lat, lng]) => `${lat.toFixed(6)},${lng.toFixed(6)}`)
-            .join(';');
-        this.routing = true;
-        let geometry = null;
-        let meta = null;
-        let rateLimited = false;
-        try {
-            const res = await fetch(`${config.routeUrl}?points=${encodeURIComponent(points)}`, {
-                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-            });
-            if (res.ok) {
-                const d = await res.json();
-                if (Array.isArray(d.geometry) && d.geometry.length >= 2) {
-                    geometry = d.geometry;
-                    // Capture the rich route metadata (distance/duration always present;
-                    // elevation/surfaces only when a GraphHopper backend is configured).
-                    const elevation = normalizeRouteElevation(d.elevation);
-                    const surfaces = aggregateSurfaces(d.surfaces);
-                    meta = {
-                        distanceM: Number.isFinite(Number(d.distanceM)) ? Number(d.distanceM) : null,
-                        durationS: Number.isFinite(Number(d.durationS)) ? Number(d.durationS) : null,
-                        elevation: elevation.length ? elevation : null,
-                        ascentM: Number.isFinite(Number(d.ascentM)) ? Number(d.ascentM) : null,
-                        descentM: Number.isFinite(Number(d.descentM)) ? Number(d.descentM) : null,
-                        surfaces: surfaces.length ? surfaces : null,
-                    };
-                }
-            } else if (res.status === 429) {
-                // Too many routing calls (our throttle or the upstream). Back off for
-                // Retry-After (default 30s) and keep straight lines until then.
-                rateLimited = true;
-                const ra = parseInt(res.headers.get('Retry-After') || '', 10);
-                this._routeCooldownUntil = Date.now() + (Number.isFinite(ra) && ra > 0 ? ra * 1000 : 30000);
-            }
-        } catch (e) { /* fall back to straight lines below */ }
-        // A newer waypoint edit (or plan exit / auto-route off) superseded us.
-        if (seq !== this._routeSeq || ! this.planning || ! this.autoRoute) return;
-        this.routing = false;
-        this._routedGeometry = geometry;
-        this._routeMeta = meta;
-        if (! geometry) window.llToast?.((rateLimited ? (labels.routeRateLimited || labels.routeFallback) : labels.routeFallback) || '');
-        this._drawPlan();
-        // Draw/update or tear down the live elevation profile for the new route.
-        this.$nextTick(() => this.renderPlanElevation());
-    },
-
-    // The polyline actually shown/saved: the snapped geometry when auto-route
-    // produced one, otherwise the raw clicked waypoints (straight lines).
-    _planLine() {
-        return (this.autoRoute && this._routedGeometry && this._routedGeometry.length >= 2)
-            ? this._routedGeometry
-            : this.planPoints;
-    },
+    _planLine() { return this.planPoints; },
 
     /* ------------------------------------------------- Live planning stats */
 
-    // Total distance of the plan (metres). Prefers the router's reported distance
-    // when an auto-route is in effect; otherwise a haversine sum over the line
-    // actually drawn (snapped geometry or straight-line waypoints).
     get planDistanceM() {
-        if (this._routeMeta && Number.isFinite(this._routeMeta.distanceM)) return this._routeMeta.distanceM;
         const line = this._planLine();
         if (! Array.isArray(line) || line.length < 2) return 0;
         let sum = 0;
@@ -1048,34 +886,6 @@ export default (config = {}, labels = {}) => ({
         return sum;
     },
 
-    // Estimated duration (seconds) from the router, or null in straight-line mode
-    // (we can't estimate travel time without a routing profile).
-    get planDurationS() {
-        return (this._routeMeta && Number.isFinite(this._routeMeta.durationS)) ? this._routeMeta.durationS : null;
-    },
-
-    // Elevation profile of the routed plan ([{distM,eleM}]) or [] when unavailable.
-    get planElevationProfile() {
-        return (this._routeMeta && Array.isArray(this._routeMeta.elevation)) ? this._routeMeta.elevation : [];
-    },
-    get planHasElevation() { return hasElevation(this.planElevationProfile); },
-
-    // Ascent/descent from the routed plan (metres) or null.
-    get planAscentM() { return (this._routeMeta && Number.isFinite(this._routeMeta.ascentM)) ? this._routeMeta.ascentM : null; },
-    get planDescentM() { return (this._routeMeta && Number.isFinite(this._routeMeta.descentM)) ? this._routeMeta.descentM : null; },
-
-    // Compact surface breakdown ([{surface, distM}] sorted desc) or [] when the
-    // router didn't return per-segment surfaces (no GraphHopper backend).
-    get planSurfaces() {
-        return (this._routeMeta && Array.isArray(this._routeMeta.surfaces)) ? this._routeMeta.surfaces : [];
-    },
-
-    // Human label for a routing surface token (falls back to the raw token).
-    surfaceLabel(surface) {
-        const key = String(surface || 'unknown');
-        return (labels.surfaces && labels.surfaces[key]) || key;
-    },
-
     _drawPlan() {
         const L = this._L;
         if (! this._map || ! L) return;
@@ -1083,13 +893,11 @@ export default (config = {}, labels = {}) => ({
         for (const m of this._planMarkers) { try { m.remove(); } catch (e) { /* ignore */ } }
         this._planMarkers = [];
         const line = this._planLine();
-        // Snapped routes render solid; straight-line previews stay dashed.
-        const snapped = this.autoRoute && this._routedGeometry && this._routedGeometry.length >= 2;
         if (line.length >= 2) {
             try {
                 this._planLayer = L.polyline(line, {
                     color: '#7066f5', weight: 4, opacity: 0.9,
-                    ...(snapped ? {} : { dashArray: '6 6' }),
+                    dashArray: '6 6',
                 }).addTo(this._map);
             } catch (e) { /* ignore */ }
         }
@@ -1103,17 +911,8 @@ export default (config = {}, labels = {}) => ({
 
     async savePlan() {
         if (this.planPoints.length < 2) return;
-        // If auto-route is on but the debounce hasn't fired yet, snap now so the
-        // saved track follows real paths (best-effort; falls back on failure).
-        if (this.autoRoute && ! this.routing && ! this._routedGeometry) {
-            if (this._routeTimer) { clearTimeout(this._routeTimer); this._routeTimer = null; }
-            await this._requestRoute();
-        }
         const name = await this.$store.confirm.prompt('', { placeholder: labels.routeName || '', ok: labels.save || '' });
         if (name === null) return; // cancelled
-        // Save the snapped geometry when we have one; otherwise the raw waypoints.
-        // sourceFormat stays 'planned' (no elevation/time) → distance-only stats
-        // over whichever line we saved.
         const track = buildPlannedTrack(
             this._planLine(),
             String(name || '').trim() || labels.plannedRoute || 'Route',
@@ -1121,30 +920,6 @@ export default (config = {}, labels = {}) => ({
             new Date().toISOString(),
         );
         if (! track) return;
-        // Enrich with the router's real elevation profile + surface breakdown when
-        // present (GraphHopper backend). Straight-line / no-elevation plans stay as
-        // buildPlannedTrack left them (distance-only stats, no elevation, no surfaces).
-        if (this._routeMeta) {
-            const profile = Array.isArray(this._routeMeta.elevation) ? this._routeMeta.elevation : [];
-            if (hasElevation(profile)) {
-                track.stats.elevationProfile = profile;
-                let minEle = null;
-                let maxEle = null;
-                for (const pt of profile) {
-                    if (pt.eleM == null || ! Number.isFinite(pt.eleM)) continue;
-                    if (minEle === null || pt.eleM < minEle) minEle = pt.eleM;
-                    if (maxEle === null || pt.eleM > maxEle) maxEle = pt.eleM;
-                }
-                track.stats.minEleM = minEle;
-                track.stats.maxEleM = maxEle;
-                if (Number.isFinite(this._routeMeta.ascentM)) track.stats.ascentM = this._routeMeta.ascentM;
-                if (Number.isFinite(this._routeMeta.descentM)) track.stats.descentM = this._routeMeta.descentM;
-            }
-            if (Number.isFinite(this._routeMeta.durationS)) track.stats.durationTotalS = this._routeMeta.durationS;
-            if (Array.isArray(this._routeMeta.surfaces) && this._routeMeta.surfaces.length) {
-                track.surfaces = this._routeMeta.surfaces;
-            }
-        }
         this.tracks.push(track);
         this._exitPlan();
         this._save();
@@ -1183,65 +958,6 @@ export default (config = {}, labels = {}) => ({
     _destroyChart() {
         if (this._chartAbort) { this._chartAbort.abort(); this._chartAbort = null; }
         if (this._chart) { try { this._chart.destroy(); } catch (e) { /* ignore */ } this._chart = null; }
-    },
-
-    _destroyPlanChart() {
-        this._planElToken++; // supersede any in-flight render awaiting loadUplot()
-        if (this._planChartAbort) { this._planChartAbort.abort(); this._planChartAbort = null; }
-        if (this._planChart) { try { this._planChart.destroy(); } catch (e) { /* ignore */ } this._planChart = null; }
-        const el = this.$refs.planElevation;
-        if (el) el.innerHTML = '';
-    },
-
-    // Render a small live elevation profile of the auto-routed plan (GraphHopper
-    // only). Mirrors renderElevation() but reads _routeMeta.elevation and targets
-    // the planning toolbar's own container so it never collides with the detail
-    // chart. No map-hover coupling — this is a compact preview only.
-    async renderPlanElevation() {
-        this._destroyPlanChart();
-        const el = this.$refs.planElevation;
-        if (! el || ! this.planning) return;
-        const profile = this.planElevationProfile;
-        if (! hasElevation(profile)) return;
-
-        const { xs, ys } = downsampleProfile(profile, 300);
-        if (xs.length < 2) return;
-
-        const token = ++this._planElToken;
-        const UPlot = await loadUplot();
-        if (token !== this._planElToken || ! el.isConnected || ! this.planning) return;
-        el.innerHTML = '';
-        const isDark = document.documentElement.classList.contains('dark');
-        const grid = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
-        const axis = isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.35)';
-        const du = distanceUnit();
-        const eu = elevationUnit();
-        // xs come in km, ys in metres; convert both to the user's units for display.
-        const xu = xs.map((v) => distanceValue(v * 1000, 2));
-        const yu = ys.map((v) => (v == null ? null : elevationValue(v, 1)));
-
-        const opts = {
-            width: el.clientWidth || 320,
-            height: 120,
-            cursor: { drag: { x: false, y: false }, points: { size: 6 } },
-            legend: { show: false },
-            scales: { x: { time: false }, y: {} },
-            axes: [
-                {
-                    stroke: axis, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid, width: 1 }, size: 26,
-                    values: (_u, vals) => vals.map((v) => v.toFixed(1) + ' ' + du),
-                },
-                {
-                    stroke: axis, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid, width: 1 }, size: 44,
-                    values: (_u, vals) => vals.map((v) => Math.round(v) + ' ' + eu),
-                },
-            ],
-            series: [
-                { label: du },
-                { label: labels.elevation || 'Elevation', stroke: '#7066f5', fill: 'rgba(112,102,245,0.15)', width: 2, spanGaps: true },
-            ],
-        };
-        this._planChart = new UPlot(opts, [xu, yu], el);
     },
 
     // True when the selected track has a usable elevation profile.

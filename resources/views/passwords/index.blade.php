@@ -1,8 +1,6 @@
 <x-layouts.app :title="__('passwords.title')">
   <div x-data="passwords({
         clipboardClearSeconds: 20,
-        iconUrl: '{{ url('/passwords/icon') }}',
-        breachUrl: '{{ url('/passwords/breach') }}',
         tfaUrl: '{{ url('/passwords/tfa-directory') }}',
      }, {
         copied: @js(__('passwords.copied')),
@@ -16,6 +14,7 @@
         titleLabel: @js(__('passwords.title_label')),
         customLabel: @js(__('passwords.custom_changed')),
         saveConflict: @js(__('passwords.save_conflict')),
+        invalidList: @js(__('passwords.invalid_list')),
         saveFailed: @js(__('passwords.save_failed')),
         recipientNotFound: @js(__('passwords.recipient_not_found')),
         fingerprintChangedWarn: @js(__('passwords.fingerprint_changed_warn')),
@@ -218,7 +217,8 @@
               </div>
               <div x-show="view === 'health'" x-cloak class="mb-2 flex items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-2">
                 <span class="text-xs text-gray-500 dark:text-gray-400" x-text="healthCount ? (healthCount + ' {{ __('passwords.health_issues') }}') : '{{ __('passwords.health_ok') }}'"></span>
-                <x-button variant="primary" size="sm" @click="checkBreaches()" ::disabled="breachChecking" class="shrink-0" x-text="breachChecking ? '{{ __('passwords.checking') }}' : '{{ __('passwords.check_breaches') }}'" />
+                <input type="file" hidden x-ref="breachList" @change="checkBreaches($event.target.files[0]); $event.target.value = ''">
+                <x-button variant="primary" size="sm" @click="$refs.breachList.click()" ::disabled="breachChecking" class="shrink-0" x-text="breachChecking ? '{{ __('passwords.checking') }}' : '{{ __('passwords.check_breaches') }}'" />
               </div>
               {{-- Trash view header: count + empty-trash --}}
               <div x-show="view === 'trash'" x-cloak class="mb-2 flex items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/60 px-3 py-2">
@@ -491,7 +491,7 @@
                       </div>
                     </div>
                     <p x-show="issuesFor(current) && issuesFor(current).expiring">{{ __('passwords.card_expiring_warn') }}</p>
-                    <button type="button" x-show="issuesFor(current) && issuesFor(current).breach === null" @click="checkBreaches()" :disabled="breachChecking" class="text-xs font-medium underline disabled:opacity-50" x-text="breachChecking ? '{{ __('passwords.checking') }}' : '{{ __('passwords.check_breaches') }}'"></button>
+                    <button type="button" x-show="issuesFor(current) && issuesFor(current).breach === null" @click="$refs.breachList.click()" :disabled="breachChecking" class="text-xs font-medium underline disabled:opacity-50" x-text="breachChecking ? '{{ __('passwords.checking') }}' : '{{ __('passwords.check_breaches') }}'"></button>
                   </div>
                 </x-alert>
 

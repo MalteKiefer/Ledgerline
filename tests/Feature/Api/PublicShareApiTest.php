@@ -17,7 +17,7 @@ use Tests\TestCase;
  * API: stateless public-share consumption  /api/v1/s/{token}/*
  *
  * These routes are PUBLIC (no auth:sanctum, no session) — the only credential
- * is the share token (URL) + an optional password → HMAC grant.
+ * is the URL token. Clients decrypt using the fragment and optional password.
  */
 class PublicShareApiTest extends TestCase
 {
@@ -191,114 +191,16 @@ class PublicShareApiTest extends TestCase
         $this->get("/api/v1/s/{$share->token}/blob/{$ref}")->assertForbidden();
     }
 
-    // ─────────────────────────────────────────── password-protected flow ─
-
-    public function test_unlock_rejects_wrong_password(): void
+    public function test_legacy_password_shares_stay_closed_even_with_a_grant(): void
     {
         $owner = $this->makeUser();
         $share = $this->makeShare($owner, ['password_hash' => Hash::make('correct')]);
-
-        $this->postJson("/api/v1/s/{$share->token}/unlock", ['password' => 'wrong'])
-            ->assertStatus(422)
-            ->assertJson(['ok' => false]);
-    }
-
-    public function test_unlock_issues_grant_for_correct_password(): void
-    {
-        $owner = $this->makeUser();
-        $share = $this->makeShare($owner, ['password_hash' => Hash::make('correct')]);
-
-        $resp = $this->postJson("/api/v1/s/{$share->token}/unlock", ['password' => 'correct']);
-
-        $resp->assertOk()
-            ->assertJson(['ok' => true])
-            ->assertJsonStructure(['grant']);
-
-        $this->assertNotEmpty($resp->json('grant'));
-    }
-
-    public function test_manifest_requires_grant_for_password_protected_share(): void
-    {
-        $owner = $this->makeUser();
-        $share = $this->makeShare($owner, ['password_hash' => Hash::make('x')]);
-
-        // Without grant → 403
-        $this->getJson("/api/v1/s/{$share->token}/manifest")->assertForbidden();
-    }
-
-    public function test_manifest_accepts_valid_grant(): void
-    {
-        $owner = $this->makeUser();
-        $share = $this->makeShare($owner, ['password_hash' => Hash::make('x')]);
-
-        $grant = $this->postJson("/api/v1/s/{$share->token}/unlock", ['password' => 'x'])
-            ->assertOk()
-            ->json('grant');
-
-        $this->getJson("/api/v1/s/{$share->token}/manifest", ['X-Share-Grant' => $grant])
-            ->assertOk()
-            ->assertJsonStructure(['sealed']);
-    }
-
-    public function test_blob_accepts_grant_via_query_param(): void
-    {
-        $owner = $this->makeUser();
-        $share = $this->makeShare($owner, ['password_hash' => Hash::make('x')]);
         $ref = $this->makeGalleryBlob($owner, $share);
+        $url = "/api/v1/s/{$share->token}";
 
-        $grant = $this->postJson("/api/v1/s/{$share->token}/unlock", ['password' => 'x'])
-            ->json('grant');
-
-        $this->get("/api/v1/s/{$share->token}/blob/{$ref}?grant={$grant}")->assertOk();
-    }
-
-    public function test_grant_cannot_be_used_for_different_share(): void
-    {
-        $owner = $this->makeUser();
-        $shareA = $this->makeShare($owner, ['password_hash' => Hash::make('x')]);
-        $shareB = $this->makeShare($owner, ['password_hash' => Hash::make('y')]);
-
-        $grantA = $this->postJson("/api/v1/s/{$shareA->token}/unlock", ['password' => 'x'])
-            ->json('grant');
-
-        // Grant for A must NOT work for B
-        $this->getJson("/api/v1/s/{$shareB->token}/manifest", ['X-Share-Grant' => $grantA])
-            ->assertForbidden();
-    }
-
-    public function test_forged_grant_is_rejected(): void
-    {
-        $owner = $this->makeUser();
-        $share = $this->makeShare($owner, ['password_hash' => Hash::make('x')]);
-
-        $forged = base64_encode(json_encode(['share_id' => $share->id, 'expires' => time() + 3600])).'.invalidsig';
-
-        $this->getJson("/api/v1/s/{$share->token}/manifest", ['X-Share-Grant' => $forged])
-            ->assertForbidden();
-    }
-
-    public function test_unlock_returns_404_for_expired_share(): void
-    {
-        $owner = $this->makeUser();
-        $share = $this->makeShare($owner, [
-            'password_hash' => Hash::make('x'),
-            'expires_at' => now()->subHour(),
-        ]);
-
-        $this->postJson("/api/v1/s/{$share->token}/unlock", ['password' => 'x'])
-            ->assertNotFound();
-    }
-
-    // ──────────────────────────── throttle is wired (smoke, not timing) ──
-
-    public function test_unlock_throttle_header_present(): void
-    {
-        $owner = $this->makeUser();
-        $share = $this->makeShare($owner, ['password_hash' => Hash::make('x')]);
-
-        $resp = $this->postJson("/api/v1/s/{$share->token}/unlock", ['password' => 'x']);
-
-        // X-RateLimit-Limit header confirms the throttle middleware is active
-        $resp->assertHeader('X-RateLimit-Limit');
+        $this->postJson("$url/unlock", ['password' => 'correct'])
+            ->assertGone()->assertJsonMissingPath('grant')->assertHeader('X-RateLimit-Limit');
+        $this->getJson("$url/manifest", ['X-Share-Grant' => 'legacy'])->assertForbidden();
+        $this->get("$url/blob/$ref?grant=legacy")->assertForbidden();
     }
 }

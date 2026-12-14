@@ -69,7 +69,7 @@
         <div class="ll-card" x-data="calendar({
                 default_calendar: @js(__('calendar.default_calendar')),
                 contactsUrl: '{{ route('contacts.index') }}',
-                icsFetchUrl: '{{ route('calendar.ics-fetch') }}',
+                icsError: @js(__('calendar.ics_error')),
                 remindersUrl: '{{ route('calendar.reminders') }}',
                 school_label: @js(__('calendar.school_label')),
              })">

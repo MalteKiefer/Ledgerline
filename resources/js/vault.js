@@ -345,9 +345,23 @@ export const VaultShareCrypto = {
      * Short deterministic fingerprint for TOFU display/verification.
      * Returns 32-character lowercase hex (16 bytes via BLAKE2b).
      */
-    async fingerprint(pubB64) {
+    async fingerprint(pubB64, mlkemB64) {
         await ready();
-        return sodium.to_hex(sodium.crypto_generichash(16, unb64(pubB64)));
+        const ec = unb64(pubB64);
+        const pq = unb64(mlkemB64);
+        if (ec.length !== 32 || pq.length !== 1184) throw new Error('Invalid hybrid identity');
+        return sodium.to_hex(sodium.crypto_generichash(16, new Uint8Array([...ec, ...pq])));
+    },
+
+    async verifyMembers(members) {
+        const own = await Vault.ensureIdentityKeys();
+        const pins = window.LLModuleStore.sharing;
+        if (!pins.loaded) await pins.load();
+        for (const member of members) {
+            if (member.public_key === own.pub && member.mlkem_public_key === own.mlkemEk) continue;
+            const actual = await this.fingerprint(member.public_key, member.mlkem_public_key);
+            if (actual !== pins.data.knownFingerprints[member.user_id]) throw new Error('Unverified recipient');
+        }
     },
 
     /**
@@ -389,6 +403,7 @@ export const Vault = {
     async boot() {
         // Trusted device: a persisted, wrapped key survives a browser restart for
         // the configured window — try it first (IndexedDB, async).
+        if (sessionStorage.getItem('vault.locked')) return;
         if (await this._restoreTrusted()) {
             return;
         }
@@ -419,6 +434,7 @@ export const Vault = {
     // Apply the unlocked key according to the chosen device trust: persist on a
     // trusted device, or session-cache + idle-lock on a public one.
     async _apply(remember) {
+        sessionStorage.removeItem('vault.locked');
         if (remember) {
             this.mode = 'trusted';
             this._clearPublic();
@@ -482,12 +498,16 @@ export const Vault = {
     },
 
     lock() {
+        this.vk?.fill(0);
+        this._idKeys?.sk.fill(0);
+        this._idKeys?.mlkemSeed.fill(0);
         this.vk = null;
         this._idKeys = null;
         this._idKeysPromise = null;
         this.mode = 'trusted';
         this._clearPublic();
-        this._clearTrusted();
+        sessionStorage.setItem('vault.locked', '1');
+        return this._clearTrusted();
     },
 
     // Just fetches the server's public KDF params — no crypto, so it must NOT
@@ -705,6 +725,7 @@ export const Vault = {
     },
 
     async _resolveIdentityKeys() {
+        const ownerKey = this.vk;
         // 2. Try to recover an existing keypair from the server.
         const existing = await fetch('/vaults/keys', {
             headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
@@ -713,13 +734,14 @@ export const Vault = {
             throw new Error('identity key fetch failed');
         }
         const data = await existing.json();
+        if (!ownerKey || this.vk !== ownerKey) throw new Error('Vault locked');
 
         if (data.public_key && data.wrapped_secret_key) {
             // Verify the server-returned public key matches the stored fingerprint.
             // A malicious server substituting a different public_key would cause
             // future unwraps on incoming invites to fail (DoS only, no plaintext
             // exposure), but we detect and reject it here explicitly.
-            const computedFp = await VaultShareCrypto.fingerprint(data.public_key);
+            const computedFp = await VaultShareCrypto.fingerprint(data.public_key, data.mlkem_public_key);
             if (computedFp !== data.fingerprint) {
                 throw new Error('identity key fingerprint mismatch');
             }
@@ -732,6 +754,13 @@ export const Vault = {
             const sk = open(wrapped.c, wrapped.n, this.vk);
             const wrappedMl = JSON.parse(data.wrapped_mlkem_secret_key);
             const mlkemSeed = open(wrappedMl.c, wrappedMl.n, this.vk);
+            const { publicKeyFromSeed } = await import('./shared/pq-kem.js');
+            if (b64(sodium.crypto_scalarmult_base(sk)) !== data.public_key ||
+                await publicKeyFromSeed(mlkemSeed) !== data.mlkem_public_key || this.vk !== ownerKey) {
+                sodium.memzero(sk);
+                sodium.memzero(mlkemSeed);
+                throw new Error('Identity does not match wrapped secret keys');
+            }
             this._idKeys = { pub: data.public_key, sk, mlkemEk: data.mlkem_public_key, mlkemSeed };
             return this._idKeys;
         }
@@ -750,7 +779,7 @@ export const Vault = {
         const wrapped = seal(kp.privateKey, this.vk);
         const wrappedMl = seal(mlkemSeed, this.vk);
         const pub = b64(kp.publicKey);
-        const fingerprint = await VaultShareCrypto.fingerprint(pub);
+        const fingerprint = await VaultShareCrypto.fingerprint(pub, mlkemEk);
 
         const res = await fetch('/vaults/keys', {
             method: 'PUT',
@@ -773,6 +802,7 @@ export const Vault = {
             throw new Error('identity key publish failed');
         }
 
+        if (this.vk !== ownerKey) throw new Error('Vault locked');
         this._idKeys = { pub, sk: kp.privateKey, mlkemEk, mlkemSeed };
         return this._idKeys;
     },

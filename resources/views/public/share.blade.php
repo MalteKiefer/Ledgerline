@@ -12,7 +12,6 @@
 <body class="h-full bg-gray-100 dark:bg-gray-950 text-gray-900 dark:text-gray-100 antialiased">
   <div x-data="publicShare({
         metaUrl: '{{ route('public.share.meta', $token) }}',
-        unlockUrl: '{{ route('public.share.unlock', $token) }}',
         manifestUrl: '{{ route('public.share.manifest', $token) }}',
         blobBase: '{{ rtrim(route('public.share.blob', ['token' => $token, 'ref' => '_']), '/_') }}',
      }, {

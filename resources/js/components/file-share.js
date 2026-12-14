@@ -1,5 +1,6 @@
 // fileShare component. Extracted from app.js.
-import { getJson, postForm } from '../shared/api';
+import { openShare, requiresPassword } from '../shared/share-password';
+import { getJson } from '../shared/api';
 import { formatBytes } from '../shared/file-categories';
 
 export default (config = {}, labels = {}) => ({
@@ -23,28 +24,31 @@ export default (config = {}, labels = {}) => ({
             if (! meta.found) { this.state = 'notfound'; return; }
             if (meta.expired) { this.state = 'expired'; return; }
             if (! this.sk) { this.state = 'error'; this.error = labels.noKey || ''; return; }
-            if (meta.needsPassword && ! meta.unlocked) { this.state = 'password'; return; }
-            await this.loadManifest();
-        } catch (e) { this.state = 'error'; }
+            if (meta.needsPassword) throw new Error('Legacy link needs renewal');
+            const { sealed } = await getJson(config.manifestUrl);
+            if (requiresPassword(sealed)) {
+                this.sealed = sealed;
+                this.state = 'password';
+                return;
+            }
+            await this.loadManifest(sealed);
+        } catch (e) { this.state = 'error'; this.error = labels.badKey || ''; }
     },
+    sealed: '',
     async unlock() {
         if (this.unlocking) return;
         this.unlocking = true; this.error = '';
         try {
-            await postForm(config.unlockUrl, { password: this.password });
-            this.password = '';
-            await this.loadManifest();
-        } catch (e) { this.error = labels.wrongPassword || ''; } finally { this.unlocking = false; }
+            await this.loadManifest(this.sealed);
+        } catch (e) { this.error = labels.wrongPassword || ''; } finally { this.unlocking = false; this.password = ''; }
     },
-    async loadManifest() {
-        this.state = 'boot';
-        try {
-            const { sealed } = await getJson(config.manifestUrl);
-            const bytes = await window.ShareCrypto.unwrap(sealed, this.sk);
-            this.manifest = JSON.parse(new TextDecoder().decode(bytes));
-            this.state = 'ready';
-        } catch (e) { this.state = 'error'; this.error = labels.badKey || ''; }
+    async loadManifest(sealed) {
+        const { key, manifest } = await openShare(sealed, this.sk, this.password.trim());
+        this.sk = key;
+        this.manifest = manifest;
+        this.state = 'ready';
     },
+
     cwd: '', // current relative folder path within a shared folder ('' = its root)
     get allFiles() { return this.manifest?.files || []; },
     get isFolder() { return this.manifest?.kind === 'folder'; },

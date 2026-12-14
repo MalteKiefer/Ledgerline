@@ -1,3 +1,4 @@
+import { addCoordinateGrid, localCoordinates } from '../shared/offline-map';
 // Calendar module (ZK). Calendars + events live in the opaque per-module store
 // window.LLModuleStore.calendar — the server only ever sees ciphertext. Slice 1:
 // month view + day agenda + single (non-recurring) events + calendar management.
@@ -8,10 +9,10 @@ import { zkModule, bootStore } from '../shared/zk-module';
 import { newId } from '../shared/sealed-store';
 import { birthdayEvents, holidayEvents, yearsInRange, FEED_COLORS, FEED_ICONS } from '../shared/calendar-feeds';
 import { HOLIDAY_COUNTRIES } from '../shared/holidays';
-import { SCHOOL_COUNTRIES, SCHOOL_REGIONS, buildSchoolHolidayUrl, regionName } from '../shared/school-holidays';
+import { SCHOOL_COUNTRIES, SCHOOL_REGIONS, buildSchoolHolidayUrl } from '../shared/school-holidays';
 import { formatDate, saveBlobAs } from '../shared/dom';
 import { parseIcs, buildIcs } from '../shared/ical';
-import { getJson, postForm, apiRequest, jsonHeaders } from '../shared/api';
+import { postForm, apiRequest, jsonHeaders } from '../shared/api';
 import { collectReminders, REMINDER_PRESETS } from '../shared/calendar-reminders';
 import { loadLeaflet } from '../shared/lazy-loaders';
 import { Vault, VaultShareCrypto } from '../vault';
@@ -55,7 +56,7 @@ export default (labels = {}) => ({
         map: { calendars: 'calendars', events: 'events', settings: 'settings' },
         afterLoad: (self, ms) => self._ensureDefault(ms),
         onLock: (self) => {
-            self.editorOpen = false;
+            self._subRaw = []; self._contacts = []; self.editorOpen = false;
             self.editing = null;
             self.selectedDay = null;
             self.calMgrOpen = false;
@@ -73,7 +74,7 @@ export default (labels = {}) => ({
     settings: { birthdays: false, holidays: false },
     _contacts: [],
     _subRaw: [], // parsed events from subscribed public .ics feeds
-    _subForm: { name: '', url: '', color: '#3b9fd6' },
+    _subForm: { name: '', color: '#3b9fd6' },
     _subBusy: false,
     holidayCountries: HOLIDAY_COUNTRIES,
     schoolCountries: SCHOOL_COUNTRIES,
@@ -98,7 +99,7 @@ export default (labels = {}) => ({
     reminderPresets: REMINDER_PRESETS,
     _form: BLANK_FORM(),
 
-    // Location search (OSM/Nominatim via the calendar-gated geocoder).
+    // Coordinate search runs locally.
     geoResults: [],
     geoSearching: false,
     _geoTimer: null,
@@ -181,39 +182,36 @@ export default (labels = {}) => ({
     feedColor(id) { return FEED_COLORS[id]; },
     feedIcon(id) { return FEED_ICONS[id]; },
 
-    // ---- subscribed public calendars (.ics URL) ----
-    get subscriptions() { void this._mut; return (this.settings && this.settings.subscriptions) || []; },
-    async _loadSubscriptions() {
-        const subs = this.subscriptions;
-        if (!subs.length) { this._subRaw = []; return; }
-        this._subBusy = true;
-        const acc = [];
-        for (const s of subs) {
-            try {
-                const res = await getJson(`${this.labels.icsFetchUrl}?url=${encodeURIComponent(s.url)}`);
-                if (res && res.ics) {
-                    for (const e of parseIcs(res.ics)) {
-                        if (!e.start) continue;
-                        acc.push({ ...e, id: `sub-${s.id}-${e.uid || e.start}-${(e.title || '').slice(0, 20)}`, calendarId: s.id, virtual: true, feed: 'subscription', reminders: [] });
-                    }
-                }
-            } catch { /* skip a failing feed */ }
-        }
-        this._subRaw = acc;
-        this._subBusy = false;
+    // Each feed is an encrypted local snapshot. Refresh replaces only this feed.
+    get subscriptions() { void this._mut; return this.settings?.subscriptions || []; },
+    _loadSubscriptions() {
+        this._subRaw = this.subscriptions.flatMap(s => s.events.map(e => ({
+            ...e, id: `sub-${s.id}-${e.uid || e.start}-${(e.title || '').slice(0, 20)}`,
+            calendarId: s.id, virtual: true, feed: 'subscription', reminders: [],
+        })));
         this._mut++;
     },
-    refreshSubscriptions() { this._loadSubscriptions(); },
-    addSubscription() {
-        const f = this._subForm;
-        const url = (f.url || '').trim();
-        if (!url || !/^(https?|webcal):\/\//i.test(url)) return;
-        if (!this.settings.subscriptions) this.settings.subscriptions = [];
-        this.settings.subscriptions.push({ id: newId(), name: (f.name || '').trim() || url, url, color: f.color || '#3b9fd6' });
-        this._subForm = { name: '', url: '', color: '#3b9fd6' };
-        this._mut++;
-        this._save();
-        this._loadSubscriptions();
+    async addSubscription(file, existing = null) {
+        if (!file || this._subBusy) return;
+        this._subBusy = true;
+        const settings = this.settings;
+        try {
+            if (file.size > 5 * 1024 * 1024) throw new Error();
+            const text = await file.text();
+            if (!/^BEGIN:VCALENDAR\s*$/im.test(text) || !/^END:VCALENDAR\s*$/im.test(text)) throw new Error();
+            const events = parseIcs(text).filter(e => e.start);
+            if (!events.length) throw new Error();
+            if (this.state !== 'ready' || this.settings !== settings) return;
+            if (existing) existing.events = events;
+            else {
+                settings.subscriptions ||= [];
+                settings.subscriptions.push({ id: newId(), name: this._subForm.name.trim() || file.name, color: this._subForm.color, events });
+                this._subForm = { name: '', color: '#3b9fd6' };
+            }
+            this._loadSubscriptions();
+            this._save();
+        } catch { window.llToast?.(this.labels.icsError); }
+        finally { this._subBusy = false; }
     },
     removeSubscription(id) {
         this.settings.subscriptions = (this.settings.subscriptions || []).filter((s) => s.id !== id);
@@ -231,14 +229,7 @@ export default (labels = {}) => ({
         if (!f.region) return;
         const y = new Date().getFullYear();
         const url = buildSchoolHolidayUrl(f.country, f.region, y, y + 2);
-        if (!this.settings.subscriptions) this.settings.subscriptions = [];
-        if (this.settings.subscriptions.some((s) => s.url === url)) { this.schoolForm.region = ''; return; }
-        const name = `${this.labels.school_label || 'Ferien'} ${regionName(f.country, f.region)}`;
-        this.settings.subscriptions.push({ id: newId(), name, url, color: '#e2915a' });
-        this.schoolForm.region = '';
-        this._mut++;
-        this._save();
-        this._loadSubscriptions();
+        window.open(url, '_blank', 'noopener,noreferrer');
     },
     renameSubscription(id, name) {
         const s = (this.settings.subscriptions || []).find((x) => x.id === id);
@@ -250,8 +241,7 @@ export default (labels = {}) => ({
         const data = ms.data;
         if (!data.settings || typeof data.settings !== 'object') data.settings = { birthdays: false };
         const s = data.settings;
-        // Migrate the single-country holiday setting → a multi-country list.
-        if (!Array.isArray(s.holidayCountries)) s.holidayCountries = (typeof s.holidays === 'string' && s.holidays) ? [s.holidays] : [];
+        if (!Array.isArray(s.holidayCountries)) s.holidayCountries = [];
         if (!s.birthdaysColor) s.birthdaysColor = FEED_COLORS.birthdays;
         if (!s.holidaysColor) s.holidaysColor = FEED_COLORS.holidays;
         if (!Array.isArray(data.calendars)) data.calendars = [];
@@ -606,16 +596,8 @@ export default (labels = {}) => ({
         if (q.length < 3) { this.geoResults = []; return; }
         this._geoTimer = setTimeout(() => this.searchLocation(q), 350);
     },
-    async searchLocation(q) {
-        this.geoSearching = true;
-        try {
-            const res = await getJson('/calendar/geocode?q=' + encodeURIComponent(q));
-            this.geoResults = Array.isArray(res.results) ? res.results.slice(0, 6) : [];
-        } catch {
-            this.geoResults = [];
-        } finally {
-            this.geoSearching = false;
-        }
+    searchLocation(q) {
+        this.geoResults = localCoordinates(q);
     },
     pickLocation(r) {
         this._form.location = r.display;
@@ -634,7 +616,7 @@ export default (labels = {}) => ({
             if (!el || !this.editorOpen || lat == null || lng == null) return;
             if (this._evMap) { this._evMap.remove(); this._evMap = null; }
             this._evMap = L.map(el, { attributionControl: false, zoomControl: false }).setView([lat, lng], 14);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(this._evMap);
+            addCoordinateGrid(L, this._evMap);
             L.marker([lat, lng]).addTo(this._evMap);
             // The container becomes visible in the same frame (x-show); recompute the
             // size across a few ticks so tiles render without needing a reopen.
@@ -693,8 +675,7 @@ export default (labels = {}) => ({
             const now = Date.now();
             const horizon = now + 60 * 86_400_000; // 60 days
             const list = collectReminders(this.events, now, horizon).map((r) => ({
-                event_id: r.eventId,
-                recurrence_id: r.recurrenceId,
+                event_id: crypto.randomUUID(),
                 remind_at: new Date(r.fireMs).toISOString(),
             }));
             await postForm(this.labels.remindersUrl || '/calendar/reminders', { reminders: list }, 'PUT');
@@ -945,9 +926,10 @@ export default (labels = {}) => ({
             if (res.status === 422) { d.notice = this.labels.share_no_recipient || ''; return; }
             if (!res.ok) { d.notice = this.labels.share_failed || ''; return; }
             const data = await res.json();
-            const computed = await VaultShareCrypto.fingerprint(data.public_key);
+            const computed = await VaultShareCrypto.fingerprint(data.public_key, data.mlkem_public_key);
             if (computed !== data.fingerprint) { d.notice = this.labels.share_fp_changed || ''; return; }
             d.resolved = data;
+            if (!window.LLModuleStore.sharing.loaded) await window.LLModuleStore.sharing.load();
             const store = window.LLModuleStore.sharing.data;
             store.knownFingerprints = store.knownFingerprints || {};
             const stored = store.knownFingerprints[data.user_id];
@@ -960,10 +942,16 @@ export default (labels = {}) => ({
         const d = this.shareDialog;
         if (!d.resolved || d.fingerprintStatus === 'changed') return;
         if (d.fingerprintStatus === 'new') {
+            if (!window.LLModuleStore.sharing.loaded) await window.LLModuleStore.sharing.load();
             const store = window.LLModuleStore.sharing.data;
             store.knownFingerprints = store.knownFingerprints || {};
             store.knownFingerprints[d.resolved.user_id] = d.resolved.fingerprint;
-            window.LLModuleStore.sharing.touch();
+            if (!await window.LLModuleStore.sharing.flush()) {
+                window.LLModuleStore.sharing.reset();
+                d.notice = this.labels.share_failed || '';
+                d.resolved = null;
+                return;
+            }
         }
         d.sharing = true; d.notice = '';
         try {
@@ -1004,6 +992,7 @@ export default (labels = {}) => ({
             const newVkB64 = await VaultShareCrypto.newVaultKey();
             const newVkBytes = Uint8Array.from(atob(newVkB64), (c) => c.charCodeAt(0));
             const remaining = this.managingVaultMembers.filter((m) => m.id !== memberId && m.status === 'active' && m.public_key);
+            await VaultShareCrypto.verifyMembers(remaining);
             const members = await Promise.all(remaining.map(async (m) => ({ user_id: m.user_id, wrapped_vault_key: await VaultShareCrypto.wrapVaultKeyFor(newVkB64, m.public_key, m.mlkem_public_key) })));
             const cal = this.sharedCals.find((c) => c.vaultId === vaultId);
             const manifest = { name: cal ? cal.name : '', color: cal ? cal.color : CALENDAR_COLORS[6], events: this._svStrip(this.sharedEvents[vaultId] || []) };

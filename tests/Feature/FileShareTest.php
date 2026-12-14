@@ -78,16 +78,16 @@ class FileShareTest extends TestCase
         $this->get(route('public.share.blob', ['token' => $token, 'ref' => $unlisted]))->assertNotFound();
     }
 
-    public function test_password_gate_and_expiry(): void
+    public function test_client_protected_manifest_and_expiry(): void
     {
         $owner = User::factory()->create();
         $ref = $this->makeBlob($owner);
-        $token = $this->createShare($owner, [$ref], ['password' => 'longenough']);
-
-        $this->getJson(route('public.share.manifest', $token))->assertForbidden();
-        $this->postJson(route('public.share.unlock', $token), ['password' => 'nope'])->assertStatus(422);
-        $this->postJson(route('public.share.unlock', $token), ['password' => 'longenough'])->assertOk();
-        $this->getJson(route('public.share.manifest', $token))->assertOk();
+        $this->actingAs($owner)->postJson(route('files.shares.store'), [
+            'kind' => 'file', 'sealed_manifest' => 'SEALED', 'blob_refs' => [$ref], 'password' => 'secret',
+        ])->assertGone();
+        $token = $this->createShare($owner, [$ref], ['sealed_manifest' => 'argon2id-v1:SEALED']);
+        $this->getJson(route('public.share.manifest', $token))->assertOk()->assertJson(['sealed' => 'argon2id-v1:SEALED']);
+        $this->postJson(route('public.share.unlock', $token), ['password' => 'secret'])->assertGone();
 
         PublicShare::where('token', $token)->update(['expires_at' => now()->subMinute()]);
         $this->getJson(route('public.share.meta', $token))->assertStatus(410);

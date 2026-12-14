@@ -1,15 +1,10 @@
 <x-layouts.app :title="__('gallery.title')">
   <div x-data="vaultGallery({
         uploadUrl: '{{ url('/gallery/upload') }}',
-        processUrl: '{{ url('/gallery/process') }}',
-        analyzeUrl: '{{ url('/gallery/analyze') }}',
         rawBase: '{{ url('/gallery/raw') }}',
         blobBase: '{{ url('/gallery/blob') }}',
         usageUrl: '{{ url('/gallery/usage') }}',
         reconcileUrl: '{{ url('/gallery/blobs/reconcile') }}',
-        embedTextUrl: '{{ url('/gallery/embed-text') }}',
-        clipModel: @js(config('gallery.ml_clip_model')),
-        geocodeUrl: '{{ url('/gallery/geocode') }}',
         sharesUrl: '{{ url('/gallery/shares') }}',
         shareBase: '{{ url('/s') }}',
         token: '{{ csrf_token() }}',
@@ -34,9 +29,6 @@
         faceTagFailed: @js(__('gallery.face_tag_failed')),
         faceTagReset: @js(__('gallery.face_tag_reset')),
         faceTagHint: @js(__('gallery.face_tag_hint')),
-        reindexConfirm: @js(__('gallery.reindex_confirm')),
-        reindexNone: @js(__('gallery.reindex_none')),
-        reindexDone: @js(__('gallery.reindex_done')),
         mergeDupConfirm: @js(__('gallery.merge_dup_confirm')),
         mergeDupNone: @js(__('gallery.merge_dup_none')),
         mergeDupDone: @js(__('gallery.merge_dup_done')),
@@ -249,7 +241,7 @@
         <div x-show="view === 'jobs'">
           <div class="mb-2 flex items-center justify-between gap-3">
             <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.jobs_heading') }}</h2>
-            <button type="button" @click="runAllJobs()" :disabled="_pipelineRunning || progress.active || peopleScanning || dupScanning || deepScanning"
+            <button type="button" @click="runAllJobs()" :disabled="_pipelineRunning || progress.active || peopleScanning || dupScanning"
                 class="inline-flex items-center gap-1.5 rounded-lg bg-gray-900 dark:bg-gray-100 px-3 py-1.5 text-sm font-medium text-white dark:text-gray-900 disabled:opacity-50">
               <x-icon name="arrow-path" class="h-4 w-4" />{{ __('gallery.jobs_run_all') }}
             </button>
@@ -265,25 +257,13 @@
               <div x-show="progress.active" class="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${progress.total ? (progress.done / progress.total * 100) : 0}%`"></div></div>
               <button type="button" x-show="failedCount && !progress.active" @click="retryFailed()" class="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300 underline">{{ __('gallery.retry_failed') }}</button>
             </div>
-            {{-- Face analysis (ML detection backlog — must run before faces can be grouped) --}}
-            <div class="rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-4">
-              <div class="flex items-center justify-between gap-3">
-                <span class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ __('gallery.jobs_analyze') }}</span>
-                <div class="flex items-center gap-3">
-                  <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400"
-                        x-text="(deepScanning || _mlRunning) ? (mlProgress.done + ' / ' + mlProgress.total) : (unanalyzedCount() ? (unanalyzedCount() + ' ' + @js(__('gallery.jobs_pending'))) : @js(__('gallery.jobs_done')))"></span>
-                  <button type="button" x-show="!deepScanning && !_mlRunning && !peopleScanning && unanalyzedCount() > 0" @click="deepFaceRescan()" class="text-xs font-medium text-gray-700 dark:text-gray-300 underline">{{ __('gallery.jobs_run') }}</button>
-                </div>
-              </div>
-              <div x-show="deepScanning || _mlRunning" class="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${mlProgress.total ? (mlProgress.done / mlProgress.total * 100) : 8}%`"></div></div>
-            </div>
             {{-- Faces --}}
             <div class="rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-4">
               <div class="flex items-center justify-between gap-3">
                 <span class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ __('gallery.people') }}</span>
                 <div class="flex items-center gap-3">
                   <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400" x-text="peopleScanning ? (peopleProgress.done + ' / ' + peopleProgress.total) : people.length"></span>
-                  <button type="button" x-show="!peopleScanning && !progress.active && !deepScanning" @click="scanFaces()" class="text-xs font-medium text-gray-700 dark:text-gray-300 underline">{{ __('gallery.jobs_run') }}</button>
+                  <button type="button" x-show="!peopleScanning && !progress.active" @click="scanFaces()" class="text-xs font-medium text-gray-700 dark:text-gray-300 underline">{{ __('gallery.jobs_run') }}</button>
                 </div>
               </div>
               <div x-show="peopleScanning" class="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${peopleProgress.total ? (peopleProgress.done / peopleProgress.total * 100) : 0}%`"></div></div>
@@ -490,42 +470,26 @@
           </div>
 
           {{-- Toolbar: only when results exist --}}
-          <div x-show="people.length && ! peopleScanning && ! deepScanning" class="mb-5 flex items-center justify-between gap-3">
+          <div x-show="people.length && ! peopleScanning" class="mb-5 flex items-center justify-between gap-3">
             <div class="min-w-0">
               <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('gallery.people') }} <span class="ml-1 text-sm font-normal tabular-nums text-gray-400" x-text="people.length"></span></h2>
-              <p class="text-xs text-gray-400 dark:text-gray-500" x-text="facesDetected() + ' {{ __('gallery.faces_found') }} · ' + photosWithFaces() + ' {{ __('gallery.photos_label') }}' + (unanalyzedCount() ? ' · ' + unanalyzedCount() + ' {{ __('gallery.jobs_pending') }}' : '')"></p>
+              <p class="text-xs text-gray-400 dark:text-gray-500" x-text="facesDetected() + ' {{ __('gallery.faces_found') }} · ' + photosWithFaces() + ' {{ __('gallery.photos_label') }}'"></p>
             </div>
             <div class="flex shrink-0 items-center gap-2">
-              <button type="button" x-show="unanalyzedCount() > 0" x-cloak @click="deepFaceRescan()" class="inline-flex items-center gap-1.5 rounded-lg bg-gray-900 dark:bg-gray-100 px-3 py-1.5 text-sm font-medium text-white dark:text-gray-900 hover:bg-gray-800 dark:hover:bg-white" :title="'{{ __('gallery.analyze_all_hint') }}'">
-                <x-icon name="sparkles" class="h-4 w-4" />{{ __('gallery.analyze_all') }} <span class="tabular-nums opacity-80" x-text="'(' + unanalyzedCount() + ')'"></span>
-              </button>
               <button type="button" x-show="duplicatePeopleCount() > 0" x-cloak @click="mergeDuplicates()" :title="'{{ __('gallery.merge_dup_hint') }}'" class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800">
                 <x-icon name="users" class="h-4 w-4" />{{ __('gallery.merge_duplicates') }} <span class="tabular-nums opacity-70" x-text="'(' + duplicatePeopleCount() + ')'"></span>
               </button>
               <button type="button" @click="smartRescan()" class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200">
                 <x-icon name="arrow-path" class="h-4 w-4" />{{ __('gallery.rescan') }}
               </button>
-              <button type="button" @click="reindexAll()" x-show="! _mlRunning" x-cloak :title="'{{ __('gallery.reindex_hint') }}'" class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200">
-                <x-icon name="sparkles" class="h-4 w-4" />{{ __('gallery.reindex_all') }}
-              </button>
-              <span x-show="reindexProgress" x-cloak class="inline-flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400 tabular-nums">
-                <x-icon name="arrow-path" class="h-4 w-4 animate-spin" />
-                <span x-text="(reindexProgress?.done || 0) + ' / ' + (reindexProgress?.total || 0)"></span>
-              </span>
             </div>
           </div>
 
-          {{-- Scanning card (face clustering OR deep ML re-analysis) --}}
-          <div x-show="peopleScanning || deepScanning" x-cloak class="mx-auto mt-8 flex max-w-sm flex-col items-center rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-10 text-center shadow-sm">
+          {{-- Scanning card (local face clustering) --}}
+          <div x-show="peopleScanning" x-cloak class="mx-auto mt-8 flex max-w-sm flex-col items-center rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-10 text-center shadow-sm">
             <x-icon name="arrow-path" class="h-8 w-8 animate-spin text-gray-400" />
-            <p class="mt-4 text-sm font-medium text-gray-700 dark:text-gray-200" x-text="deepScanning && _mlRunning ? '{{ __('gallery.analyzing') }}' : '{{ __('gallery.scanning') }}'"></p>
-            <template x-if="deepScanning && _mlRunning">
-              <div class="w-full">
-                <div class="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800"><div class="h-full rounded-full bg-gray-800 dark:bg-gray-200 transition-all duration-300" :style="`width: ${mlProgress.total ? (mlProgress.done / mlProgress.total * 100) : 8}%`"></div></div>
-                <p class="mt-2 text-xs tabular-nums text-gray-400" x-text="mlProgress.done + ' / ' + mlProgress.total"></p>
-              </div>
-            </template>
-            <template x-if="! (deepScanning && _mlRunning)">
+            <p class="mt-4 text-sm font-medium text-gray-700 dark:text-gray-200" x-text="'{{ __('gallery.scanning') }}'"></p>
+            <template x-if="peopleScanning">
               <div class="w-full">
                 <div class="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800"><div class="h-full rounded-full bg-gray-800 dark:bg-gray-200 transition-all duration-300" :style="`width: ${peopleProgress.total ? (peopleProgress.done / peopleProgress.total * 100) : 8}%`"></div></div>
                 <p class="mt-2 text-xs tabular-nums text-gray-400" x-text="peopleProgress.done + ' / ' + peopleProgress.total"></p>
@@ -534,13 +498,10 @@
           </div>
 
           {{-- Empty / first-run hero --}}
-          <div x-show="! people.length && ! peopleScanning && ! deepScanning" x-cloak class="mx-auto mt-8 flex max-w-md flex-col items-center rounded-2xl border-2 border-dashed border-gray-200 dark:border-gray-800 p-12 text-center">
+          <div x-show="! people.length && ! peopleScanning" x-cloak class="mx-auto mt-8 flex max-w-md flex-col items-center rounded-2xl border-2 border-dashed border-gray-200 dark:border-gray-800 p-12 text-center">
             <div class="flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800"><x-icon name="user" class="h-8 w-8 text-gray-400 dark:text-gray-500" /></div>
             <p class="mt-4 text-sm text-gray-500 dark:text-gray-400">{{ __('gallery.no_people') }}</p>
             <div class="mt-5 flex flex-wrap items-center justify-center gap-2">
-              <button type="button" x-show="unanalyzedCount() > 0" x-cloak @click="deepFaceRescan()" class="inline-flex items-center gap-2 rounded-xl bg-gray-900 dark:bg-gray-100 px-5 py-2.5 text-sm font-medium text-white dark:text-gray-900 shadow-sm transition hover:bg-gray-800 dark:hover:bg-white" :title="'{{ __('gallery.analyze_all_hint') }}'">
-                <x-icon name="sparkles" class="h-4 w-4" />{{ __('gallery.analyze_all') }} <span class="tabular-nums opacity-80" x-text="'(' + unanalyzedCount() + ')'"></span>
-              </button>
               <button type="button" @click="smartRescan()" class="inline-flex items-center gap-2 rounded-xl border border-gray-300 dark:border-gray-700 px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-200 transition hover:bg-gray-50 dark:hover:bg-gray-800">
                 <x-icon name="sparkles" class="h-4 w-4" />{{ __('gallery.scan_faces') }}
               </button>
@@ -548,7 +509,7 @@
           </div>
 
           {{-- People grid --}}
-          <div x-show="people.length && ! peopleScanning && ! deepScanning" class="grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+          <div x-show="people.length && ! peopleScanning" class="grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
             <template x-for="pp in people" :key="pp.id">
               <button type="button" @click="openPerson(pp)" class="group flex flex-col items-center focus:outline-none">
                 <div class="relative aspect-square w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 transition duration-300 group-hover:ring-2 group-hover:ring-gray-900 dark:group-hover:ring-gray-100 group-hover:shadow-md"
@@ -690,10 +651,10 @@
     </div>
 
     {{-- Floating upload / processing card --}}
-    <div x-show="state === 'ready' && (uploading || progress.active || uploads.length || failedCount || _mlRunning || peopleScanning)" x-cloak x-transition
+    <div x-show="state === 'ready' && (uploading || progress.active || uploads.length || failedCount || peopleScanning)" x-cloak x-transition
         class="fixed bottom-4 right-4 z-[860] w-72 rounded-xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-3 shadow-xl">
       <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200" x-text="reindexProgress ? @js(__('gallery.reindex_all')) : (progress.active ? @js(__('gallery.processing')) : @js(__('gallery.upload')))"></span>
+        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200" x-text="(progress.active ? @js(__('gallery.processing')) : @js(__('gallery.upload')))"></span>
         <button type="button" @click="dismissUploads()" x-show="! uploading && ! progress.active" class="text-gray-400 hover:text-gray-600"><x-icon name="x-mark" class="h-4 w-4" /></button>
       </div>
       {{-- Always-visible overall upload counter, so progress is readable without scrolling the list --}}
@@ -709,22 +670,7 @@
           <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${progress.total ? (progress.done / progress.total * 100) : 0}%`"></div></div>
         </div>
       </template>
-      {{-- Search re-index (CLIP re-embed). Reuses the _mlRunning lock, so guard the
-           face-analysis rows below with ! reindexProgress to avoid a stale 0/0 label. --}}
-      <template x-if="reindexProgress">
-        <div class="mt-2">
-          <div class="flex justify-between text-[11px] text-gray-500 dark:text-gray-400"><span>{{ __('gallery.reindex_all') }}</span><span class="tabular-nums" x-text="reindexProgress.done + ' / ' + reindexProgress.total"></span></div>
-          <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${reindexProgress.total ? (reindexProgress.done / reindexProgress.total * 100) : 8}%`"></div></div>
-        </div>
-      </template>
-      {{-- Face analysis (ML) — visible so the background face pass isn't a mystery --}}
-      <template x-if="_mlRunning && ! reindexProgress">
-        <div class="mt-2">
-          <div class="flex justify-between text-[11px] text-gray-500 dark:text-gray-400"><span>{{ __('gallery.jobs_analyze') }}</span><span class="tabular-nums" x-text="mlProgress.done + ' / ' + mlProgress.total"></span></div>
-          <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${mlProgress.total ? (mlProgress.done / mlProgress.total * 100) : 8}%`"></div></div>
-        </div>
-      </template>
-      <template x-if="peopleScanning && ! _mlRunning">
+      <template x-if="peopleScanning">
         <div class="mt-2">
           <div class="flex justify-between text-[11px] text-gray-500 dark:text-gray-400"><span>{{ __('gallery.people') }}</span><span class="tabular-nums" x-text="peopleProgress.done + ' / ' + peopleProgress.total"></span></div>
           <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"><div class="h-full bg-gray-800 dark:bg-gray-200 transition-all" :style="`width: ${peopleProgress.total ? (peopleProgress.done / peopleProgress.total * 100) : 8}%`"></div></div>

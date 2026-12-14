@@ -343,12 +343,12 @@ class UsersApiTest extends TestCase
     // Avatar
     // -------------------------------------------------------------------------
 
-    public function test_avatar_returns_404_when_no_avatar_stored(): void
+    public function test_admin_cannot_retrieve_private_avatars(): void
     {
         $token = $this->adminToken();
         $target = User::factory()->create();
 
-        $this->getJson('/api/v1/users/'.$target->id.'/avatar', $this->auth($token))->assertNotFound();
+        $this->getJson('/api/v1/users/'.$target->id.'/avatar', $this->auth($token))->assertGone();
     }
 
     // -------------------------------------------------------------------------

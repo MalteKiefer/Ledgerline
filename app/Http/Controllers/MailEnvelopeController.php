@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Models\MailMessage;
+use App\Support\Mail\SealedMail;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -31,6 +32,10 @@ class MailEnvelopeController extends Controller
             'envelope' => ['required', 'string', 'max:'.self::MAX_BYTES],
             'envelope_key' => ['required', 'string', 'max:'.self::MAX_BYTES],
         ]);
+
+        $bytes = base64_decode($request->string('envelope')->value(), true);
+        abort_unless($bytes !== false && SealedMail::validFrame($bytes, strlen($bytes))
+            && SealedMail::validKey($request->string('envelope_key')->value()), 422);
 
         $message->forceFill([
             'envelope' => $request->string('envelope')->value(),

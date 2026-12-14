@@ -119,7 +119,6 @@ class AdminUserManagementTest extends TestCase
     {
         $target = User::factory()->create();
         $this->actingAs(User::factory()->create())->get(route('settings.users.avatar', $target))->assertForbidden();
-        // No avatar stored → admin gets 404 (not a 403).
-        $this->actingAs(User::factory()->admin()->create())->get(route('settings.users.avatar', $target))->assertNotFound();
+        $this->actingAs(User::factory()->admin()->create())->get(route('settings.users.avatar', $target))->assertGone();
     }
 }

@@ -1,32 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
-    pickDerivationPath, isBrowserDecodable, scaleDownSize, readJpegExif,
+    differenceHash, scaleDownSize, readJpegExif,
     THUMB_WIDTH, MEDIUM_WIDTH,
 } from '../shared/gallery-derive';
 
-describe('pickDerivationPath', () => {
-    it('routes browser-decodable still images to the canvas path', () => {
-        for (const m of ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif', 'image/bmp']) {
-            expect(pickDerivationPath(m)).toBe('canvas');
-        }
+describe('differenceHash', () => {
+    it('preserves the first and last bits across a JSON round trip', () => {
+        const pixels = new Uint8ClampedArray(288);
+        pixels[0] = 255;
+        pixels[70 * 4] = 255;
+        expect(JSON.parse(JSON.stringify(differenceHash(pixels)))).toBe('9223372036854775809');
     });
-    it('defers HEIC/HEIF and video to the server /process path', () => {
-        expect(pickDerivationPath('image/heic')).toBe('process');
-        expect(pickDerivationPath('image/heif')).toBe('process');
-        expect(pickDerivationPath('video/mp4')).toBe('process');
-        expect(pickDerivationPath('video/quicktime')).toBe('process');
-        expect(pickDerivationPath('image/avif')).toBe('process');
+    it('compares adjacent pixels only within each row', () => {
+        const pixels = new Uint8ClampedArray(288);
+        pixels.fill(255, 0, 36);
+        expect(differenceHash(pixels)).toBe('0');
     });
-    it('falls back to the filename when the MIME is blank (HEIC/MOV report "")', () => {
-        expect(pickDerivationPath('', 'IMG_1.HEIC')).toBe('process');
-        expect(pickDerivationPath('', 'clip.MOV')).toBe('process');
-        expect(pickDerivationPath('', 'photo.JPG')).toBe('canvas');
-        expect(pickDerivationPath('', 'photo.png')).toBe('canvas');
-        expect(pickDerivationPath('', 'noextension')).toBe('process');
-    });
-    it('isBrowserDecodable mirrors the canvas verdict', () => {
-        expect(isBrowserDecodable('image/png')).toBe(true);
-        expect(isBrowserDecodable('image/heic')).toBe(false);
+    it('rejects a partial grid', () => {
+        expect(() => differenceHash([])).toThrow(RangeError);
     });
 });
 

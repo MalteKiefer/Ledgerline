@@ -10,10 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
- * A per-account mail sync/ingest diagnostic log line. Metadata only — never
- * message content. Written by the sync pipeline (SyncMailAccount /
- * IngestMailChunk / MbsyncRunner) via App\Support\Mail\MailLogger and shown to
- * the account owner so they can see which folders synced and diagnose errors.
+ * Legacy sync metadata retained until the scheduled log prune.
  *
  * @property int $id
  * @property int $account_id

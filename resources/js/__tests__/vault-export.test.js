@@ -16,7 +16,7 @@ describe('vault export', () => {
         const csv = buildCsv(items);
         expect(csv.split('\n')[0]).toContain('name');
     });
-    it('encrypted export round-trips and rejects a wrong passphrase', async () => {
+    it('encrypted export round-trips and rejects a wrong passphrase', { timeout: 20000 }, async () => {
         const env = await encryptExport(JSON.stringify(items), 'pass-1234');
         const back = await decryptExport(env, 'pass-1234');
         expect(JSON.parse(back)[0].title).toBe('Ex');

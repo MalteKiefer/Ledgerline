@@ -97,37 +97,37 @@ class GalleryShareTest extends TestCase
         $this->get(route('public.share.blob', ['token' => $token2, 'ref' => $ghost]))->assertNotFound();
     }
 
-    public function test_password_gate_blocks_until_unlocked(): void
+    public function test_legacy_password_share_requires_owner_resealing(): void
     {
         $owner = User::factory()->create();
         $ref = $this->makeBlob($owner);
-        $token = $this->createShare($owner, [$ref], ['password' => 'hunter2secret']);
-
+        $token = $this->createShare($owner, [$ref]);
+        $share = PublicShare::where('token', $token)->firstOrFail();
+        $share->forceFill(['password_hash' => Hash::make('hunter2secret')])->save();
+        $this->withSession(['share_unlocked.'.$share->id => true]);
         $this->getJson(route('public.share.meta', $token))
             ->assertOk()->assertJson(['needsPassword' => true, 'unlocked' => false]);
+        $this->postJson(route('public.share.unlock', $token), ['password' => 'hunter2secret'])->assertGone();
         $this->getJson(route('public.share.manifest', $token))->assertForbidden();
         $this->get(route('public.share.blob', ['token' => $token, 'ref' => $ref]))->assertForbidden();
 
-        $this->postJson(route('public.share.unlock', $token), ['password' => 'wrong'])->assertStatus(422);
-        $this->postJson(route('public.share.unlock', $token), ['password' => 'hunter2secret'])->assertOk();
-
-        $this->getJson(route('public.share.manifest', $token))->assertOk();
+        $this->actingAs($owner)->putJson(route('gallery.shares.update', $token), [
+            'sealed_manifest' => 'argon2id-v1:SEALED', 'blob_refs' => [$ref], 'clear_password' => true,
+        ])->assertOk();
+        $this->getJson(route('public.share.manifest', $token))->assertOk()->assertJson(['sealed' => 'argon2id-v1:SEALED']);
         $this->get(route('public.share.blob', ['token' => $token, 'ref' => $ref]))->assertOk();
     }
 
-    public function test_share_password_is_hashed_with_argon2id(): void
+    public function test_plaintext_password_is_rejected_on_creation_and_update(): void
     {
         $owner = User::factory()->create();
         $ref = $this->makeBlob($owner);
-        $token = $this->createShare($owner, [$ref], ['password' => 'hunter2secret']);
-
-        $share = PublicShare::where('token', $token)->firstOrFail();
-        $this->assertNotNull($share->password_hash);
-        // Newly created hashes must use Argon2id, not the framework bcrypt default.
-        $this->assertStringStartsWith('$argon2id$', (string) $share->password_hash);
-        // And the hash still verifies through the driver-agnostic Hash::check.
-        $this->assertTrue(Hash::check('hunter2secret', (string) $share->password_hash));
-        $this->assertFalse(Hash::check('wrong', (string) $share->password_hash));
+        $data = ['sealed_manifest' => 'SEALED', 'blob_refs' => [$ref], 'password' => 'secret'];
+        $this->actingAs($owner)->postJson(route('gallery.shares.store'), $data)->assertGone();
+        $this->assertDatabaseCount('public_shares', 0);
+        $token = $this->createShare($owner, [$ref]);
+        $this->putJson(route('gallery.shares.update', $token), $data)->assertGone();
+        $this->assertNull(PublicShare::where('token', $token)->firstOrFail()->password_hash);
     }
 
     public function test_expired_share_is_not_served(): void

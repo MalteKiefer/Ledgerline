@@ -30,28 +30,13 @@ class MailLogTest extends TestCase
         $this->assertStringNotContainsString('abc', (string) $log->message);
     }
 
-    public function test_owner_can_read_their_account_logs(): void
+    public function test_legacy_sync_logs_are_not_exposed(): void
     {
         $user = User::factory()->create();
         $account = MailAccount::factory()->create(['user_id' => $user->id]);
         MailLogger::record($account, 'warn', 'chunk_ingested', 'INBOX', 'archived 5, failed 1');
 
         $this->actingAs($user)
-            ->getJson("/api/v1/mail/accounts/{$account->id}/logs")
-            ->assertOk()
-            ->assertJsonPath('data.0.event', 'chunk_ingested')
-            ->assertJsonPath('data.0.level', 'warn')
-            ->assertJsonPath('data.0.folder', 'INBOX');
-    }
-
-    public function test_a_different_user_cannot_read_the_logs(): void
-    {
-        $owner = User::factory()->create();
-        $other = User::factory()->create();
-        $account = MailAccount::factory()->create(['user_id' => $owner->id]);
-        MailLogger::record($account, 'info', 'sync_started');
-
-        $this->actingAs($other)
             ->getJson("/api/v1/mail/accounts/{$account->id}/logs")
             ->assertNotFound();
     }

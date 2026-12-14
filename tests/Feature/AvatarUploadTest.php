@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\User;
-use App\Support\BlobStore;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -21,50 +20,24 @@ class AvatarUploadTest extends TestCase
         Storage::fake(config('files.disk'));
     }
 
-    public function test_user_can_upload_an_avatar(): void
+    public function test_profile_rejects_plain_avatar_upload_read_and_delete(): void
     {
         $user = User::factory()->create();
-
-        $this->actingAs($user)
-            ->post('/profile/avatar', ['avatar' => UploadedFile::fake()->image('me.png', 800, 600)])
-            ->assertOk()
-            ->assertJson(['ok' => true, 'has_avatar' => true]);
-
-        $user->refresh();
-        $this->assertNotNull($user->avatar);
-        $this->assertStringStartsWith('avatars/', (string) $user->avatar);
-        $this->assertTrue(BlobStore::disk()->exists($user->avatar));
-    }
-
-    public function test_upload_rejects_a_non_image(): void
-    {
-        $user = User::factory()->create();
-
-        $this->actingAs($user)
-            ->from('/profile/account')
-            ->post('/profile/avatar', ['avatar' => UploadedFile::fake()->create('x.pdf', 10, 'application/pdf')])
-            ->assertSessionHasErrors('avatar');
+        $this->actingAs($user);
+        $this->post('/profile/avatar', ['avatar' => UploadedFile::fake()->createWithContent('me.png', 'private')])->assertGone();
+        $this->get('/profile/avatar')->assertGone();
+        $this->delete('/profile/avatar')->assertGone();
         $this->assertNull($user->fresh()->avatar);
+        $this->assertSame([], Storage::disk(config('files.disk'))->allFiles('avatars'));
     }
 
-    public function test_upload_rejects_an_image_over_10mb(): void
+    public function test_profile_ciphertext_is_visible_only_to_its_owner(): void
     {
-        $user = User::factory()->create();
-
-        $this->actingAs($user)
-            ->from('/profile/account')
-            ->post('/profile/avatar', ['avatar' => UploadedFile::fake()->create('big.jpg', 11 * 1024, 'image/jpeg')])
-            ->assertSessionHasErrors('avatar');
-    }
-
-    public function test_user_can_remove_their_avatar(): void
-    {
-        $user = User::factory()->create();
-        $this->actingAs($user)->post('/profile/avatar', ['avatar' => UploadedFile::fake()->image('me.png')])->assertOk();
-        $path = $user->fresh()->avatar;
-
-        $this->actingAs($user)->delete('/profile/avatar')->assertOk()->assertJson(['has_avatar' => false]);
-        $this->assertNull($user->fresh()->avatar);
-        $this->assertFalse(BlobStore::disk()->exists($path));
+        $owner = User::factory()->create();
+        $sealed = base64_encode(random_bytes(96));
+        $this->actingAs($owner)->putJson('/store/profile', ['version' => 0, 'ciphertext' => $sealed])->assertSuccessful();
+        $this->getJson('/store/profile')->assertOk()->assertJsonPath('ciphertext', $sealed);
+        $this->actingAs(User::factory()->admin()->create())->getJson('/store/profile')
+            ->assertOk()->assertJsonPath('ciphertext', null);
     }
 }

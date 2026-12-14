@@ -68,7 +68,6 @@
 <div class="mt-3 rounded-2xl border border-black/[0.06] dark:border-white/10 p-4">
   <div class="mb-3 flex items-center justify-between">
     <p class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ __('calendar.sub_heading') }}</p>
-    <button type="button" x-show="subscriptions.length" @click="refreshSubscriptions()" class="text-xs text-accent hover:underline" :class="_subBusy ? 'opacity-50' : ''">{{ __('calendar.sub_refresh') }}</button>
   </div>
   <template x-if="!subscriptions.length">
     <p class="px-1 pb-2 text-xs text-gray-400">{{ __('calendar.sub_none') }}</p>
@@ -77,7 +76,10 @@
     <template x-for="s in subscriptions" :key="s.id">
       <div class="flex items-center gap-2.5 rounded-xl border border-black/[0.06] dark:border-white/10 px-3 py-2">
         <input type="color" :value="s.color" @change="setSubColor(s.id, $event.target.value)" class="h-7 w-8 shrink-0 cursor-pointer rounded-md border border-gray-300 dark:border-gray-700" title="{{ __('calendar.color') }}">
-        <input type="text" :value="s.name" @change="renameSubscription(s.id, $event.target.value)" class="min-w-0 flex-1 rounded-md border-transparent bg-transparent px-1 text-sm text-gray-900 focus:border-accent focus:bg-white focus:ring-accent dark:text-gray-100 dark:focus:bg-[#2c2c2e]" :title="s.url">
+        <input type="text" :value="s.name" @change="renameSubscription(s.id, $event.target.value)" class="min-w-0 flex-1 rounded-md border-transparent bg-transparent px-1 text-sm text-gray-900 focus:border-accent focus:bg-white focus:ring-accent dark:text-gray-100 dark:focus:bg-[#2c2c2e]">
+        <label class="cursor-pointer text-xs text-accent">{{ __('calendar.sub_refresh') }}
+            <input hidden type="file" accept=".ics,text/calendar" @change="addSubscription($event.target.files[0], s); $event.target.value = ''">
+        </label>
         <x-icon-button name="trash" tone="red" size="sm" @click="removeSubscription(s.id)" :aria-label="__('common.delete')" />
       </div>
     </template>
@@ -86,11 +88,11 @@
     <p class="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{{ __('calendar.sub_add') }}</p>
     <input type="text" x-model="_subForm.name" placeholder="{{ __('calendar.sub_name') }}" class="block w-full rounded-md border-gray-300 dark:border-gray-700 text-sm focus:border-accent focus:ring-accent">
     <div class="flex gap-2">
-      <input type="url" x-model="_subForm.url" placeholder="{{ __('calendar.sub_url') }}" class="block w-full rounded-md border-gray-300 dark:border-gray-700 text-sm focus:border-accent focus:ring-accent">
+      <input type="file" accept=".ics,text/calendar" x-ref="subFile" class="min-w-0 flex-1 text-sm">
       <input type="color" x-model="_subForm.color" class="h-9 w-10 shrink-0 cursor-pointer rounded-md border border-gray-300 dark:border-gray-700" title="{{ __('calendar.color') }}">
     </div>
     <div class="text-right">
-      <x-button variant="primary" size="sm" ::disabled="_subBusy" @click="addSubscription()">{{ __('calendar.sub_add') }}</x-button>
+      <x-button variant="primary" size="sm" ::disabled="_subBusy" @click="addSubscription($refs.subFile.files[0]); $refs.subFile.value = ''">{{ __('calendar.sub_add') }}</x-button>
     </div>
   </div>
 </div>

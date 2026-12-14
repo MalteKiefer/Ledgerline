@@ -3,7 +3,9 @@ import { zkModule, bootStore } from '../shared/zk-module';
 import { nextSeqForYear, duplicateNumbers as dupNumbers, missingNumbers as gapNumbers, invoicesInYear, invoiceYear } from '../shared/invoice-numbering';
 import { parseInvoiceFilename, parseInvoiceText, buildImportDraft } from '../shared/invoice-pdf-import';
 import { contactDisplayName } from '../shared/contact-utils';
-import { jsonHeaders, postForm } from '../shared/api';
+import { companyProfile, localLogo } from './company-settings';
+import { invoiceDraft } from '../shared/invoice-draft';
+import { postForm } from '../shared/api';
 import { saveBlobAs, formatDate } from '../shared/dom';
 import { buildZugferdXml, zugferdFilename } from '../shared/zugferd';
 import { buildEpcPayload } from '../shared/epc-qr';
@@ -24,45 +26,13 @@ import { FINANCE_ICON_NAMES, FINANCE_COLORS, DEFAULT_CAT_COLOR, DEFAULT_CAT_ICON
 import { PAYMENT_TYPES, paymentTint, paymentSubtitle, isValidPaymentMethod, sortedPaymentMethods, blankPaymentMethod, cardNetworkOf } from '../shared/payment-methods';
 import { detectFormat, parseMt940, parseCsv, detectCsvMapping, applyCsvMapping, enrichExisting, classifyTxType, guessVatCat, VAT_CATS, txSignature as txSig, TX_FIELDS, TX_REQUIRED } from '../shared/bank-statement';
 
-// One-time dual-read migration from the old single-blob module store (/store/invoices)
-// to the sharded store (LLInvoicesStore, spec §3b). Runs only while the sharded store is
-// empty; after moving the invoices it clears the old monolith so a later wipe can't
-// re-import them. The old scalar `invoiceSeq` (last issued sequence) is preserved by
-// anchoring it onto the most recent numbered invoice — legacy invoices may lack a
-// per-invoice `seq`, and without this the next number could duplicate a legacy one
-// (GoBD). Best-effort: a failure just leaves the invoices in the old store.
-async function migrateInvoicesFromMonolith(ms) {
-    if ((ms.data.invoices?.length ?? 0) > 0) return; // already sharded
-    let d = null;
-    try {
-        d = await fetch('/store/invoices', { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } }).then((r) => r.json());
-    } catch (e) { return; }
-    if (! d || ! d.ciphertext) return;
-    let old = null;
-    try { old = window.Vault.openManifest(d.ciphertext); } catch (e) { return; }
-    const list = Array.isArray(old.invoices) ? old.invoices : [];
-    const seqFloor = Number.isFinite(old.invoiceSeq) ? old.invoiceSeq : 0;
-    if (list.length === 0 && seqFloor <= 0) return;
-    if (seqFloor > 0) {
-        const numbered = list.filter((i) => i.number);
-        const covered = numbered.some((i) => Number.isFinite(i.seq) && i.seq >= seqFloor);
-        if (! covered && numbered.length) {
-            const anchor = numbered.reduce((a, b) => ((b.issueDate || '') > (a.issueDate || '') ? b : a));
-            anchor.seq = Math.max(Number.isFinite(anchor.seq) ? anchor.seq : 0, seqFloor);
-        }
-    }
-    ms.data.invoices.push(...list);
-    await ms.flush(); // persist into the sharded store first
-    try {
-        const empty = window.Vault.sealManifest({ v: 3, invoices: [], invoiceSeq: 0 });
-        await fetch('/store/invoices', { method: 'PUT', headers: jsonHeaders(), body: JSON.stringify({ ciphertext: empty, version: d.version ?? 0 }) });
-    } catch (e) { /* the length guard still prevents re-import this session */ }
-}
-
 export default (config = {}, labels = {}) => ({
-    ...zkModule({ store: 'invoices', instance: () => window.LLInvoicesStore, afterLoad: (self, ms) => { migrateInvoicesFromMonolith(ms); self._migratePartnerContacts(); self._migrateCategoryIds(); self._seedCategoryStyles(); self._migrateReceiptCategories(); ms._afterRebase = () => self._reresolveOpenRefs(); }, map: { invoices: 'invoices', paymentMethods: 'paymentMethods', transactions: 'transactions', partners: 'partners', financeCategories: 'financeCategories', projects: 'projects' }, onLock: (self) => { self._revokeInvoicePdf?.(); self.view = 'list'; self.current = null; self.payEditing = null; self.payView = 'list'; self.payAccount = null; self.stmt = null; self.openProjectId = null; self.projectEditing = null; self.expenseEditing = null; self.receiptPicker = false; self.partnersView = 'list'; self.openPartnerId = null; self.partnerEditMode = false; self.eigenbeleg = null; self._egTx = null; self.showInvTrash = false; self.showReceiptTrash = false; self.catEditing = null; self.customerPicker = false; } }),
+    ...zkModule({ store: 'invoices', instance: () => window.LLInvoicesStore, afterLoad: async (self, ms) => {
+        if (! await bootStore(self.$store, 'company') || ! self.$store.vault.unlocked) throw new Error('Vault locked');
+        self.company = companyProfile(window.LLModuleStore.company.data.profile);
+        self._migratePartnerContacts(); self._migrateCategoryIds(); self._seedCategoryStyles(); self._migrateReceiptCategories(); ms._afterRebase = () => self._reresolveOpenRefs(); }, map: { invoices: 'invoices', paymentMethods: 'paymentMethods', transactions: 'transactions', partners: 'partners', financeCategories: 'financeCategories', projects: 'projects' }, onLock: (self) => { window.LLModuleStore.company.reset(); self.company = companyProfile(); self.closeMailInvoice(); self._printing = null; self._revokeInvoicePdf?.(); self.view = 'list'; self.current = null; self.payEditing = null; self.payView = 'list'; self.payAccount = null; self.stmt = null; self.openProjectId = null; self.projectEditing = null; self.expenseEditing = null; self.receiptPicker = false; self.partnersView = 'list'; self.openPartnerId = null; self.partnerEditMode = false; self.eigenbeleg = null; self._egTx = null; self.showInvTrash = false; self.showReceiptTrash = false; self.catEditing = null; self.customerPicker = false; } }),
 
-    company: config.company || {},
+    company: companyProfile(),
     _labelsByLang: config.labelsByLang || {},
     invoices: [],
     view: 'list',        // 'list' | 'edit'
@@ -105,7 +75,8 @@ export default (config = {}, labels = {}) => ({
         for (const prop of ['section', 'current', 'receiptDoc', 'payAccount', 'payView', 'openProjectId', 'openPartnerId', 'partnersView']) {
             this.$watch(prop, () => this._writeHash());
         }
-        await this._initZk();
+        try { await this._initZk(); }
+        catch { this.state = 'error'; return; }
         if (this.state === 'ready') { this._ensureReceiptIds(); this.reconcileBlobs(); this._restoreDeepLink(sec, deepId); }
     },
 
@@ -200,36 +171,18 @@ export default (config = {}, labels = {}) => ({
         const pm = this.payEditing;
         if (! isValidPaymentMethod(pm)) { this.paySaveAttempted = true; window.llToast?.(labels.pay_invalid || 'Please fill in the required fields.'); return; }
         pm.updated = new Date().toISOString();
-        let target = pm;
         if (this.payIsNew) {
             pm.id = window.LLInvoicesStore.newId();
             pm.created = pm.updated;
             this.paymentMethods.push(pm);
         } else {
             const i = this.paymentMethods.findIndex((p) => p.id === pm.id);
-            if (i >= 0) { Object.assign(this.paymentMethods[i], pm); target = this.paymentMethods[i]; }
+            if (i >= 0) Object.assign(this.paymentMethods[i], pm);
         }
         this._save();
-        // Try to fetch the bank's favicon/logo (server-proxied, SSRF-guarded) — best effort.
-        if (target.type === 'bank' && target.url) this._fetchBankIcon(target);
         this.payEditing = null;
     },
-    // Reuse the SSRF-guarded favicon endpoint; store the returned data URI on the account.
-    _bankHost(url) {
-        try { return new URL(/^https?:\/\//i.test(url) ? url : 'https://' + url).hostname; } catch (e) { return ''; }
-    },
-    async _fetchBankIcon(pm) {
-        const host = this._bankHost(pm.url);
-        if (! host || ! config.iconUrl) return;
-        try {
-            const res = await fetch(`${config.iconUrl}?domain=${encodeURIComponent(host)}`, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
-            if (! res.ok) return;
-            const { icon } = await res.json();
-            if (icon && pm.icon !== icon) { pm.icon = icon; this._mut++; this._save(); }
-        } catch (e) { /* best effort */ }
-    },
-    // A usable <img> src for a stored bank logo (only data:/http(s) URIs).
-    payIconSrc(pm) { void this._mut; const v = pm && pm.icon; return (typeof v === 'string' && /^(data:|https?:)/.test(v)) ? v : ''; },
+    payIconSrc(pm) { return localLogo(pm?.icon); },
     async removePayment(pm) {
         if (! await this.$store.confirm.ask(labels.pay_delete_confirm || 'Delete this payment method?')) return;
         const i = this.paymentMethods.indexOf(pm);
@@ -746,27 +699,11 @@ export default (config = {}, labels = {}) => ({
     cancelPartner() { this.partnerEditing = null; },
     savePartner() {
         const p = this.partnerEditing; if (! p || ! String(p.name || '').trim()) return;
-        let saved;
-        if (p.id) { const i = this.partners.findIndex((x) => x.id === p.id); if (i >= 0) { Object.assign(this.partners[i], p); saved = this.partners[i]; } }
-        else { p.id = window.LLInvoicesStore.newId(); this.partners.push(p); saved = p; }
+        if (p.id) { const i = this.partners.findIndex((x) => x.id === p.id); if (i >= 0) Object.assign(this.partners[i], p); }
+        else { p.id = window.LLInvoicesStore.newId(); this.partners.push(p); }
         this._save(); this.partnerEditing = null;
-        // Best-effort: pull the partner's logo from its website (SSRF-guarded proxy).
-        if (saved && saved.url) this._fetchPartnerLogo(saved);
     },
-    // Fetch a partner logo/favicon from its URL via the same SSRF-guarded proxy as bank
-    // icons; store the returned data URI on the partner (non-secret, sealed like the rest).
-    async _fetchPartnerLogo(p) {
-        const host = this._bankHost(p.url);
-        if (! host || ! config.iconUrl) return;
-        try {
-            const res = await fetch(`${config.iconUrl}?domain=${encodeURIComponent(host)}`, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
-            if (! res.ok) return;
-            const { icon } = await res.json();
-            if (icon && p.logo !== icon) { p.logo = icon; this._mut++; this._save(); }
-        } catch (e) { /* best effort */ }
-    },
-    // A usable <img> src for a stored partner logo (only data:/http(s) URIs).
-    partnerLogoSrc(p) { void this._mut; const v = p && p.logo; return (typeof v === 'string' && /^(data:|https?:)/.test(v)) ? v : ''; },
+    partnerLogoSrc(p) { return localLogo(p?.logo); },
     async removePartner(p) {
         if (! await this.$store.confirm.ask(labels.partner_delete_confirm || 'Delete this business partner?')) return;
         const i = this.partners.indexOf(p); if (i >= 0) this.partners.splice(i, 1);
@@ -800,7 +737,6 @@ export default (config = {}, labels = {}) => ({
         const p = this.openPartnerRec; if (! p || ! String(p.name || '').trim()) return;
         this.partnerEditMode = false;
         this._save();
-        if (p.url) this._fetchPartnerLogo(p);
     },
     // Invoices whose recipient is this partner.
     invoicesForPartner(id) { return (this.invoices || []).filter((i) => ! i.trashed && i.customer && i.customer.partnerId === id).sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || '')); },
@@ -1165,25 +1101,6 @@ export default (config = {}, labels = {}) => ({
     get previewIsPdf() { return this.receiptPreview?.mime === 'application/pdf' || /\.pdf$/i.test(this.receiptPreview?.name || ''); },
     openReceiptInTab() { if (this.receiptPreview?.url) window.open(this.receiptPreview.url, '_blank'); },
 
-    // Send a receipt to Paperless — decrypt client-side, pre-fill the transfer modal with
-    // the recognised fields (title = merchant, date, correspondent = partner, tag =
-    // category) so Paperless gets good metadata. Takes the file OUT of the ZK store.
-    async sendReceiptToPaperless(doc) {
-        const r = doc?.r; if (! r || ! r.blob) return;
-        const store = this.$store.paperless;
-        if (! store || ! store.configured) return;
-        if (! await this.$store.confirm.ask(labels.paperlessWarn || labels.paperless_warn || '')) return;
-        const created = r.date || (r.ocr ? analyzeReceiptText(r.ocr).date : '') || (doc.tx.date || '');
-        const title = r.merchant || (r.name || '').replace(/\.[^.]+$/, '') || 'Beleg';
-        store.begin(r.name || 'beleg.pdf', { title, created: created || undefined }, { context: { source: 'receipt' } });
-        const partner = this.receiptPartnerName(r); if (partner) store.corrQuery = partner;
-        const cats = this.catList(r); if (cats.length) store.tagQuery = cats.join(', ');
-        try {
-            const buf = await fetchBlobBuffer(`${config.rawBase}/${r.blob}`);
-            const plain = window.Vault.decryptFile(buf, r.key);
-            store.setFile(new Blob([plain], { type: r.mime || 'application/pdf' }));
-        } catch (e) { store.fail(labels.downloadFailed || 'Could not open file.'); }
-    },
     // ---- Bulk receipt export (ZIP) for the tax advisor ----
     exportBusy: false,
     exportDone: 0,
@@ -1586,7 +1503,7 @@ export default (config = {}, labels = {}) => ({
             number: null,
             status: 'draft',
             issueDate: issue,
-            dueDate: this._addDays(issue, parseInt(this.company.payment_terms_days, 10) || 14),
+            dueDate: this._addDays(issue, Number(this.company.payment_terms_days ?? 14)),
             currency: this.company.currency || 'EUR',
             lang: (document.documentElement.lang || 'de').slice(0, 2) === 'en' ? 'en' : 'de',
             customer: { name: '', attn: '', address: '', email: '', vatId: '', contactId: null },
@@ -2304,72 +2221,38 @@ export default (config = {}, labels = {}) => ({
             i.totals = this.computeTotals(i); // freeze
             this._mut++;
             await this._lockCommit(i, labels.version_finalized || 'Finalized');
-            // Right after finalising, offer to file the invoice in Paperless (opens the
-            // same transfer dialog as Files), pre-filled — if Paperless is configured.
-            if (this.$store.paperless?.configured) this.sendInvoiceToPaperless(i);
         } finally {
             this._lockBusy.delete(id);
         }
     },
-    // Send an invoice to Paperless: generate its PDF client-side (or use the original
-    // for imported invoices), open the shared transfer dialog pre-filled (title =
-    // number + customer, correspondent = customer, date = issue date). Leaves ZK.
-    async sendInvoiceToPaperless(inv) {
-        const i = inv || this.current; if (! i) return;
-        const store = this.$store.paperless; if (! store || ! store.configured) return;
-        const num = i.number || (labels.status_draft || 'Draft');
-        const title = (labels.print_title || 'Invoice') + ' ' + num + (i.customer?.name ? ' – ' + i.customer.name : '');
-        const fname = (i.number ? String(i.number).replace(/[^\w.-]+/g, '_') : 'rechnung') + '.pdf';
-        store.begin(fname, { title, created: i.issueDate || undefined }, { context: { source: 'invoice' } });
-        if (i.customer?.name) store.corrQuery = i.customer.name;
-        try {
-            let blob;
-            if (i.imported && i.pdf?.blob) {
-                const buf = await fetchBlobBuffer(`${config.rawBase}/${i.pdf.blob}`);
-                blob = new Blob([window.Vault.decryptFile(buf, i.pdf.key)], { type: 'application/pdf' });
-            } else {
-                blob = await this._invoicePdfBlob(i);
-            }
-            if (! blob) throw new Error('render failed');
-            store.setFile(blob);
-        } catch (e) { store.fail(labels.downloadFailed || 'Could not open file.'); }
-    },
-
-    // ---- Send invoice by e-mail (dedicated invoice SMTP, server-side send) ----
-    mailOpen: false, mailBusy: false, mailTo: '', mailSubject: '', mailBody: '', _mailInv: null, _mailMode: 'invoice',
+    // Local drafts are exported without advancing the delivery status.
+    mailOpen: false, mailBusy: false, mailTo: '', mailSubject: '', mailBody: '', _mailInv: null,
     _mailRecipient(i) {
         if (i.customer?.email) return i.customer.email;
         const p = (this.partners || []).find((x) => x.id === i.customer?.partnerId);
         return p?.invoiceEmail || p?.email || '';
     },
-    // Fill the mail placeholders from an invoice: :number :customer :company :date
-    // :due :total :currency. Used for both subject (plain) and body (HTML).
-    _fillPlaceholders(tpl, i, escape = false) {
+    _fillPlaceholders(tpl, i) {
         const num = i.number || (labels.status_draft || 'Draft');
-        const esc = (v) => (escape ? String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])) : String(v));
         const map = {
-            ':number': esc(num),
-            ':customer': esc(i.customer?.name || ''),
-            ':company': esc(this.company.name || ''),
-            ':date': esc(i.issueDate || ''),
-            ':due': esc(i.dueDate || ''),
-            ':total': esc(this.fmtMoney(this.computeTotals(i).gross, i.currency, document.documentElement.lang)),
-            ':currency': esc(i.currency || this.company.currency || ''),
+            ':number': String(num),
+            ':customer': String(i.customer?.name || ''),
+            ':company': String(this.company.name || ''),
+            ':date': String(i.issueDate || ''),
+            ':due': String(i.dueDate || ''),
+            ':total': String(this.fmtMoney(this.computeTotals(i).gross, i.currency, document.documentElement.lang)),
+            ':currency': String(i.currency || this.company.currency || ''),
         };
         return String(tpl || '').replace(/:(number|customer|company|date|due|total|currency)/g, (m) => map[m] ?? m);
     },
     openMailInvoice(inv) {
         const i = inv || this.current; if (! i) return;
-        if (! this.company.mail_enabled) { window.llToast(labels.mail_not_configured || 'Configure the invoice mail server in settings.'); return; }
         this._mailInv = i;
         this.mailTo = this._mailRecipient(i);
         this.mailSubject = this._fillPlaceholders(this.company.mail_subject || ((labels.print_title || 'Invoice') + ' :number'), i);
-        // Body is the stored HTML template (WYSIWYG) with placeholders filled; the
-        // signature is appended server-side. Plain default falls back to a paragraph.
-        const bodyTpl = this.company.mail_body || ('<p>' + (labels.mail_body_default || 'Please find attached invoice :number.') + '</p>');
-        this.mailBody = this._fillPlaceholders(bodyTpl, i, true);
+        this.mailBody = this._fillPlaceholders(this.company.mail_body || labels.mail_body_default, i);
+        if (this.company.mail_signature) this.mailBody += '\n\n' + this.company.mail_signature;
         this.mailOpen = true;
-        this.$nextTick(() => { if (this.$refs.mailBodyEl) this.$refs.mailBodyEl.innerHTML = this.mailBody; });
     },
     // ---- Overdue / aging + dunning (Mahnung) ----
     _daysBetween(a, b) { const d = (new Date(b) - new Date(a)) / 86400000; return Number.isFinite(d) ? Math.floor(d) : 0; },
@@ -2394,61 +2277,36 @@ export default (config = {}, labels = {}) => ({
     // plain invoice send. Placeholders add :days (days overdue) + :level.
     openReminderMail(inv) {
         const i = inv || this.current; if (! i) return;
-        if (! this.company.mail_enabled) { window.llToast(labels.mail_not_configured || 'Configure the invoice mail server in settings.'); return; }
         const level = this.reminderCount(i) + 1;
         const days = this.daysOverdue(i);
-        const fill = (t) => this._fillPlaceholders(String(t || '').replace(/:days/g, days).replace(/:level/g, level), i, true);
+        const fill = (t) => this._fillPlaceholders(String(t || '').replace(/:days/g, days).replace(/:level/g, level), i);
         this._mailInv = i;
-        this._mailMode = 'reminder';
         this.mailTo = this._mailRecipient(i);
         this.mailSubject = this._fillPlaceholders((labels.reminder_subject || 'Payment reminder — invoice :number').replace(/:level/g, level).replace(/:days/g, days), i);
-        this.mailBody = fill('<p>' + (labels.reminder_body || 'Invoice :number is :days days overdue. Please arrange payment.') + '</p>');
+        this.mailBody = fill(labels.reminder_body || 'Invoice :number is :days days overdue.');
+        if (this.company.mail_signature) this.mailBody += '\n\n' + this.company.mail_signature;
         this.mailOpen = true;
-        this.$nextTick(() => { if (this.$refs.mailBodyEl) this.$refs.mailBodyEl.innerHTML = this.mailBody; });
     },
-    closeMailInvoice() { this.mailOpen = false; this._mailInv = null; this._mailMode = 'invoice'; },
-    async confirmSendMail() {
-        const i = this._mailInv; if (! i || this.mailBusy) return;
-        if (! String(this.mailTo || '').includes('@')) { window.llToast(labels.mail_bad_recipient || 'Enter a valid recipient.'); return; }
+    closeMailInvoice() {
+        this.mailOpen = false;
+        this._mailInv = null;
+        this.mailTo = this.mailSubject = this.mailBody = '';
+    },
+    async downloadMailDraft() {
+        const i = this._mailInv;
+        if (! i?.number || this.mailBusy) return;
         this.mailBusy = true;
         try {
-            let blob;
-            if (i.imported && i.pdf?.blob) {
-                const buf = await fetchBlobBuffer(`${config.rawBase}/${i.pdf.blob}`);
-                blob = new Blob([window.Vault.decryptFile(buf, i.pdf.key)], { type: 'application/pdf' });
-            } else {
-                blob = await this._invoicePdfBlob(i);
-            }
-            if (! blob) throw new Error('render failed');
-            const fd = new FormData();
-            fd.append('to', this.mailTo.trim());
-            fd.append('subject', this.mailSubject || '');
-            fd.append('body', this.mailBody || '');
-            fd.append('pdf', new File([blob], (i.number ? String(i.number).replace(/[^\w.-]+/g, '_') : 'rechnung') + '.pdf', { type: 'application/pdf' }));
-            const res = await fetch(config.sendUrl, { method: 'POST', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': jsonHeaders()['X-CSRF-TOKEN'] }, body: fd });
-            if (res.ok) {
-                // Record a sent reminder on the invoice (dunning history), re-resolving
-                // the live record by id in case a background 409 rebase detached it.
-                const live = this.invoices.find((x) => x.id === i.id) || i;
-                if (this._mailMode === 'reminder') {
-                    (live.reminders ||= []).push({ at: this._today(), days: this.daysOverdue(live), level: this.reminderCount(live) + 1 });
-                    this._mut++;
-                    this._save();
-                } else if (live.status !== 'paid') {
-                    // Actually sending the invoice marks it Sent (issuing it first if it was
-                    // still a draft/final without a number, so the record stays consistent).
-                    if (! live.number) this._assignNumber(live);
-                    live.status = 'sent';
-                    this._mut++;
-                    await this._lockCommit(live, labels.version_sent || 'Sent');
-                }
-                window.llToast(this._mailMode === 'reminder' ? (labels.reminder_sent || 'Reminder sent.') : (labels.mail_sent || 'Invoice sent.'));
-                this.closeMailInvoice();
-            }
-            else if (res.status === 501) { window.llToast(labels.mail_not_configured || 'Configure the invoice mail server in settings.'); }
-            else { window.llToast(labels.mail_failed || 'Could not send the invoice.'); }
-        } catch (e) { window.llToast(labels.mail_failed || 'Could not send the invoice.'); }
-        this.mailBusy = false;
+            const ref = i.imported ? i.pdf : i.versions?.at(-1)?.pdf;
+            const pdf = ref?.blob
+                ? window.Vault.decryptFile(await fetchBlobBuffer(`${config.rawBase}/${ref.blob}`), ref.key)
+                : new Uint8Array(await (await this._invoicePdfBlob(i)).arrayBuffer());
+            if (! this.$store.vault.unlocked || ! this.mailOpen || this._mailInv !== i) return;
+            const draft = invoiceDraft(this.mailTo.trim(), this.mailSubject, this.mailBody, pdf);
+            saveBlobAs(draft, 'invoice.eml', draft.type);
+            this.closeMailInvoice();
+        } catch { window.llToast(labels.mail_failed); }
+        finally { this.mailBusy = false; }
     },
     // ---- Credit note / Storno (Gutschrift) ----
     isCredit(inv) { return (inv || this.current)?.type === 'credit'; },

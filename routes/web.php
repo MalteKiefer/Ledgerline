@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Api\CalendarReminderController;
-use App\Http\Controllers\Api\CalendarSubscriptionController;
-use App\Http\Controllers\Api\MailAccountController;
-use App\Http\Controllers\AvatarController;
+use App\Http\Controllers\ClientOnlyController;
 use App\Http\Controllers\ContactBlobController;
-use App\Http\Controllers\ContactNotifyController;
 use App\Http\Controllers\ContactsStoreController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DevicePairingController;
@@ -19,32 +16,23 @@ use App\Http\Controllers\FileShareController;
 use App\Http\Controllers\FilesStoreController;
 use App\Http\Controllers\GalleryBlobController;
 use App\Http\Controllers\GalleryController;
-use App\Http\Controllers\GalleryProcessController;
 use App\Http\Controllers\GalleryShareController;
 use App\Http\Controllers\GalleryStoreController;
 use App\Http\Controllers\InviteLinkController;
 use App\Http\Controllers\InvoiceBlobController;
-use App\Http\Controllers\InvoiceMailController;
 use App\Http\Controllers\InvoicesStoreController;
 use App\Http\Controllers\LocaleController;
 use App\Http\Controllers\MailBlobController;
-use App\Http\Controllers\MailDeleteOriginController;
 use App\Http\Controllers\MailEnvelopeController;
-use App\Http\Controllers\MailLogController;
 use App\Http\Controllers\MailMessageController;
-use App\Http\Controllers\MailPushbackController;
 use App\Http\Controllers\MailSeenController;
 use App\Http\Controllers\MailTrashController;
-use App\Http\Controllers\MapController;
 use App\Http\Controllers\MetricsController;
 use App\Http\Controllers\ModuleStoreController;
 use App\Http\Controllers\NoteBlobController;
 use App\Http\Controllers\NotesStoreController;
 use App\Http\Controllers\NotificationController;
-use App\Http\Controllers\PaperlessController;
 use App\Http\Controllers\PasswordBlobController;
-use App\Http\Controllers\PasswordBreachController;
-use App\Http\Controllers\PasswordIconController;
 use App\Http\Controllers\PasswordsStoreController;
 use App\Http\Controllers\PreferencesController;
 use App\Http\Controllers\ProfileController;
@@ -55,7 +43,6 @@ use App\Http\Controllers\Settings\ContactsController as SettingsContactsControll
 use App\Http\Controllers\Settings\FilesController as SettingsFilesController;
 use App\Http\Controllers\Settings\GroupsController as SettingsGroupsController;
 use App\Http\Controllers\Settings\NotificationsController as SettingsNotificationsController;
-use App\Http\Controllers\Settings\PaperlessController as SettingsPaperlessController;
 use App\Http\Controllers\Settings\SecurityController as SettingsSecurityController;
 use App\Http\Controllers\Settings\SecurityLogController;
 use App\Http\Controllers\Settings\SettingsController;
@@ -90,7 +77,7 @@ Route::get('/metrics', [MetricsController::class, 'index'])->middleware('throttl
 Route::prefix('s/{token}')->name('public.share.')->whereAlphaNumeric('token')->group(function (): void {
     Route::get('/', [PublicShareController::class, 'show'])->middleware('throttle:120,1')->name('show');
     Route::get('/meta', [PublicShareController::class, 'meta'])->middleware('throttle:120,1')->name('meta');
-    Route::post('/unlock', [PublicShareController::class, 'unlock'])->middleware('throttle:10,1')->name('unlock');
+    Route::post('/unlock', ClientOnlyController::class)->middleware('throttle:10,1')->name('unlock');
     Route::get('/manifest', [PublicShareController::class, 'manifest'])->middleware('throttle:120,1')->name('manifest');
     Route::get('/blob/{ref}', [PublicShareController::class, 'blob'])->middleware('throttle:3000,1')->name('blob');
 });
@@ -122,9 +109,9 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/profile/calendar', [ProfileController::class, 'calendar'])->middleware('module:calendar')->name('profile.calendar');
     Route::get('/profile/export', [ProfileController::class, 'exportPage'])->name('profile.export');
     Route::get('/profile/danger', [ProfileController::class, 'danger'])->name('profile.danger');
-    Route::get('/profile/avatar', AvatarController::class)->name('profile.avatar');
-    Route::post('/profile/avatar', [AvatarController::class, 'store'])->middleware('throttle:30,1')->name('profile.avatar.store');
-    Route::delete('/profile/avatar', [AvatarController::class, 'destroy'])->middleware('throttle:30,1')->name('profile.avatar.destroy');
+    Route::get('/profile/avatar', ClientOnlyController::class)->name('profile.avatar');
+    Route::post('/profile/avatar', ClientOnlyController::class)->middleware('throttle:30,1')->name('profile.avatar.store');
+    Route::delete('/profile/avatar', ClientOnlyController::class)->middleware('throttle:30,1')->name('profile.avatar.destroy');
     // Self-service account: GDPR export, session revocation, account erasure.
     Route::get('/account/export', [AccountController::class, 'export'])->middleware('throttle:6,1')->name('account.export');
     Route::delete('/account/sessions/{id}', [AccountController::class, 'revokeSession'])->name('account.sessions.revoke');
@@ -156,11 +143,10 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/settings/files', [SettingsFilesController::class, 'edit'])->name('settings.files.edit');
     Route::put('/settings/files', [SettingsFilesController::class, 'update'])->name('settings.files.update');
 
-    // Paperless-ngx: per-user integration (each user's own instance URL + token).
-    Route::get('/settings/paperless', [SettingsPaperlessController::class, 'edit'])->name('settings.paperless.edit');
-    Route::put('/settings/paperless', [SettingsPaperlessController::class, 'update'])->name('settings.paperless.update');
-    Route::post('/settings/paperless/test', [SettingsPaperlessController::class, 'test'])->middleware('throttle:20,1')->name('settings.paperless.test');
-    Route::post('/settings/paperless/sync', [SettingsPaperlessController::class, 'sync'])->middleware('throttle:20,1')->name('settings.paperless.sync');
+    Route::get('/settings/paperless', ClientOnlyController::class)->name('settings.paperless.edit');
+    Route::put('/settings/paperless', ClientOnlyController::class)->name('settings.paperless.update');
+    Route::post('/settings/paperless/test', ClientOnlyController::class)->middleware('throttle:20,1')->name('settings.paperless.test');
+    Route::post('/settings/paperless/sync', ClientOnlyController::class)->middleware('throttle:20,1')->name('settings.paperless.sync');
 
     // Non-personal, workspace-wide settings — restricted to users with the admin
     // role (see User::managesGlobalSettings / the manage-global-settings gate).
@@ -183,7 +169,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/settings/users/{user}/reset-password', [SettingsUsersController::class, 'resetPassword'])->middleware('throttle:10,1')->name('settings.users.reset');
         Route::post('/settings/users/{user}/reset-2fa', [SettingsUsersController::class, 'resetTwoFactor'])->name('settings.users.reset2fa');
         Route::post('/settings/users/{user}/invite-link', [InviteLinkController::class, 'create'])->middleware('throttle:20,1')->name('settings.users.invite');
-        Route::get('/settings/users/{user}/avatar', [SettingsUsersController::class, 'avatar'])->name('settings.users.avatar');
+        Route::get('/settings/users/{user}/avatar', ClientOnlyController::class)->name('settings.users.avatar');
         Route::delete('/settings/users/{user}', [SettingsUsersController::class, 'destroy'])->name('settings.users.destroy');
         Route::post('/settings/registration', [SettingsUsersController::class, 'registration'])->name('settings.registration');
 
@@ -269,39 +255,20 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/invoices/upload', [InvoiceBlobController::class, 'upload'])->middleware('throttle:1200,1')->name('invoices.upload');
     Route::get('/invoices/raw/{blob}', [InvoiceBlobController::class, 'raw'])->middleware('throttle:3000,1')->name('invoices.raw');
     Route::post('/invoices/raw-batch', [InvoiceBlobController::class, 'rawBatch'])->middleware('throttle:3000,1')->name('invoices.raw-batch');
-    Route::post('/invoices/send', [InvoiceMailController::class, 'send'])->middleware(['throttle:30,1', 'module:finance'])->name('invoices.send');
-    Route::post('/invoices/mail-test', [InvoiceMailController::class, 'test'])->middleware(['throttle:6,1', 'module:finance'])->name('invoices.mail-test');
+    Route::post('/invoices/send', ClientOnlyController::class)->middleware(['throttle:30,1', 'module:finance'])->name('invoices.send');
+    Route::post('/invoices/mail-test', ClientOnlyController::class)->middleware(['throttle:6,1', 'module:finance'])->name('invoices.mail-test');
     Route::post('/invoices/blobs/reconcile', [InvoiceBlobController::class, 'reconcile'])->middleware('throttle:600,1')->name('invoices.blobs.reconcile');
 
-    // Mail archive (read-only for now): sealed RFC822 blobs written directly by the
-    // server-side ingestor — no client upload/reconcile route yet, only owner-scoped read.
+    // Client-sealed mail archive.
     Route::get('/mail/raw/{blob}', [MailBlobController::class, 'raw'])->middleware(['throttle:3000,1', 'module:mail'])->name('mail.raw');
 
-    // Mail archive settings page (account CRUD + sync/status; no
-    // message-reading UI yet). The page shell is a plain view; the Alpine
-    // component drives everything else over the routes below.
     Route::view('/mail', 'mail.index')->middleware('module:mail')->name('mail.index');
-    // Account CRUD + on-demand sync/status, mounted on a SESSION-authed web
-    // group instead of `/api/v1` (which is Sanctum bearer-token only — the
-    // browser page has no device token). Reuses Api\MailAccountController
-    // directly: every method resolves the caller via the guard-agnostic
-    // `Controller::requireUser($request)`, so it behaves identically under
-    // the web session guard as it does under Sanctum. No logic duplicated.
-    Route::get('/mail/accounts', [MailAccountController::class, 'index'])->middleware('module:mail')->name('mail.accounts.index');
+    Route::post('/mail/messages', [MailBlobController::class, 'import'])->middleware(['throttle:120,1', 'module:mail'])->name('mail.messages.import');
     Route::get('/mail/messages', [MailMessageController::class, 'index'])->middleware(['throttle:1200,1', 'module:mail'])->name('mail.messages.index');
-    Route::get('/mail/accounts/{account}/logs', [MailLogController::class, 'index'])->middleware(['throttle:600,1', 'module:mail'])->name('mail.accounts.logs');
-    Route::post('/mail/messages/{message}/pushback', MailPushbackController::class)->middleware(['throttle:30,1', 'module:mail'])->name('mail.messages.pushback');
-    Route::post('/mail/messages/{message}/delete-origin', MailDeleteOriginController::class)->middleware(['throttle:30,1', 'module:mail'])->name('mail.messages.delete-origin');
     Route::post('/mail/messages/trash', [MailTrashController::class, 'trash'])->middleware(['throttle:60,1', 'module:mail'])->name('mail.messages.trash');
     Route::post('/mail/messages/restore', [MailTrashController::class, 'restore'])->middleware(['throttle:60,1', 'module:mail'])->name('mail.messages.restore');
     Route::post('/mail/messages/seen', [MailSeenController::class, 'update'])->middleware(['throttle:120,1', 'module:mail'])->name('mail.messages.seen');
     Route::post('/mail/messages/{message}/envelope', MailEnvelopeController::class)->middleware(['throttle:6000,1', 'module:mail'])->name('mail.messages.envelope');
-    Route::post('/mail/accounts', [MailAccountController::class, 'store'])->middleware(['throttle:60,1', 'module:mail'])->name('mail.accounts.store');
-    Route::put('/mail/accounts/{account}', [MailAccountController::class, 'update'])->middleware(['throttle:60,1', 'module:mail'])->name('mail.accounts.update');
-    Route::delete('/mail/accounts/{account}', [MailAccountController::class, 'destroy'])->middleware(['throttle:60,1', 'module:mail'])->name('mail.accounts.destroy');
-    Route::post('/mail/accounts/{account}/sync', [MailAccountController::class, 'sync'])->middleware(['throttle:60,1', 'module:mail'])->name('mail.accounts.sync');
-    Route::post('/mail/accounts/{account}/sync/cancel', [MailAccountController::class, 'cancelSync'])->middleware(['throttle:60,1', 'module:mail'])->name('mail.accounts.sync-cancel');
-    Route::get('/mail/accounts/{account}/status', [MailAccountController::class, 'status'])->middleware('module:mail')->name('mail.accounts.status');
 
     // Passwords sharded store (merge-safety spec §3b): sealed root + record-shard blobs.
     Route::get('/passwords/store', [PasswordsStoreController::class, 'show'])->middleware('module:passwords')->name('passwords.store.show');
@@ -350,13 +317,10 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/gallery/shares', [GalleryShareController::class, 'store'])->middleware('throttle:60,1')->name('gallery.shares.store');
     Route::put('/gallery/shares/{token}', [GalleryShareController::class, 'update'])->middleware('throttle:60,1')->name('gallery.shares.update');
     Route::delete('/gallery/shares/{token}', [GalleryShareController::class, 'destroy'])->middleware('throttle:60,1')->name('gallery.shares.destroy');
-    // Zero-knowledge transform: the browser POSTs one photo's PLAINTEXT, we return
-    // its derived data (renditions/exif/embedding/faces/place) and discard the
-    // bytes — nothing is persisted server-side. embed-text embeds a search query.
-    Route::post('/gallery/process', [GalleryProcessController::class, 'process'])->middleware('module:gallery', 'throttle:1200,1')->name('gallery.process');
-    Route::post('/gallery/analyze', [GalleryProcessController::class, 'analyze'])->middleware('module:gallery', 'throttle:1200,1')->name('gallery.analyze');
-    Route::post('/gallery/embed-text', [GalleryProcessController::class, 'embedText'])->middleware('module:gallery', 'throttle:300,1')->name('gallery.embed-text');
-    Route::get('/gallery/geocode', [GalleryProcessController::class, 'geocode'])->middleware('module:gallery', 'throttle:60,1')->name('gallery.geocode');
+    Route::post('/gallery/process', ClientOnlyController::class)->middleware('module:gallery', 'throttle:1200,1')->name('gallery.process');
+    Route::post('/gallery/analyze', ClientOnlyController::class)->middleware('module:gallery', 'throttle:1200,1')->name('gallery.analyze');
+    Route::post('/gallery/embed-text', ClientOnlyController::class)->middleware('module:gallery', 'throttle:300,1')->name('gallery.embed-text');
+    Route::get('/gallery/geocode', ClientOnlyController::class)->middleware('module:gallery', 'throttle:60,1')->name('gallery.geocode');
 
     // Opaque zero-knowledge gallery content blobs (ciphertext bytes only).
     Route::get('/gallery/usage', [GalleryBlobController::class, 'usage'])->name('gallery.usage');
@@ -382,12 +346,8 @@ Route::middleware('auth')->group(function (): void {
     // Passwords: zero-knowledge password manager, records in the opaque /store
     // manifest (six item types, per-item version history, client-side TOTP/QR).
     Route::view('/passwords', 'passwords.index')->middleware('module:passwords')->name('passwords.index');
-    // Login site-icon (BIMI/favicon) proxy: domain sent transiently, never
-    // stored; SSRF-guarded; result cached client-side in the sealed item.
-    Route::get('/passwords/icon', [PasswordIconController::class, 'fetch'])->middleware('throttle:1200,1')->name('passwords.icon');
-    // Have I Been Pwned k-anonymity range proxy (only a 5-char SHA-1 prefix is
-    // ever sent; SSRF-guarded; nothing stored).
-    Route::get('/passwords/breach', [PasswordBreachController::class, 'range'])->middleware('throttle:300,1')->name('passwords.breach');
+    Route::get('/passwords/icon', ClientOnlyController::class)->middleware('throttle:1200,1')->name('passwords.icon');
+    Route::get('/passwords/breach', ClientOnlyController::class)->middleware('throttle:300,1')->name('passwords.breach');
     // Public 2fa.directory dataset (server-cached; leaks nothing about the vault):
     // domains that support app 2FA, so the client can hint where to add a code.
     Route::get('/passwords/tfa-directory', [TwoFactorDirectoryController::class, 'index'])->middleware('throttle:120,1')->name('passwords.tfa');
@@ -395,20 +355,16 @@ Route::middleware('auth')->group(function (): void {
     Route::view('/health', 'health.index')->middleware('module:health')->name('health.index');
     // Calendar: zero-knowledge, calendars + events in the opaque /store manifest.
     Route::view('/calendar', 'calendar.index')->middleware('module:calendar')->name('calendar.index');
-    // Calendar location search reuses the generic Nominatim geocoder, but under the
-    // calendar module gate (so it works without the gallery module).
-    Route::get('/calendar/geocode', [GalleryProcessController::class, 'geocode'])->middleware('module:calendar', 'throttle:60,1')->name('calendar.geocode');
+    Route::get('/calendar/geocode', ClientOnlyController::class)->middleware('module:calendar', 'throttle:60,1')->name('calendar.geocode');
     // Opaque reminder registration (client PUTs upcoming fire timestamps only).
     Route::put('/calendar/reminders', [CalendarReminderController::class, 'update'])->middleware('module:calendar', 'throttle:60,1')->name('calendar.reminders');
-    // Fetch a subscribed PUBLIC .ics feed (SSRF-guarded) so the client can overlay it read-only.
-    Route::get('/calendar/ics-fetch', [CalendarSubscriptionController::class, 'fetch'])->middleware('module:calendar', 'throttle:30,1')->name('calendar.ics-fetch');
-    // Invoices: zero-knowledge, records in the opaque /store manifest. The per-user
-    // company profile (printed on invoices) is plaintext in the user's settings.
+    Route::get('/calendar/ics-fetch', ClientOnlyController::class)->middleware('module:calendar', 'throttle:30,1')->name('calendar.ics-fetch');
+    // The company profile is a separate sealed manifest.
     Route::view('/finance', 'invoices.index')->middleware('module:finance')->name('finance.index');
     Route::redirect('/invoices', '/finance'); // old bookmarks
     Route::get('/settings/company', [SettingsCompanyController::class, 'edit'])->name('settings.company.edit');
-    Route::put('/settings/company', [SettingsCompanyController::class, 'update'])->name('settings.company.update');
-    Route::get('/settings/company/logo', [SettingsCompanyController::class, 'logo'])->name('settings.company.logo');
+    Route::put('/settings/company', ClientOnlyController::class)->name('settings.company.update');
+    Route::get('/settings/company/logo', ClientOnlyController::class)->name('settings.company.logo');
     // Contacts: zero-knowledge, records in the opaque /store manifest; only the
     // optional avatar images are opaque content blobs (contacts/{blob}).
     Route::view('/contacts', 'contacts.index')->middleware('module:contacts')->name('contacts.index');
@@ -423,9 +379,7 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/contacts/raw-batch', [ContactBlobController::class, 'rawBatch'])->middleware('throttle:600,1')->name('contacts.raw-batch');
     Route::get('/contacts/raw/{blob}', [ContactBlobController::class, 'raw'])->middleware('throttle:600,1')->name('contacts.raw');
     Route::delete('/contacts/blob/{blob}', [ContactBlobController::class, 'deleteBlob'])->middleware('throttle:3000,1')->name('contacts.blob.destroy');
-    // Client-relayed birthday/anniversary alert (ZK: the client detects the due
-    // date; the server only forwards to the user's chosen channels).
-    Route::post('/contacts/notify', [ContactNotifyController::class, 'send'])->middleware('throttle:60,1')->name('contacts.notify');
+    Route::post('/contacts/notify', ClientOnlyController::class)->middleware('throttle:60,1')->name('contacts.notify');
     // Explore (map/GPS): the records (tracks, couplings, tolerances) live in the
     // opaque `explore` module store (GET/PUT /store/explore); only the optional
     // raw track files are opaque content blobs (explore/{blob}). Same
@@ -436,19 +390,11 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/explore/upload', [ExploreBlobController::class, 'upload'])->middleware('throttle:600,1')->name('explore.upload');
     Route::get('/explore/raw/{blob}', [ExploreBlobController::class, 'raw'])->middleware('throttle:600,1')->name('explore.raw');
     Route::delete('/explore/blob/{blob}', [ExploreBlobController::class, 'deleteBlob'])->middleware('throttle:3000,1')->name('explore.blob.destroy');
-    // Explore tour-planner auto-routing: snap clicked waypoints to real paths via
-    // an OSRM-compatible upstream (SSRF-guarded, coordinates never logged/persisted,
-    // clean {geometry:null} when the upstream is unset/unreachable). User-initiated,
-    // opt-in egress — same class as the gallery place-picker geocoding.
-    Route::get('/maps/route', [MapController::class, 'route'])->middleware('throttle:180,1')->name('maps.route');
-    // Resolve a Google-Maps short link (maps.app.goo.gl/…) to coordinates for the
-    // Explore search. Google-hosts-only egress, link never logged; same opt-in class.
-    Route::get('/maps/resolve', [MapController::class, 'resolve'])->middleware('throttle:30,1')->name('maps.resolve');
-    // Paperless transfer modal: cached quick-pick terms, term creation and
-    // document upload (shared by mail attachments and the file browser).
-    Route::get('/paperless/terms', [PaperlessController::class, 'terms'])->name('paperless.terms');
-    Route::post('/paperless/terms', [PaperlessController::class, 'createTerm'])->name('paperless.terms.create');
-    Route::post('/paperless/documents', [PaperlessController::class, 'submit'])->name('paperless.documents');
+    Route::get('/maps/route', ClientOnlyController::class)->middleware('throttle:180,1')->name('maps.route');
+    Route::get('/maps/resolve', ClientOnlyController::class)->middleware('throttle:30,1')->name('maps.resolve');
+    Route::get('/paperless/terms', ClientOnlyController::class)->name('paperless.terms');
+    Route::post('/paperless/terms', ClientOnlyController::class)->name('paperless.terms.create');
+    Route::post('/paperless/documents', ClientOnlyController::class)->name('paperless.documents');
 
     // -----------------------------------------------------------------------
     // Shared password-Tresor API (zero-knowledge vault sharing).

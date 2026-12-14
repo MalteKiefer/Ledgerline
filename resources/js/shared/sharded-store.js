@@ -39,6 +39,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         ready: false,
         loaded: false,
         _timer: null,
+        _generation: 0,
         _chain: null,
         _queued: false,
         _onError: null,
@@ -77,7 +78,8 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             if (! ref) return [];
             const b = await fetchDecryptWorker(prefix + '/raw', ref, key);
             const arr = JSON.parse(new TextDecoder().decode(b));
-            return Array.isArray(arr) ? arr : [];
+            if (!Array.isArray(arr)) throw new Error('Invalid sealed collection');
+            return arr;
         },
 
         // Seal a collection array into its own content-addressed blob, reusing the
@@ -114,11 +116,11 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         // { version, data:{v,recordKey:[],<collections>}, shards, shardBits, collDesc }.
         async _fetchServerState() {
             const d = await getJson(prefix + '/store');
+            if (!Number.isSafeInteger(d?.version) || d.version < 0 || (!d.ciphertext && d.version !== 0)) throw new Error('Invalid sealed root response');
             const root = d.ciphertext ? window.Vault.openManifest(d.ciphertext) : this._blank();
             const state = { version: d.version ?? 0, data: this._blank(), shards: [], shardBits: 0, collDesc: {} };
-            if (! (root.v === 3 && Array.isArray(root.shards))) {
-                return state;
-            }
+            if (!d.ciphertext) return state;
+            if (root.v !== 3 || !Array.isArray(root.shards)) throw new Error('Invalid sealed root');
             state.shardBits = root.shardBits ?? 0;
             this.degraded = false;
             this._missingShards = 0;
@@ -134,7 +136,9 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                 for (let attempt = 0; ; attempt++) {
                     try {
                         const b = await fetchDecryptWorker(prefix + '/raw', s.ref, s.key);
-                        return JSON.parse(new TextDecoder().decode(b));
+                        const records = JSON.parse(new TextDecoder().decode(b));
+                        if (!Array.isArray(records)) throw new Error('Invalid sealed shard');
+                        return records;
                     } catch (e) {
                         if (e && e.status === 404) {
                             if (attempt < 3) { await new Promise((r) => setTimeout(r, 500 * 2 ** attempt)); continue; }
@@ -170,17 +174,10 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
             return this._snapshotFrom(this.data);
         },
 
-        // Non-secret per-slice record counts sent with each save, so the server's
-        // root_write trail can flag a version where a record count regressed (a
-        // silently dropped record). Cardinality only — never content.
-        _counts() {
-            const c = { [recordKey]: (this.data?.[recordKey] || []).length };
-            for (const col of collections) c[col.key] = (this.data?.[col.key] || []).length;
-            return c;
-        },
-
         async load() {
+            const generation = this._generation;
             const s = await this._fetchServerState();
+            if (generation !== this._generation) throw new Error('Store reset during load');
             this.version = s.version;
             this._shardBits = s.shardBits;
             this._shards = s.shards;
@@ -193,9 +190,10 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         },
 
         reset() {
+            this._generation++; clearTimeout(this._timer); this._timer = null;
             this.data = null; this.version = 0; this.ready = false; this.loaded = false;
             this._shards = []; this._collDesc = {}; this._shardBits = 0; this._base = null;
-            this.degraded = false; this._missingShards = 0; this._missingRefs = []; clearTimeout(this._timer);
+            this.degraded = false; this._missingShards = 0; this._missingRefs = [];
         },
 
         // Proactively pull the latest server records and rebase our pending in-memory
@@ -237,18 +235,19 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
         // of racing PUTs that fight over the version counter and exhaust the 409
         // retry budget.
         flush() {
-            if (! this.loaded) return Promise.resolve();
+            clearTimeout(this._timer); this._timer = null;
+            if (! this.loaded) return Promise.resolve(false);
             // FROZEN while degraded: a shard blob is missing, so the root must NOT be
             // rewritten (that would drop the missing shard's slot and make the loss
             // permanent) and no reconcile may run. The store is read-only until the
             // missing blob is restored and a clean reload clears `degraded`.
-            if (this.degraded) return Promise.resolve();
+            if (this.degraded) return Promise.resolve(false);
             if (this._queued) return this._chain; // a save is already scheduled after the running one
             this._queued = true;
             this._chain = (this._chain || Promise.resolve())
                 .catch(() => {})
-                .then(() => { this._queued = false; return this._doFlush(); })
-                .catch(() => {});
+                .then(() => { this._queued = false; return this.loaded && !this.degraded && this._doFlush(); })
+                .catch(() => false);
             return this._chain;
         },
 
@@ -321,7 +320,6 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     ciphertext: window.Vault.sealManifest(root),
                     version: this.version,
                     shards: this.shardRefs(),
-                    counts: this._counts(),
                 });
                 const res = await fetch(prefix + '/store', { method: 'PUT', headers: jsonHeaders(), body });
                 if (res.status === 409) {
@@ -365,6 +363,7 @@ export function makeShardedStore({ prefix, recordKey, collections }) {
                     // Committed: the base is exactly what we SENT (captured pre-await),
                     // not the live this.data — see the `sent` snapshot above.
                     this._base = sent;
+                    return true;
                 } else {
                     throw new Error('store save failed');
                 }

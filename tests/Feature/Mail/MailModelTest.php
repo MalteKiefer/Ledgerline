@@ -37,19 +37,6 @@ class MailModelTest extends TestCase
         return $message;
     }
 
-    public function test_account_password_is_encrypted_at_rest(): void
-    {
-        $account = MailAccount::factory()->create(['password' => 'super-secret-imap-pw']);
-
-        $raw = DB::table('mail_accounts')->where('id', $account->id)->value('password');
-        $this->assertIsString($raw);
-        $this->assertNotSame('super-secret-imap-pw', $raw);
-        $this->assertStringNotContainsString('super-secret-imap-pw', $raw);
-
-        $fresh = MailAccount::query()->findOrFail($account->id);
-        $this->assertSame('super-secret-imap-pw', $fresh->password);
-    }
-
     public function test_account_owner_is_not_mass_assignable(): void
     {
         $owner = User::factory()->create();
@@ -75,6 +62,8 @@ class MailModelTest extends TestCase
         $fresh = $account->fresh();
         $this->assertNotNull($fresh);
         $this->assertSame($owner->id, $fresh->user_id);
+        $this->assertSame('', DB::table('mail_accounts')->where('id', $fresh->id)->value('password'));
+        $this->assertArrayNotHasKey('password', $fresh->toArray());
     }
 
     public function test_message_content_hash_is_unique_per_user(): void

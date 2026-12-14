@@ -16,11 +16,7 @@
 
     {{-- Hero: gradient avatar, name, email, host --}}
     <div class="flex flex-col items-center pt-2 text-center">
-        @if ($user->avatar)
-            <img src="{{ route('profile.avatar') }}" alt="" class="h-20 w-20 rounded-full object-cover shadow-lg shadow-accent/30">
-        @else
-            <span class="flex h-20 w-20 items-center justify-center rounded-full ll-accent text-2xl font-semibold shadow-lg shadow-accent/30">{{ $initials }}</span>
-        @endif
+        <x-user-avatar :user="$user" size="h-20 w-20" />
         <p class="mt-3 text-xl font-bold text-gray-900 dark:text-gray-100">{{ $user->name ?: '—' }}</p>
         @if ($user->email)
             <p class="text-sm text-gray-500 dark:text-gray-400">{{ $user->email }}</p>
@@ -63,7 +59,6 @@
             ['url' => route('profile.appearance'), 'icon' => 'sun', 'tint' => '#e2915a', 'title' => __('account.nav_appearance'), 'desc' => __('account.nav_appearance_desc')],
             ['url' => route('settings.files.edit'), 'icon' => 'folder', 'tint' => '#3b9fd6', 'title' => __('settings.files_section'), 'desc' => __('settings.files_desc')],
             ['url' => route('settings.contacts.edit'), 'icon' => 'contacts', 'tint' => '#59ad6b', 'title' => __('settings.contacts_section'), 'desc' => __('settings.contacts_desc')],
-            ['url' => route('settings.paperless.edit'), 'icon' => 'inbox-arrow-down', 'tint' => '#d9a441', 'title' => __('settings.paperless_section'), 'desc' => __('settings.paperless_desc')],
             ['url' => route('settings.company.edit'), 'icon' => 'identification', 'tint' => '#7066f5', 'title' => __('settings.company_section'), 'desc' => __('settings.company_desc')],
             ['url' => route('health.index'), 'icon' => 'heart', 'tint' => '#ef4444', 'title' => __('pages.profile.health_title'), 'desc' => __('pages.profile.health_desc')],
         ];

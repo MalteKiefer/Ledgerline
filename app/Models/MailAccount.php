@@ -14,12 +14,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
- * A user's configured IMAP mail account (host/credentials + which folders to
- * sync). The password is the one plaintext secret the server must hold to run
- * the sync — `encrypted` at rest via APP_KEY, never rendered back to the
- * client. `user_id` is stamped from the authenticated user (AssignsOwner) —
- * never fillable from request input, so one user can never mass-assign an
- * account onto another.
+ * Legacy reference for archived messages. No server side IMAP access.
+ * The old NOT NULL password column is retained only for schema compatibility.
  *
  * @property ?array<int,string> $folders
  * @property ?Carbon $backfill_since
@@ -31,7 +27,7 @@ use Illuminate\Support\Carbon;
  * @property string $status
  */
 #[Fillable([
-    'name', 'host', 'port', 'username', 'password', 'encryption',
+    'name', 'host', 'port', 'username', 'encryption',
     'folders', 'backfill_since', 'delete_after_import', 'skip_spam', 'enabled', 'status', 'last_error', 'last_synced_at',
     'sync_interval_minutes',
 ])]
@@ -46,20 +42,15 @@ class MailAccount extends Model
 
     public const STATUSES = ['idle', 'syncing', 'error'];
 
-    /**
-     * Defence in depth on top of the API controllers' explicit present()
-     * arrays (which never add this key in the first place): even a stray
-     * array()/toJson() call on the model elsewhere in the codebase can never
-     * leak the password.
-     *
-     * @var list<string>
-     */
+    /** @var array<string, mixed> */
+    protected $attributes = ['password' => ''];
+
+    /** @var list<string> */
     protected $hidden = ['password'];
 
     protected function casts(): array
     {
         return [
-            'password' => 'encrypted',
             'folders' => 'array',
             'backfill_since' => 'date',
             'delete_after_import' => 'boolean',
@@ -80,35 +71,5 @@ class MailAccount extends Model
     public function messages(): HasMany
     {
         return $this->hasMany(MailMessage::class, 'account_id');
-    }
-
-    /**
-     * Effective fetch interval in minutes: the per-account override when set,
-     * otherwise the workspace default (config('mail_archive.sync_interval_minutes')).
-     */
-    public function effectiveSyncIntervalMinutes(): int
-    {
-        $override = $this->sync_interval_minutes;
-        if (is_int($override) && $override > 0) {
-            return $override;
-        }
-
-        $default = config('mail_archive.sync_interval_minutes', 30);
-
-        return max(1, is_numeric($default) ? (int) $default : 30);
-    }
-
-    /**
-     * True when this account is due for a fetch — never synced, or the last
-     * sync is at least its effective interval ago.
-     */
-    public function isDueForSync(\DateTimeInterface $now): bool
-    {
-        $last = $this->last_synced_at;
-        if ($last === null) {
-            return true;
-        }
-
-        return $last->copy()->addMinutes($this->effectiveSyncIntervalMinutes())->lessThanOrEqualTo($now);
     }
 }

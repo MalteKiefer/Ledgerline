@@ -1,56 +1,14 @@
 @php
-    $s = \App\Models\UserSetting::for(auth()->id());
     // Daily-refreshed EUR FX rates (X→EUR) for fuzzy amount suggestions; config default until the first fetch.
     $fxRates = \Illuminate\Support\Facades\Cache::get(\App\Console\Commands\FetchExchangeRates::CACHE_KEY)['rates'] ?? config('finance.fx_default');
-    // Inline the company logo as a data URI so it always renders in the printed / rasterised
-    // PDF (no network fetch, no auth/CSP round-trip that intermittently blanks the logo).
-    $companyLogo = null;
-    if ($s->company_logo_path) {
-        $logoDisk = \App\Support\BlobStore::disk();
-        if ($logoDisk->exists($s->company_logo_path)) {
-            $companyLogo = 'data:'.($logoDisk->mimeType($s->company_logo_path) ?: 'image/png').';base64,'.base64_encode($logoDisk->get($s->company_logo_path));
-        }
-    }
 @endphp
 <x-layouts.app :title="__('messages.nav.finance')">
   <div x-data="invoices({
         token: '{{ csrf_token() }}',
-        company: @js([
-            'name' => $s->company_name,
-            'address' => $s->company_address,
-            'email' => $s->company_email,
-            'phone' => $s->company_phone,
-            'tax_id' => $s->company_tax_id,
-            'vat_id' => $s->company_vat_id,
-            'iban' => $s->company_iban,
-            'bic' => $s->company_bic,
-            'bank_name' => $s->company_bank_name,
-            'website' => $s->company_website,
-            'contacts' => $s->company_contacts ?: [],
-            'logo' => $companyLogo,
-            'number_format' => $s->invoice_number_format ?: 'YYYY-NNNN',
-            'next_number' => $s->invoice_next_number,
-            'default_vat_rate' => $s->invoice_default_vat_rate,
-            'payment_terms_days' => $s->invoice_payment_terms_days,
-            'footer_text' => $s->invoice_footer_text,
-            'payment_terms_text' => $s->invoice_payment_terms_text,
-            'payment_methods' => $s->invoice_payment_methods,
-            'accent' => $s->invoice_accent_color ?: '#111827',
-            'heading' => $s->invoice_heading_color ?: '#6b7280',
-            'template' => $s->invoice_template ?: 'editorial',
-            'font' => $s->invoice_font ?: '',
-            'currency' => 'EUR',
-            'mail_enabled' => (bool) $s->invoice_mail_enabled,
-            'mail_subject' => $s->invoice_mail_subject ?: '',
-            'mail_body' => $s->invoice_mail_body ?: '',
-            'vat_ist' => (bool) $s->invoice_vat_ist,
-        ]),
         labelsByLang: @js(['de' => __('invoices', [], 'de'), 'en' => __('invoices', [], 'en')]),
         uploadUrl: '{{ url('/invoices/upload') }}',
         rawBase: '{{ url('/invoices/raw') }}',
-        sendUrl: '{{ url('/invoices/send') }}',
         reconcileUrl: '{{ url('/invoices/blobs/reconcile') }}',
-        iconUrl: '{{ url('/passwords/icon') }}',
         fxRates: @js($fxRates),
      }, {
         deleteConfirm: @js(__('invoices.delete_confirm')),
@@ -65,14 +23,10 @@
         importFailed: @js(__('invoices.import_load_failed')),
         status_draft: @js(__('invoices.status_draft')),
         print_title: @js(__('invoices.print_title')),
-        mail_sent: @js(__('invoices.mail_sent')),
         mail_failed: @js(__('invoices.mail_failed')),
-        mail_not_configured: @js(__('invoices.mail_not_configured')),
-        mail_bad_recipient: @js(__('invoices.mail_bad_recipient')),
         mail_body_default: @js(__('invoices.mail_body_default')),
         reminder_subject: @js(__('invoices.reminder_subject')),
         reminder_body: @js(__('invoices.reminder_body')),
-        reminder_sent: @js(__('invoices.reminder_sent')),
         credit_ref: @js(__('invoices.credit_ref')),
         version_reason_title: @js(__('invoices.version_reason_title')),
         version_reason_ph: @js(__('invoices.version_reason_ph')),
@@ -83,7 +37,6 @@
         version_paid: @js(__('invoices.version_paid')),
         version_sent: @js(__('invoices.version_sent')),
         trashConfirm: @js(__('invoices.trash_confirm')),
-        paperlessWarn: @js(__('files.paperless_decrypt_warn')),
         pay_invalid: @js(__('invoices.pay_invalid')),
         pay_delete_confirm: @js(__('invoices.pay_delete_confirm')),
         pay_type_bank: @js(__('invoices.pay_type_bank')),
@@ -137,8 +90,6 @@
     {{-- Zero-knowledge gate: invoices decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
 
-    {{-- Shared Paperless transfer modal (send a receipt to Paperless) --}}
-    @include('_paperless_modal')
 
     <template x-if="state === 'locked'">
       <div class="mx-auto mt-16 max-w-md ll-card !p-8 text-center">
@@ -469,11 +420,6 @@
                         <template x-if="receiptDoc.r.kind !== 'invoice'">
                           <button type="button" @click="menu = false; reanalyzeReceipt(receiptDoc)" class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-accent/5 hover:text-accent">
                             <x-icon name="arrow-path" class="h-4 w-4" />{{ __('invoices.receipt_reanalyze') }}
-                          </button>
-                        </template>
-                        <template x-if="receiptDoc.r.blob && $store.paperless.configured">
-                          <button type="button" @click="menu = false; sendReceiptToPaperless(receiptDoc)" class="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-accent/5 hover:text-accent">
-                            <x-icon name="share" class="h-4 w-4" />{{ __('paperless.send_to_paperless') }}
                           </button>
                         </template>
                         <template x-if="! receiptDoc.r.locked">
@@ -988,7 +934,7 @@
                     <div x-show="openPartnerRec.hourlyRate"><dt class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.partner_hourly_rate') }}</dt><dd class="tabular-nums text-gray-800 dark:text-gray-200" x-text="fmtMoney(openPartnerRec.hourlyRate, openPartnerRec.currency || company.currency, document.documentElement.lang)"></dd></div>
                     <div x-show="openPartnerRec.currency"><dt class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.partner_currency') }}</dt><dd class="text-gray-800 dark:text-gray-200" x-text="openPartnerRec.currency"></dd></div>
                     <div x-show="openPartnerRec.phone"><dt class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.partner_phone') }}</dt><dd class="tabular-nums text-gray-800 dark:text-gray-200" x-text="openPartnerRec.phone"></dd></div>
-                    <div x-show="openPartnerRec.url"><dt class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.partner_url') }}</dt><dd><a :href="openPartnerRec.url" target="_blank" rel="noopener" class="text-accent hover:underline break-all" x-text="openPartnerRec.url"></a></dd></div>
+                    <div x-show="openPartnerRec.url"><dt class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.partner_url') }}</dt><dd><a :href="/^https?:[/][/]/i.test(openPartnerRec.url) ? openPartnerRec.url : null" target="_blank" rel="noopener noreferrer" class="text-accent hover:underline break-all" x-text="openPartnerRec.url"></a></dd></div>
                     <div x-show="openPartnerRec.address"><dt class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.partner_address') }}</dt><dd class="whitespace-pre-line text-gray-800 dark:text-gray-200" x-text="openPartnerRec.address"></dd></div>
                     <div x-show="openPartnerRec.category"><dt class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.receipt_category') }}</dt><dd class="mt-0.5">@include('invoices._cat_badge', ['name' => 'openPartnerRec.category'])</dd></div>
                     <div x-show="openPartnerRec.note"><dt class="text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.receipt_note') }}</dt><dd class="whitespace-pre-line text-gray-800 dark:text-gray-200" x-text="openPartnerRec.note"></dd></div>
@@ -1063,7 +1009,6 @@
                         <template x-if="partnerLogoSrc(partnerEditing)"><img :src="partnerLogoSrc(partnerEditing)" alt="" class="h-8 w-8 shrink-0 rounded-lg object-contain bg-white"></template>
                         <input type="url" x-model="partnerEditing.url" placeholder="https://…" class="min-w-0 flex-1 rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
                       </div>
-                      <p class="mt-1 text-[11px] text-gray-400 dark:text-gray-500">{{ __('invoices.partner_url_hint') }}</p>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
                       <div>
@@ -2059,7 +2004,6 @@
                         <div>
                           <label class="mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('invoices.pay_url') }}</label>
                           <input type="url" x-model="payEditing.url" placeholder="https://meine-bank.de" class="w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
-                          <p class="mt-1 text-xs text-gray-400 dark:text-gray-500">{{ __('invoices.pay_url_hint') }}</p>
                         </div>
                       </div>
                     </template>
@@ -2149,11 +2093,11 @@
             </x-alert>
           </template>
 
-          @unless ($s->company_name)
+          <template x-if="! company.name">
             <p class="mt-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900 px-4 py-3 text-sm text-gray-600 dark:text-gray-400">
               {{ __('invoices.company_missing') }} <a href="{{ route('settings.company.edit') }}" class="font-medium underline">{{ __('settings.company_section') }}</a>
             </p>
-          @endunless
+          </template>
 
           {{-- Numbering cycle (per year): next number + a locked/reset control. --}}
           <div class="ll-card mt-4 flex flex-wrap items-center justify-between gap-3">
@@ -2405,9 +2349,8 @@
                 <x-action-menu-item icon="arrow-up-right" x-show="! current?.imported && current?.status === 'final'" @click="markSent(current)">{{ __('invoices.mark_sent') }}</x-action-menu-item>
                 <x-action-menu-item icon="check-circle" x-show="! current?.imported && (current?.status === 'sent' || current?.status === 'final')" @click="markPaid(current)">{{ __('invoices.mark_paid') }}</x-action-menu-item>
                 <x-action-menu-item icon="arrow-uturn-left" x-show="! current?.imported && ! isCredit(current) && (current?.status === 'final' || current?.status === 'sent' || current?.status === 'paid')" @click="createCreditNote(current)">{{ __('invoices.credit_note') }}</x-action-menu-item>
-                <x-action-menu-item icon="inbox-arrow-down" x-show="$store.paperless?.configured" @click="sendInvoiceToPaperless(current)">{{ __('invoices.send_paperless') }}</x-action-menu-item>
-                <x-action-menu-item icon="envelope" x-show="company.mail_enabled" @click="openMailInvoice(current)">{{ __('invoices.send_mail') }}</x-action-menu-item>
-                <x-action-menu-item icon="bell" x-show="company.mail_enabled && isOverdue(current)" @click="openReminderMail(current)">{{ __('invoices.send_reminder') }}</x-action-menu-item>
+                <x-action-menu-item icon="envelope" x-show="current?.number" @click="openMailInvoice(current)">{{ __('invoices.send_mail') }}</x-action-menu-item>
+                <x-action-menu-item icon="bell" x-show="isOverdue(current)" @click="openReminderMail(current)">{{ __('invoices.send_reminder') }}</x-action-menu-item>
               </x-action-menu>
             </div>
           </div>
@@ -2624,7 +2567,7 @@
           </div>
         </div>
 
-        {{-- Send invoice by e-mail (dedicated invoice SMTP) --}}
+        {{-- Local invoice email draft --}}
         <div x-show="mailOpen" x-cloak class="fixed inset-0 z-[1130] flex items-center justify-center p-4" @keydown.escape.window="closeMailInvoice()">
           <div class="absolute inset-0 bg-gray-900/60 backdrop-blur-sm" @click="closeMailInvoice()"></div>
           <div class="relative w-full w-[50vw] max-w-[50vw] rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
@@ -2640,14 +2583,13 @@
                 <input type="text" x-model="mailSubject" class="mt-1 w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm">
               </label>
               <div class="block text-sm text-gray-700 dark:text-gray-300">{{ __('invoices.mail_body_label') }}
-                <div x-ref="mailBodyEl" contenteditable="true" @input="mailBody = $event.target.innerHTML"
-                     class="mt-1 min-h-[120px] max-h-64 overflow-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent [&_a]:text-accent [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"></div>
+                <textarea x-model="mailBody" rows="5" class="mt-1 w-full rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2c2c2e] text-sm"></textarea>
               </div>
               <p class="text-xs text-gray-400">{{ __('invoices.mail_attach_note') }}</p>
             </div>
             <div class="mt-5 flex justify-end gap-2">
               <x-button variant="secondary" size="sm" @click="closeMailInvoice()">{{ __('common.cancel') }}</x-button>
-              <x-button variant="primary" size="sm" icon="envelope" ::disabled="mailBusy || ! mailTo.includes('@')" @click="confirmSendMail()">
+              <x-button variant="primary" size="sm" icon="envelope" ::disabled="mailBusy || ! mailTo.includes('@')" @click="downloadMailDraft()">
                 <span x-show="! mailBusy">{{ __('invoices.mail_send') }}</span>
                 <span x-show="mailBusy">{{ __('invoices.mail_sending') }}</span>
               </x-button>

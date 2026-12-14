@@ -27,7 +27,7 @@ class DesignSmokeRenderTest extends TestCase
             '/profile', '/profile/account', '/profile/devices', '/profile/sessions',
             '/profile/encryption', '/profile/security', '/profile/appearance', '/profile/calendar',
             '/profile/export', '/profile/danger',
-            '/settings/files', '/settings/contacts', '/settings/paperless',
+            '/settings/files', '/settings/contacts',
         ];
         foreach ($routes as $r) {
             $this->actingAs($u)->get($r)->assertOk();

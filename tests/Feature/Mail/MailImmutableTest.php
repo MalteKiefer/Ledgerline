@@ -88,13 +88,15 @@ class MailImmutableTest extends TestCase
         $account = MailAccount::factory()->create(['user_id' => $user->id]);
         $message = $this->message($user, $account);
 
+        $payload = base64_encode(random_bytes(24).pack('V', 32).random_bytes(32));
+        $key = json_encode(['suite' => 1, 'epk' => base64_encode(random_bytes(32)), 'kem_ct' => base64_encode(random_bytes(1088)), 'c' => base64_encode(random_bytes(48)), 'n' => base64_encode(random_bytes(24))], JSON_THROW_ON_ERROR);
         $this->actingAs($user)->postJson("/api/v1/mail/messages/{$message->id}/envelope", [
-            'envelope' => 'BASE64BLOB', 'envelope_key' => '{"suite":1}',
+            'envelope' => $payload, 'envelope_key' => $key,
         ])->assertOk()->assertJson(['stored' => true]);
 
         $this->actingAs($user)->getJson('/api/v1/mail/messages')
-            ->assertJsonPath('data.0.envelope', 'BASE64BLOB')
-            ->assertJsonPath('data.0.envelope_key', '{"suite":1}');
+            ->assertJsonPath('data.0.envelope', $payload)
+            ->assertJsonPath('data.0.envelope_key', $key);
     }
 
     public function test_a_user_cannot_store_an_envelope_on_another_users_message(): void

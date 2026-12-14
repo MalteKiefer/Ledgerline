@@ -6,7 +6,7 @@ return [
     'title' => 'Explore',
     'heatmap' => 'Heatmap',
     'subtitle' => 'Your tracks and geotagged photos on a private map.',
-    'search_ph' => 'Search a place, POI, coordinates or Google-Maps link',
+    'search_ph' => 'Track name or coordinates',
     'search_go' => 'Search',
     'search_result' => 'Found: :place',
     'search_not_found' => 'Nothing found for that search.',
@@ -21,7 +21,7 @@ return [
     'empty_tracks' => 'No tracks yet. Import a GPX, KML, KMZ, TCX or FIT file to get started.',
     'empty_media' => 'No geotagged photos found. Import tracks to place time-stamped photos automatically.',
     'load_failed' => 'Could not load the map.',
-    'map_unavailable' => 'The map is not available (no tile server configured).',
+    'map_unavailable' => 'Could not display the coordinate grid.',
 
     // Import
     'import' => 'Import track',
