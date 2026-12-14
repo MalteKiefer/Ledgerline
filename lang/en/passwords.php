@@ -247,4 +247,8 @@ return [
     'f_state' => 'State / Province',
     'f_zip' => 'ZIP / Postal code',
     'f_country' => 'Country',
+    'fmt_ledgerline_encrypted' => 'Ledgerline encrypted JSON',
+    'import_file' => 'Choose password import file',
+    'import_ledgerline_unsupported' => 'The export contains passkeys or Ledgerline item types this importer cannot restore. No items were imported.',
+    'import_ledgerline_pending' => 'These items were processed locally, but the server has not confirmed the save. Verify the destination after reconnecting before importing again.',
 ];

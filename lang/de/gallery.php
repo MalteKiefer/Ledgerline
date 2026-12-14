@@ -214,5 +214,7 @@ return [
     'share_err_bad_key' => 'Der Schlüssel dieses Links ist ungültig — das Album kann nicht entschlüsselt werden.',
     'share_err_wrong_password' => 'Falsches Passwort.',
     'download' => 'Herunterladen',
+    'bulk_download_failed' => 'Der Download konnte nicht abgeschlossen werden. Es wurde kein unvollständiges Archiv gespeichert.',
+    'zip_limit' => 'Ein ZIP darf 128 MiB und 10 000 Einträge enthalten. Wähle weniger Fotos aus oder lade ein großes Original einzeln.',
     'download_failed' => 'Download fehlgeschlagen.',
 ];

@@ -97,3 +97,13 @@ pending.
 
 Document each provider, approved expiry and observed deletion separately.
 Do not use production coordinates, user records or secrets for these checks.
+
+Gallery ZIP exports decrypt on the unlocked device and contain plaintext originals.
+The browser keeps the archive within its size limits and discards it if an original is unavailable.
+
+Profile transfer guidance distinguishes signing in to the same vault from moving
+supported module data into a different vault. File and gallery ZIP exports are
+plaintext. The supported password import opens an independently protected
+Ledgerline export in the browser and saves the records into the destination
+vault. Shared content, passkeys in password exports and account credentials
+are not silently migrated.

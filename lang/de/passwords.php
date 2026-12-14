@@ -247,4 +247,8 @@ return [
     'f_state' => 'Bundesland / Region',
     'f_zip' => 'PLZ / Postleitzahl',
     'f_country' => 'Land',
+    'fmt_ledgerline_encrypted' => 'Ledgerline, verschlüsseltes JSON',
+    'import_file' => 'Importdatei für Passwörter auswählen',
+    'import_ledgerline_unsupported' => 'Der Export enthält Passkeys oder Ledgerline Eintragstypen, die sich hier nicht wiederherstellen lassen. Es wurden keine Einträge importiert.',
+    'import_ledgerline_pending' => 'Die Einträge wurden lokal verarbeitet. Der Server hat die Speicherung noch nicht bestätigt. Prüfe das Zielkonto nach erneuter Verbindung, bevor du erneut importierst.',
 ];
