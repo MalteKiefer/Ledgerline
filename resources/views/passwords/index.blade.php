@@ -736,13 +736,14 @@
         </x-dialog>
 
         {{-- Import modal --}}
-        <x-dialog show="importOpen" close="importOpen = false" layer="z-[961]">
+        <x-dialog show="importOpen" close="_closeImport()" layer="z-[961]">
           <div class="relative ll-dialog-wide rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] p-5 shadow-xl">
-            <div class="flex items-center justify-between"><h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('passwords.import') }}</h3><button type="button" @click="importOpen = false" class="rounded p-1 text-gray-400 hover:bg-accent/5"><x-icon name="x-mark" class="h-5 w-5" /></button></div>
+            <div class="flex items-center justify-between"><h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('passwords.import') }}</h3><button type="button" @click="_closeImport()" class="rounded p-1 text-gray-400 hover:bg-accent/5"><x-icon name="x-mark" class="h-5 w-5" /></button></div>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ __('passwords.import_intro') }}</p>
             <label class="mt-4 block text-xs font-medium text-gray-500 dark:text-gray-400">{{ __('passwords.import_format') }}
               <select x-model="importFormat" class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm focus:border-accent focus:ring-accent">
                 <option value="auto">{{ __('passwords.fmt_auto') }}</option>
+                <option value="ledgerline_encrypted">{{ __('passwords.fmt_ledgerline_encrypted') }}</option>
                 <option value="bitwarden_json">{{ __('passwords.fmt_bitwarden_json') }}</option>
                 <option value="bitwarden_csv">{{ __('passwords.fmt_bitwarden_csv') }}</option>
                 <option value="onepassword">{{ __('passwords.fmt_onepassword') }}</option>
@@ -757,15 +758,21 @@
               </select>
             </label>
             <p class="mt-1 text-[11px] text-gray-400">{{ __('passwords.import_folder_note') }}</p>
+            <label x-show="importFormat === 'ledgerline_encrypted'" x-cloak class="mt-4 block text-xs font-medium text-gray-500 dark:text-gray-400">
+              {{ __('passwords.export_passphrase') }}
+              <input type="password" x-model="importPassphrase" autocomplete="off" class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm">
+            </label>
             <div class="mt-4">
-              <input type="file" accept=".json,.csv,text/csv,application/json" @change="importFile($event)" :disabled="importing" class="block w-full text-sm text-gray-600 dark:text-gray-300 file:mr-3 file:rounded-md file:border-0 file:ll-accent file:px-3 file:py-2 file:text-sm file:font-medium">
+              <input type="file" accept=".json,.csv,text/csv,application/json" @change="importFile($event)" :disabled="importing || (importFormat === 'ledgerline_encrypted' && !importPassphrase.trim())" aria-label="{{ __('passwords.import_file') }}" class="block w-full text-sm text-gray-600 dark:text-gray-300 file:mr-3 file:rounded-md file:border-0 file:ll-accent file:px-3 file:py-2 file:text-sm file:font-medium">
             </div>
             <p x-show="importing" x-cloak class="mt-3 text-sm text-gray-500 dark:text-gray-400">{{ __('passwords.import_running') }}</p>
             <p x-show="importResult && importResult.ok" x-cloak class="mt-3 text-sm text-green-600 dark:text-green-400" x-text="@js(__('passwords.import_done', ['count' => '{n}'])).replace('{n}', importResult ? importResult.count : 0)"></p>
-            <p x-show="importResult && ! importResult.ok" x-cloak class="mt-3 text-sm text-red-600 dark:text-red-400">{{ __('passwords.import_failed') }}</p>
+            <p x-show="importResult && !importResult.ok && !importResult.unsupported && !importResult.pending" x-cloak class="mt-3 text-sm text-red-600 dark:text-red-400">{{ __('passwords.import_failed') }}</p>
+            <p x-show="importResult?.pending" x-cloak role="alert" class="mt-3 text-sm text-amber-700 dark:text-amber-400">{{ __('passwords.import_ledgerline_pending') }}</p>
+            <p x-show="importResult?.unsupported" x-cloak role="alert" class="mt-3 text-sm text-red-600 dark:text-red-400">{{ __('passwords.import_ledgerline_unsupported') }}</p>
             <p class="mt-3 text-[11px] leading-relaxed text-gray-400">{{ __('passwords.import_hint') }}</p>
             <div class="mt-4 flex justify-end">
-              <button type="button" @click="importOpen = false" class="rounded-md px-4 py-2 text-sm font-medium text-gray-500 hover:bg-accent/5">{{ __('passwords.close') }}</button>
+              <button type="button" @click="_closeImport()" class="rounded-md px-4 py-2 text-sm font-medium text-gray-500 hover:bg-accent/5">{{ __('passwords.close') }}</button>
             </div>
           </div>
         </x-dialog>

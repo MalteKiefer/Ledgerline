@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Guide device and account transfers in the profile. Export the private file tree locally and import supported password records directly from an encrypted Ledgerline export.
+
 * Save gallery selections as ZIP archives only when every selected original was retrieved. Cap ZIP downloads at 128 MiB and 10,000 entries.
 
 * Use the current PHPUnit option to keep isolated restore runs out of test history.

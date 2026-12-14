@@ -104,6 +104,10 @@
             </div>
             {{-- Browser actions (hidden in the trash view); empty-trash shown there --}}
             <div class="flex flex-wrap items-center gap-2">
+                <x-button variant="secondary" size="sm" icon="arrow-down-tray"
+                    x-show="view === 'files' && cwd === null && !_isSharedContext()" ::disabled="dl.active" @click="downloadFolder()">
+                    {{ __('files.export_private_files') }}
+                </x-button>
                 <template x-if="view === 'files' && _canEditActive()">
                     {{-- Upload (hidden for shared-folder viewers) --}}
                     <label title="{{ __('files.upload') }}" aria-label="{{ __('files.upload') }}"

@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
-import { folderArchive } from '../components/files-subtree';
+import { collectSubtree, folderArchive } from '../components/files-subtree';
+import passwords from '../components/passwords';
+import { encryptExport } from '../shared/vault-export';
 import calendar from '../components/calendar';
 import mail from '../components/mail-archive';
 import contacts from '../components/contacts';
@@ -24,6 +26,51 @@ it('exports originals into their folder without trash or path traversal', async 
     expect(files['Root/removed']).toBeUndefined();
     tree.files[0].name = '../one';
     await expect(folderArchive(tree, read)).rejects.toThrow();
+});
+
+it('can export root and nested private originals without sharing information', async () => {
+    const folders = [{ id: 'my-folder', name: 'Root', parent: null, share: 'link' }];
+    const files = [{ id: 'top', name: 'top.txt', folder: null, size: 1 }, { id: 'child', name: 'child.txt', folder: 'my-folder', size: 1, share: 'link' }];
+    const tree = collectSubtree(folders, files, null);
+    expect(tree.folders[0]).not.toHaveProperty('share');
+    expect(tree.files[1]).not.toHaveProperty('share');
+    expect(Object.keys(unzipSync(await folderArchive(tree, () => Uint8Array.of(1))))).toEqual(['Root/', 'top.txt', 'Root/child.txt']);
+});
+
+it('imports eligible password exports in a new vault without opening extra network requests', { timeout: 20000 }, async () => {
+    vi.stubGlobal('window', {});
+    const format = 'ledgerline_encrypted';
+    const defaultFolder = { id: 'dest', name: 'Destination' };
+    const exportPassphrase = 'local distinct export passphrase';
+    const login = { type: 1, name: 'Example', login: { username: 'name', password: 'pass' } };
+    const flush = vi.fn().mockResolvedValue(true);
+    const page = Object.assign(passwords(), {
+        items: [], folders: [defaultFolder], $store: { vault: { unlocked: true } },
+        _save: vi.fn(), _store: () => ({ flush }), _importIcons: vi.fn(),
+    });
+    const importEncrypted = async (item, passphrase) => {
+        const envelope = await encryptExport(JSON.stringify({ items: [item] }), exportPassphrase);
+        page.openImport();
+        page.importFormat = format;
+        page.importPassphrase = passphrase;
+        await page.importFile({ target: { files: [new File([envelope], 'portable.json')] } });
+        expect(page.importPassphrase).toBe('');
+    };
+
+    await importEncrypted(login, exportPassphrase);
+    expect(page.importResult).toEqual({ ok: true, count: 1 });
+    expect(page.items[0]).toMatchObject({ title: 'Example', folder: 'dest', fields: { username: 'name', password: 'pass' } });
+    expect(flush).toHaveBeenCalledOnce();
+    expect(page._importIcons).not.toHaveBeenCalled();
+
+    await importEncrypted(login, 'different passphrase');
+    expect(page.items).toHaveLength(1);
+    expect(page.importResult.ok).toBe(false);
+
+    await importEncrypted({ ...login, login: { ...login.login, fido2Credentials: [{}] } }, exportPassphrase);
+    expect(page.items).toHaveLength(1);
+    expect(page.importResult.unsupported).toBe(true);
+    expect(flush).toHaveBeenCalledOnce();
 });
 
 it('never saves a partial gallery download and names every verified original uniquely', async () => {

@@ -9,7 +9,7 @@ import { Vault, VaultShareCrypto } from '../vault';
 import { mergeManifest } from '../shared/manifest-merge';
 import { apiRequest, jsonHeaders, getJson, postForm } from '../shared/api';
 import { estimateStrength } from '../shared/strength';
-import { buildBitwardenJson, buildCsv, encryptExport } from '../shared/vault-export';
+import { buildBitwardenJson, buildCsv, decryptExport, encryptExport } from '../shared/vault-export';
 import { saveBlobAs } from '../shared/dom';
 
 // Base set of secret field keys. versionDiff extends this with the extra
@@ -34,7 +34,7 @@ export const TYPES = {
 };
 
 export default (config = {}, labels = {}) => ({
-    ...zkModule({ store: 'passwords', instance: () => window.LLPasswordsStore, afterLoad: (self, ms) => { ms._afterRebase = () => { if (self.current && ! self.current.vaultId && self.current.id) { const live = (self.items || []).find((i) => i.id === self.current.id); if (live) self.current = live; } }; }, map: { secrets: 'items', secretFolders: 'folders' }, onLock: (self) => { self.breachMap = {}; self.current = null; self.draft = null; self.view = 'list'; self._sharedKeys = {}; self.sharedItems = {}; self.sharedVaults = []; self._sharedVersion = {}; self._sharedBase = {}; if (self._strengthTimer) { clearTimeout(self._strengthTimer); self._strengthTimer = null; } } }),
+    ...zkModule({ store: 'passwords', instance: () => window.LLPasswordsStore, afterLoad: (self, ms) => { ms._afterRebase = () => { if (self.current && ! self.current.vaultId && self.current.id) { const live = (self.items || []).find((i) => i.id === self.current.id); if (live) self.current = live; } }; }, map: { secrets: 'items', secretFolders: 'folders' }, onLock: (self) => { self.breachMap = {}; self.current = null; self.draft = null; self.view = 'list'; self._sharedKeys = {}; self.sharedItems = {}; self.sharedVaults = []; self._sharedVersion = {}; self._sharedBase = {}; self._closeImport(); self._closeExport(); if (self._strengthTimer) { clearTimeout(self._strengthTimer); self._strengthTimer = null; } } }),
 
     items: [],
     folders: [],
@@ -768,25 +768,76 @@ export default (config = {}, labels = {}) => ({
     importOpen: false,
     importFormat: 'auto',
     importFolderId: '',
+    importPassphrase: '',
     importResult: null,
     importing: false,
-    openImport() { this.importOpen = true; this.importFormat = 'auto'; this.importResult = null; this.importFolderId = this.folders.some((f) => f.id === this.filterFolder) ? this.filterFolder : ((this.folders[0] && this.folders[0].id) || ''); },
+    openImport() {
+        this.importOpen = true;
+        this.importFormat = 'auto';
+        this.importResult = null;
+        this.importPassphrase = '';
+        this.importFolderId = this.folders.some(f => f.id === this.filterFolder) ? this.filterFolder : (this.folders[0]?.id ?? '');
+    },
+    _closeImport() {
+        this.importOpen = false;
+        this.importPassphrase = '';
+        this.importResult = null;
+    },
     async importFile(ev) {
-        const file = ev.target.files[0]; if (! file) return;
+        const file = ev.target.files[0];
         ev.target.value = '';
-        this.importing = true; this.importResult = null;
+        if (!file || this.importing || !this.$store.vault.unlocked) return;
+        const items = this.items;
+        const folders = this.folders;
+        const { importFormat, importFolderId, importPassphrase } = this;
+        const active = () => this.importOpen && this.$store.vault.unlocked && this.items === items && this.folders === folders;
+        this.importPassphrase = '';
+        this.importing = true;
+        this.importResult = null;
         try {
+            if (importFormat === 'ledgerline_encrypted' && file.size > 16 * 1024 * 1024) throw new Error('Import limit');
             const text = await file.text();
-            const recs = this._parseImport(text, this.importFormat);
-            if (! recs.length) { this.importResult = { ok: false, count: 0 }; return; }
-            // Every imported item lands in the chosen target vault — never folderless.
-            let target = this.folders.some((f) => f.id === this.importFolderId) ? this.importFolderId : ((this.folders[0] && this.folders[0].id) || null);
-            if (! target) { target = crypto.randomUUID(); this.folders.push({ id: target, name: labels.defaultVaultName || 'Privat', role: 'manage' }); }
-            for (const r of recs) { this._normalizeRecord(r); r.folder = target; this.items.unshift(r); }
+            if (!active()) return;
+            let source = text;
+            let format = importFormat;
+            if (importFormat === 'ledgerline_encrypted') {
+                if (!importPassphrase.trim()) throw new Error('Missing export passphrase');
+                source = await decryptExport(text, importPassphrase);
+                const { items: contents } = JSON.parse(source);
+                if (!Array.isArray(contents) || contents.some(item => (
+                    ![1, 2, 3, 4].includes(item.type) || item.login?.fido2Credentials?.length
+                    || item.fields?.some(field => field.name === '_ledgerline_type')
+                ))) {
+                    if (active()) this.importResult = { ok: false, unsupported: true };
+                    return;
+                }
+                format = 'bitwarden_json';
+            }
+            if (!active()) return;
+            const recs = this._parseImport(source, format);
+            if (!recs.length) { this.importResult = { ok: false, count: 0 }; return; }
+            // Every imported item lands in the chosen personal vault.
+            let target = folders.some(f => f.id === importFolderId) ? importFolderId : (folders[0]?.id ?? null);
+            if (!target) {
+                target = crypto.randomUUID();
+                folders.push({ id: target, name: labels.defaultVaultName || 'Privat', role: 'manage' });
+            }
+            for (const record of recs) {
+                this._normalizeRecord(record);
+                record.folder = target;
+                items.unshift(record);
+            }
             this._save();
+            if (importFormat === 'ledgerline_encrypted') {
+                const saved = await this._store().flush();
+                if (active()) this.importResult = saved ? { ok: true, count: recs.length } : { ok: false, pending: true };
+                return;
+            }
             this.importResult = { ok: true, count: recs.length };
-            this._importIcons(recs.filter((r) => r.type === 'login'));
-        } catch (e) { this.importResult = { ok: false, count: 0 }; } finally { this.importing = false; }
+            this._importIcons(recs.filter(record => record.type === 'login'));
+        } catch {
+            if (active()) this.importResult = { ok: false, count: 0 };
+        } finally { this.importing = false; }
     },
     async _importIcons(list) { for (const r of list) { try { await this._fetchIcon(r); } catch (e) { /* best effort */ } } },
 
@@ -934,11 +985,22 @@ export default (config = {}, labels = {}) => ({
                 rec.fields.urls = (it.login.uris || []).map((u) => u.uri).filter(Boolean);
                 rec.fields.totp = this._totpSecret(it.login.totp || '');
                 rec.fields.note = it.notes || '';
+            } else if (it.type === 4 && it.identity) {
+                rec = this._newRecord('identity', it.name);
+                const id = it.identity;
+                for (const key of ['firstName', 'lastName', 'email', 'phone', 'company', 'city', 'state', 'country']) {
+                    rec.fields[key] = id[key] || '';
+                }
+                rec.fields.street = id.address1 || '';
+                rec.fields.zip = id.postalCode || '';
+                rec.fields.note = it.notes || '';
             } else {
-                rec = this._newRecord('password', it.name);
+                rec = this._newRecord(it.type === 2 ? 'secure_note' : 'password', it.name);
                 rec.fields.note = it.notes || '';
             }
-            for (const f of (it.fields || [])) if (f.name || f.value) rec.custom.push({ label: f.name || '', value: String(f.value ?? ''), kind: f.type === 1 ? 'secret' : 'text' });
+            for (const f of (it.fields || [])) if (f.name || f.value) rec.custom.push({
+                label: f.name || '', value: String(f.value ?? ''), kind: f.type === 1 ? 'secret' : (f.type === 3 ? 'url' : 'text'),
+            });
             if (it.favorite) rec.favorite = true;
             if (it.folderId && folderById[it.folderId]) this._addFolderTags(rec, folderById[it.folderId]);
             out.push(rec);

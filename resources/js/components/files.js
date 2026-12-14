@@ -1985,23 +1985,31 @@ export default (config = {}, labels = {}) => ({
         });
     },
 
-    async downloadFolder(row) {
-        if (row.shared || this._isSharedContext() || this.dl.active) return;
+    async downloadFolder(row = null) {
+        if (row?.shared || this._isSharedContext() || this.dl.active || !this.$store.vault.unlocked) return;
+        if (window.LLFilesStore.degraded) { this.error = labels.downloadFailed; return; }
+        const session = fileText;
         const manifest = this.manifest;
         if (!await this.$store.confirm.ask(labels.zipWarning)) return;
-        const active = () => this.$store.vault.unlocked && this.manifest === manifest;
+        const active = () => this.$store.vault.unlocked && this.manifest === manifest && session === fileText;
         if (!active()) return;
         this.dl = { active: true, done: 0, total: 1 };
         try {
-            const tree = collectSubtree(manifest.folders, manifest.files, row.id);
+            const tree = collectSubtree(manifest.folders, manifest.files, row?.id ?? null);
+            if (!row && (tree.folders.length !== manifest.folders.length
+                || tree.files.filter(f => !f.trashed).length !== manifest.files.filter(f => !f.trashed).length)) {
+                throw new Error('Unreachable metadata');
+            }
             this.dl.total = tree.files.filter(f => !f.trashed).length || 1;
-            const archive = await folderArchive(tree, async file => {
+            const archive = await folderArchive(tree, async (file, remaining) => {
                 if (!active()) throw new Error('Locked');
-                const bytes = await this.fetchPlain(file);
+                if (!file.blob || !file.encFileKey) throw new Error('Missing original');
+                const bytes = await fetchDecrypt(config.rawBase, file.blob, file.encFileKey, Math.ceil(remaining * 1.25) + 65536);
+                if (!active()) throw new Error('Locked');
                 this.dl.done++;
                 return bytes;
             });
-            if (active()) saveBlobAs(archive, 'ledgerline-files.zip', 'application/zip');
+            if (active()) saveBlobAs(archive, row ? 'ledgerline-files.zip' : 'ledgerline-private-files.zip', 'application/zip');
         } catch (e) {
             if (active()) this.error = e.message === 'archive limit' ? labels.zipLimit : labels.downloadFailed;
         } finally { this.dl.active = false; }

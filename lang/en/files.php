@@ -179,4 +179,5 @@ return [
     'folder_zip' => 'Save originals as ZIP',
     'zip_warning' => 'Current files in this folder will be saved without encryption. Trash and earlier versions are excluded. Continue?',
     'zip_limit' => 'Limit of 128 MiB and 10,000 entries. Download subfolders or individual files.',
+    'export_private_files' => 'Export private files',
 ];

@@ -14,7 +14,7 @@ export function collectSubtree(folders, files, rootId) {
     while (grew) {
         grew = false;
         for (const f of folders) {
-            if (f.parent && keepFolders.has(f.parent) && ! keepFolders.has(f.id)) { keepFolders.add(f.id); grew = true; }
+            if (keepFolders.has(f.parent ?? null) && ! keepFolders.has(f.id)) { keepFolders.add(f.id); grew = true; }
         }
     }
     const outFolders = folders.filter((f) => keepFolders.has(f.id))
@@ -58,10 +58,10 @@ export async function folderArchive(tree, read) {
     let total = 0;
     for (const file of files) {
         const path = entry(directory(file.folder), file.name);
-        entries[path] = new Uint8Array(await read(file));
+        entries[path] = new Uint8Array(await read(file, limit - total));
         total += entries[path].length;
         if (total > limit) throw new Error('archive limit');
     }
-    const { zipSync } = await import('fflate');
-    return zipSync(entries, { level: 0 });
+    const { zip } = await import('fflate');
+    return new Promise((resolve, reject) => zip(entries, { level: 0 }, (error, data) => error ? reject(error) : resolve(data)));
 }
