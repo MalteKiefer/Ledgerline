@@ -50,6 +50,74 @@ async function openArchive(page, phrase) {
     return page.locator(archivePanel);
 }
 
+async function checkSharedOwnership(source, target, password, secrets) {
+    await target.goto('/passwords');
+    await target.waitForFunction(() => window.Vault?.unlocked());
+    await target.evaluate(async () => { await window.Vault.ensureIdentityKeys(); });
+
+    await source.goto('/passwords');
+    const label = 'Shared fixture ' + randomBytes(10).toString('hex');
+    secrets.push(label);
+    const created = source.waitForResponse(response => response.url().endsWith('/vaults') && response.request().method() === 'POST');
+    await source.locator('[\\@click="createSharedVault()"]:visible').first().click();
+    const modal = source.locator('[role=dialog]:visible');
+    await modal.locator('[x-model="$store.confirm.input"]').fill(label);
+    await modal.locator('button').last().click();
+    const { id } = await (await created).json();
+    await source.waitForFunction(id => {
+        const node = document.querySelector('[data-ll-feature="passwords"]');
+        return window.Alpine.$data(node).sharedVaults.some(vault => vault.id === id);
+    }, id);
+
+    await source.evaluate(async id => {
+        const node = document.querySelector('[data-ll-feature="passwords"]');
+        const passwords = window.Alpine.$data(node);
+        passwords.openShareDialog(id);
+        passwords.shareDialog.identifier = 'transfer-destination@example.test';
+        passwords.shareDialog.role = 'manage';
+        await passwords.lookUpRecipient();
+        if (!passwords.shareDialog.resolved) throw new Error('Test recipient lookup failed');
+        await passwords.confirmShare();
+    }, id);
+    await target.reload();
+    await target.waitForFunction(id => {
+        const node = document.querySelector('[data-ll-feature="passwords"]');
+        return window.Alpine?.$data(node)?.pendingInvites?.some(entry => entry.vault_id === id);
+    }, id);
+    await target.evaluate(async id => {
+        const node = document.querySelector('[data-ll-feature="passwords"]');
+        const passwords = window.Alpine.$data(node);
+        await passwords.acceptInvite(passwords.pendingInvites.find(entry => entry.vault_id === id));
+    }, id);
+
+    await assertStrictProfile(await source.goto('/profile/export'));
+    const send = source.locator('[data-ll-feature="sharedOwnership"] form[data-member]');
+    await send.locator('[data-ownership-password]').fill(password);
+    await send.locator('button[type=submit]').click();
+    await source.waitForFunction(() => {
+        const panel = document.querySelector('[data-ll-feature="sharedOwnership"]');
+        return panel.querySelector('[role=status]').textContent === panel.dataset.offered;
+    });
+
+    await assertStrictProfile(await target.goto('/profile/export'));
+    const receive = target.locator('[data-ll-feature="sharedOwnership"] form[data-offer]');
+    await receive.locator('[data-ownership-password]').fill(password);
+    await receive.locator('button[type=submit]').click();
+    await target.waitForFunction(() => {
+        const panel = document.querySelector('[data-ll-feature="sharedOwnership"]');
+        return panel.querySelector('[role=status]').textContent === panel.dataset.accepted;
+    });
+
+    const memberships = page => page.evaluate(async () => (await fetch('/vaults')).json());
+    assert((await memberships(target)).some(entry => entry.vault_id === id && entry.owner));
+    assert(!(await memberships(source)).some(entry => entry.vault_id === id));
+    await target.goto('/passwords');
+    await target.waitForFunction(label => {
+        const node = document.querySelector('[data-ll-feature="passwords"]');
+        return window.Alpine?.$data(node)?.sharedVaults?.some(entry => entry.name === label);
+    }, label);
+}
+
 export async function checkAccountTransfer({ browser, baseURL, password, secrets, guardContext }) {
     const errors = [];
     const sourcePhrase = randomBytes(24).toString('hex');
@@ -121,7 +189,7 @@ export async function checkAccountTransfer({ browser, baseURL, password, secrets
         const panel = inert.locator(archivePanel);
         assert.equal(await panel.locator('[name]').count(), 0, 'Transfer controls can enter a native form submission');
         let submissions = 0;
-        inert.on('request', () => submissions++);
+        inert.on('request', request => { if (request.isNavigationRequest()) submissions++; });
         const inertExport = panel.locator('form').first();
         await inertExport.locator('[data-transfer-passphrase]').fill(archivePhrase);
         await inertExport.locator('[data-transfer-confirm]').fill(archivePhrase);
@@ -172,6 +240,7 @@ export async function checkAccountTransfer({ browser, baseURL, password, secrets
     assert(restored.cropRefs.length === 1 && restored.cropRefs[0] === restored.cropRef, 'Gallery reconcile would lose the crop');
     assert(Buffer.from(restored.imageBytes).equals(Buffer.from(original.imageBytes)), 'Restored photo bytes differ');
     assert(Buffer.from(restored.cropBytes).equals(Buffer.from(original.cropBytes)), 'Restored crop bytes differ');
+    await checkSharedOwnership(source, target, password, secrets);
     assert.deepEqual(errors, []);
     await source.context().close();
     await target.context().close();

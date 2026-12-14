@@ -154,6 +154,8 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/account/transfer/{run}/multipart/{blob}/complete', [AccountTransferController::class, 'multipartComplete'])
         ->whereUuid(['run', 'blob'])
         ->middleware('throttle:120,1,account-transfer-multipart-complete:')->name('account.transfer.multipart.complete');
+    Route::delete('/account/shared-ownership/offer/{offer}', [SharedVaultOwnershipController::class, 'cancel'])
+        ->whereUuid('offer')->middleware(['throttle:12,1,shared-ownership-change:', RequireCurrentPassword::class])->name('account.shared-ownership.cancel');
     Route::delete('/account/other-devices', [AccountController::class, 'revokeOtherDevices'])->middleware('throttle:5,1,device-loss:')->name('account.devices.revoke-others');
     Route::delete('/account/sessions/{id}', [AccountController::class, 'revokeSession'])->name('account.sessions.revoke');
     Route::delete('/account', [AccountController::class, 'destroy'])->middleware(['throttle:10,1,account-delete:', RequireCurrentPassword::class])->name('account.destroy');

@@ -36,13 +36,15 @@ final class SharedVaultOwnershipController extends Controller
             }
         }
 
-        $offers = SharedVaultOwnershipOffer::query()->where('target_id', $user->id)
-            ->where('expires_at', '>', now())->whereNull('accepted_at')
-            ->join('users', 'users.id', '=', 'shared_vault_ownership_offers.source_id')
-            ->join('shared_vaults', 'shared_vaults.id', '=', 'shared_vault_ownership_offers.vault_id')
-            ->get(['shared_vault_ownership_offers.id', 'vault_id', 'kind', 'email', 'expires_at']);
+        $offers = SharedVaultOwnershipOffer::query()->where('expires_at', '>', now())->whereNull('accepted_at')
+            ->join('shared_vaults', 'shared_vaults.id', '=', 'shared_vault_ownership_offers.vault_id');
+        $columns = ['shared_vault_ownership_offers.id', 'vault_id', 'kind', 'email', 'expires_at'];
+        $incoming = (clone $offers)->where('target_id', $user->id)
+            ->join('users', 'users.id', '=', 'shared_vault_ownership_offers.source_id')->get($columns);
+        $outgoing = $offers->where('source_id', $user->id)
+            ->join('users', 'users.id', '=', 'shared_vault_ownership_offers.target_id')->get($columns);
 
-        return response()->json(['eligible' => $eligible, 'offers' => $offers])
+        return response()->json(['eligible' => $eligible, 'offers' => $incoming, 'outgoing' => $outgoing])
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -120,6 +122,23 @@ final class SharedVaultOwnershipController extends Controller
                 $offer->saveOrFail();
                 AuditLog::record('vault.ownership.transferred', $vault, ['source_id' => $offer->source_id]);
             })));
+
+        return response()->json(['ok' => true])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function cancel(Request $request, string $offer): JsonResponse
+    {
+        $sourceId = (int) $this->requireUser($request)->id;
+        $candidate = SharedVaultOwnershipOffer::query()->where('source_id', $sourceId)->whereKey($offer)->firstOrFail();
+
+        DB::transaction(function () use ($candidate): void {
+            $vault = SharedVault::query()->whereKey($candidate->vault_id)->firstOrFail();
+            $vault->store()->lockForUpdate()->firstOrFail();
+            $current = SharedVaultOwnershipOffer::query()->whereKey($candidate->id)->lockForUpdate()->firstOrFail();
+            abort_if($current->accepted_at !== null, 409);
+            $current->delete();
+            AuditLog::record('vault.ownership.offer_cancelled', $vault, ['target_id' => $candidate->target_id]);
+        });
 
         return response()->json(['ok' => true])->header('Cache-Control', 'private, no-store');
     }

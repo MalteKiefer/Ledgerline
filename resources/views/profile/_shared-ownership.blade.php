@@ -2,6 +2,7 @@
     data-failed="{{ __('account.ownership_failed') }}"
     data-unlock="{{ __('account.ownership_unlock') }}"
     data-offered="{{ __('account.ownership_offered') }}"
+    data-cancelled="{{ __('account.ownership_cancelled') }}"
     data-accepted="{{ __('account.ownership_accepted') }}">
     <h2 class="text-lg font-semibold">{{ __('account.ownership_heading') }}</h2>
     <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ __('account.ownership_description') }}</p>
@@ -21,6 +22,17 @@
                             class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700">
                     </label>
                     <x-button type="submit" variant="secondary" ::disabled="busy">{{ __('account.ownership_offer') }}</x-button>
+                </form>
+            </template>
+            <template x-for="item in outgoing" :key="item.id">
+                <form method="dialog" @submit.prevent="cancel" :data-offer="item.id" class="mt-4 space-y-3 border-t pt-3">
+                    <p class="text-sm"><span x-text="item.email"></span> · <span x-text="item.kind"></span></p>
+                    <label class="block text-sm">
+                        {{ __('account.archive_account_password') }}
+                        <input type="password" data-ownership-password autocomplete="current-password" maxlength="4096" required
+                            class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700">
+                    </label>
+                    <x-button type="submit" variant="secondary" ::disabled="busy">{{ __('account.ownership_cancel') }}</x-button>
                 </form>
             </template>
         </div>

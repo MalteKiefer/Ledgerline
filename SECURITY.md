@@ -168,7 +168,8 @@ destination first accepts a manager invitation with its own hybrid identity
 wrap. Both parties confirm their current account password and verify the
 space with their unlocked vaults. The server requires the active manager role,
 the registered recipient fingerprint and the same store version and wrapped key
-at acceptance. An offer expires after 30 minutes. The transfer preserves the
+at acceptance. The sender can cancel an offer until acceptance. Offers expire
+after 30 minutes. The transfer preserves the
 space, ciphertext, other member grants and pending invitations, and charges
 shared folder bytes to the new owner. The prior owner loses membership. It is
 possible for prior authorized readers to retain earlier material and knowledge

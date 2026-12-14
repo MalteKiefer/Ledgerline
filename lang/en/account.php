@@ -182,4 +182,6 @@ return [
     'ownership_accepted' => 'Ownership transferred.',
     'ownership_unlock' => 'Unlock your vault to verify the shared space.',
     'ownership_failed' => 'The transfer could not be verified or completed. Reload the page before trying again.',
+    'ownership_cancel' => 'Cancel ownership offer',
+    'ownership_cancelled' => 'Ownership offer cancelled.',
 ];

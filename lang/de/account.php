@@ -182,4 +182,6 @@ return [
     'ownership_accepted' => 'Eigentum übertragen.',
     'ownership_unlock' => 'Entsperre deinen Tresor, um den geteilten Bereich zu prüfen.',
     'ownership_failed' => 'Die Übertragung konnte nicht geprüft oder abgeschlossen werden. Lade die Seite vor einem erneuten Versuch neu.',
+    'ownership_cancel' => 'Angebot zurückziehen',
+    'ownership_cancelled' => 'Angebot zurückgezogen.',
 ];

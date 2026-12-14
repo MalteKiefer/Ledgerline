@@ -67,6 +67,19 @@ final class SharedVaultOwnershipTest extends TestCase
         $this->assertSame($source->id, $vault->refresh()->owner_id);
     }
 
+    public function test_the_source_can_withdraw_an_offer_before_acceptance(): void
+    {
+        [$source, $target, $vault, $member] = $this->fixture();
+        $offer = $this->offer($source, $vault, $member);
+        $this->actingAs($target)->deleteJson(route('account.shared-ownership.cancel', $offer), ['current_password' => 'password'])
+            ->assertNotFound();
+        $this->actingAs($source)->deleteJson(route('account.shared-ownership.cancel', $offer), ['current_password' => 'password'])
+            ->assertOk();
+        $this->actingAs($target)->postJson(route('account.shared-ownership.accept', $offer), ['current_password' => 'password'])
+            ->assertNotFound();
+        $this->assertSame($source->id, $vault->refresh()->owner_id);
+    }
+
     public function test_unverified_managers_and_insufficient_target_quota_fail_closed(): void
     {
         [$source, $target, $vault, $member, $blob] = $this->fixture();

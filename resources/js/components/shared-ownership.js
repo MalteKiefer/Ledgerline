@@ -25,6 +25,7 @@ async function verifyVault(vaultId) {
 export default () => ({
     eligible: [],
     offers: [],
+    outgoing: [],
     status: '',
     busy: false,
 
@@ -40,6 +41,7 @@ export default () => ({
         const data = await apiRequest('GET', endpoint);
         this.eligible = data.eligible;
         this.offers = data.offers;
+        this.outgoing = data.outgoing;
     },
 
     unlock() { this.$dispatch('vault-panel'); },
@@ -56,17 +58,22 @@ export default () => ({
         return this.submit(form, '/offer/' + encodeURIComponent(form.dataset.offer), {}, this.$root.dataset.accepted);
     },
 
-    async submit(form, path, body, success) {
+    cancel(event) {
+        const form = event.currentTarget;
+        return this.submit(form, '/offer/' + encodeURIComponent(form.dataset.offer), {}, this.$root.dataset.cancelled, 'DELETE');
+    },
+
+    async submit(form, path, body, success, method = 'POST') {
         if (this.busy) return;
         this.busy = true;
         const password = form.querySelector('[data-ownership-password]').value;
         form.reset();
         try {
-            if (!await verifyVault(form.dataset.vault)) {
+            if (method !== 'DELETE' && !await verifyVault(form.dataset.vault)) {
                 this.status = this.$root.dataset.unlock;
                 return;
             }
-            await apiRequest('POST', endpoint + path, { ...body, current_password: password });
+            await apiRequest(method, endpoint + path, { ...body, current_password: password });
             await this.reload();
             this.status = success;
         } catch {
