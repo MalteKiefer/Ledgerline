@@ -316,6 +316,26 @@ final class BackupManager
                 $step('Upload complete.');
 
                 if ($batch === null) {
+                    $step('Verifying the uploaded archive before retention…');
+                    try {
+                        $verified = app(BackupVerifier::class)->verifyArchive($fs, $filename, $archiveHash, $job->effectivePassphrase(), $checkCancel);
+                    } catch (BackupCancelled $e) {
+                        throw $e;
+                    } catch (\Throwable $e) {
+                        try {
+                            $fs->delete($filename);
+                        } catch (\Throwable) {
+                            // Preserve the original failure.
+                        }
+                        $run->update(['verified_at' => Carbon::now(), 'verify_status' => 'failed']);
+                        throw $e;
+                    }
+                    $step($verified['message']);
+                    $run->update([
+                        'verified_at' => Carbon::now(),
+                        'verify_status' => 'ok',
+                        'verify_message' => $verified['message'],
+                    ]);
                     $deleted = $this->prune($fs, $prefix, $job->retention, $filename);
                     $log[] = Carbon::now()->format('H:i:s').'  Retention: removed '.$deleted.' old version(s).';
                 }

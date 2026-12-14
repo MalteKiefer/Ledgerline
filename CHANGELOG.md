@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Read back and verify a single-source archive before deleting older backups.
+
 * Use the current PHPUnit option to keep isolated restore runs out of test history.
 
 * Wait for the calendar day grid to become visible before testing keyboard focus.

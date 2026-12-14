@@ -58,20 +58,31 @@ final class BackupVerifier
             return $this->verifyMirror($fs, $run->filename, $run->archive_sha256);
         }
 
-        if (! $fs->fileExists($run->filename)) {
-            return ['ok' => false, 'message' => 'The archive is missing from its destination.'];
+        return $this->verifyArchive($fs, $run->filename, $run->archive_sha256, $passphrase);
+    }
+
+    /**
+     * Verify the new object before marking the run successful or advancing retention.
+     *
+     * @param  (callable(): void)|null  $checkCancel
+     * @return array{ok: true, message: string}
+     */
+    public function verifyArchive(Filesystem $fs, string $filename, ?string $digest, ?string $passphrase, ?callable $checkCancel = null): array
+    {
+        if (! $fs->fileExists($filename)) {
+            throw new BackupFailure('The archive is missing from its destination.');
         }
 
-        $encrypted = str_ends_with($run->filename, '.enc');
+        $encrypted = str_ends_with($filename, '.enc');
         if ($encrypted && ($passphrase === null || $passphrase === '')) {
             throw new BackupFailure('A passphrase is required to verify an encrypted archive.');
         }
-        $stream = $fs->readStream($run->filename);
+        $stream = $fs->readStream($filename);
         try {
             $reader = new ArchiveReader($stream);
             $chunks = $encrypted ? $this->cipher->decrypt($reader, (string) $passphrase) : $reader->chunks();
-            $summary = $this->inspect($chunks, $run->filename);
-            if ($run->archive_sha256 !== null && ! hash_equals($run->archive_sha256, $reader->digest())) {
+            $summary = $this->inspect($chunks, $filename, $checkCancel);
+            if ($digest !== null && ! hash_equals($digest, $reader->digest())) {
                 throw new BackupFailure('Archive checksum mismatch.');
             }
 
@@ -81,8 +92,11 @@ final class BackupVerifier
         }
     }
 
-    /** @param  iterable<string>  $chunks */
-    private function inspect(iterable $chunks, string $filename): string
+    /**
+     * @param  iterable<string>  $chunks
+     * @param  (callable(): void)|null  $checkCancel
+     */
+    private function inspect(iterable $chunks, string $filename, ?callable $checkCancel): string
     {
         $decoder = inflate_init(ZLIB_ENCODING_GZIP);
         if ($decoder === false) {
@@ -91,7 +105,12 @@ final class BackupVerifier
         $sql = str_contains($filename, '.sql.gz');
         $compressed = $bytes = $tables = 0;
         $header = $tail = '';
+        $nextCheck = time() + 2;
         foreach ($chunks as $chunk) {
+            if ($checkCancel !== null && time() >= $nextCheck) {
+                $checkCancel();
+                $nextCheck = time() + 2;
+            }
             // Limit the output of one inflate call even for highly compressible data.
             for ($offset = 0; $offset < strlen($chunk); $offset += 8192) {
                 if (inflate_get_status($decoder) === ZLIB_STREAM_END) {

@@ -46,6 +46,42 @@ final class BackupIntegrityTest extends TestCase
         ]);
     }
 
+    public function test_single_archive_retains_verified_generation_if_replacement_has_same_size_but_is_corrupt(): void
+    {
+        $job = $this->job('gallery');
+        $job->update(['mode' => 'archive']);
+        config(['files.disk' => 'files']);
+        Storage::fake('files');
+        $remote = Storage::fake('verified-archive');
+        $fs = new class(new LocalFilesystemAdapter($remote->path(''))) extends Filesystem
+        {
+            public bool $corruptNext = false;
+
+            public function writeStream(string $location, $contents, array $config = []): void
+            {
+                parent::writeStream($location, $contents, $config);
+                if ($this->corruptNext) {
+                    $this->corruptNext = false;
+                    $original = $this->read($location);
+                    $this->write($location, chr(ord($original[0]) ^ 1).substr($original, 1));
+                }
+            }
+        };
+        $this->partialMock(BackupDestinationFactory::class)->shouldReceive('make')->andReturn($fs);
+
+        $manager = app(BackupManager::class);
+        $first = $manager->run($job->refresh());
+        $this->assertSame('success', $first->status);
+        $this->assertSame('ok', $first->verify_status);
+
+        $fs->corruptNext = true;
+        $second = $manager->run($job->refresh());
+        $this->assertSame('failed', $second->status);
+        $this->assertSame('failed', $second->verify_status);
+        $this->assertSame([$first->filename], $remote->allFiles());
+        $this->assertSame($first->archive_sha256, hash('sha256', $remote->get($first->filename)));
+    }
+
     public function test_incomplete_batch_does_not_refresh_other_job_or_global_age(): void
     {
         config(['ops.metrics_token' => 'test']);
