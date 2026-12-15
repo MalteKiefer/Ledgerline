@@ -65,8 +65,8 @@ function renderPair() {
     app.innerHTML = '';
     app.append(el(`<div>
         <p class="hint">${t('pair.hint')}</p>
-        <label class="fld">${t('pair.server_url')}</label><input id="url" placeholder="${esc(t('pair.server_ph'))}" value="https://">
-        <label class="fld">${t('pair.code_label')}</label><input id="code" placeholder="${esc(t('pair.code_ph'))}">
+        <label class="fld" for="url">${t('pair.server_url')}</label><input id="url" placeholder="${esc(t('pair.server_ph'))}" value="https://">
+        <label class="fld" for="code">${t('pair.code_label')}</label><input id="code" placeholder="${esc(t('pair.code_ph'))}">
         <button class="primary" id="go">${t('pair.connect')}</button>
         <p class="err" id="err"></p>
     </div>`));
@@ -87,7 +87,7 @@ function renderUnlock() {
     app.innerHTML = '';
     app.append(el(`<div>
         <p class="hint">${t('unlock.hint')}</p>
-        <label class="fld">${t('unlock.pass_label')}</label><input id="pass" type="password">
+        <label class="fld" for="pass">${t('unlock.pass_label')}</label><input id="pass" type="password">
         <button class="primary" id="go">${t('unlock.action')}</button>
         <p class="err" id="err"></p>
     </div>`));
@@ -140,8 +140,8 @@ async function renderMain() {
     app.append(el(`<div class="cols">
         <div class="list">
             <div class="top">
-                <div class="search">${icon('magnifier', 16)}<input id="q" placeholder="${esc(t('list.search_ph'))}" autofocus></div>
-                <select id="folder"></select>
+                <div class="search">${icon('magnifier', 16)}<input id="q" aria-label="${esc(t('list.search_ph'))}" placeholder="${esc(t('list.search_ph'))}" autofocus></div>
+                <select id="folder" aria-label="${esc(t('bm.folder'))}"></select>
                 <div class="chips" id="tags"></div>
             </div>
             <ul id="list"></ul>
@@ -356,14 +356,14 @@ async function renderMain() {
         const urlVal = esc((it.urls || [])[0] || '');
         const totpHint = it.hasTotp ? t('edit.totp_keep') : '';
         const loginFields = isLogin ? `
-            <label class="fld">${t('edit.username')}</label><input id="e-user" value="${esc(it.username || '')}">
-            <label class="fld">${t('edit.password')}</label><input id="e-pass" type="password" value="${esc(it.password || '')}">
-            <label class="fld">${t('edit.website_url')}</label><input id="e-url" value="${urlVal}">
-            <label class="fld">${t('edit.totp_secret')}${esc(totpHint)}</label><input id="e-totp" autocomplete="off">
-            <label class="fld">${t('edit.note')}</label><textarea id="e-note" rows="3" style="resize:vertical">${esc(it.note || '')}</textarea>
+            <label class="fld" for="e-user">${t('edit.username')}</label><input id="e-user" value="${esc(it.username || '')}">
+            <label class="fld" for="e-pass">${t('edit.password')}</label><input id="e-pass" type="password" value="${esc(it.password || '')}">
+            <label class="fld" for="e-url">${t('edit.website_url')}</label><input id="e-url" value="${urlVal}">
+            <label class="fld" for="e-totp">${t('edit.totp_secret')}${esc(totpHint)}</label><input id="e-totp" autocomplete="off">
+            <label class="fld" for="e-note">${t('edit.note')}</label><textarea id="e-note" rows="3" style="resize:vertical">${esc(it.note || '')}</textarea>
         ` : `
-            <label class="fld">${t('edit.password')}</label><input id="e-pass" type="password" value="${esc(it.password || '')}">
-            <label class="fld">${t('edit.note')}</label><textarea id="e-note" rows="3" style="resize:vertical">${esc(it.note || '')}</textarea>
+            <label class="fld" for="e-pass">${t('edit.password')}</label><input id="e-pass" type="password" value="${esc(it.password || '')}">
+            <label class="fld" for="e-note">${t('edit.note')}</label><textarea id="e-note" rows="3" style="resize:vertical">${esc(it.note || '')}</textarea>
         `;
         detailEl.append(el(`<div>
             <div class="dhead">${avatar(it, true)}<div class="grow"><div class="dtitle">${esc(it.title)}</div><div class="dtype">${esc(TYPE[it.type] || it.type)}</div></div></div>
@@ -484,7 +484,7 @@ async function renderBookmarks() {
     </div>`));
 
     // Search + filter chips
-    app.append(el(`<div class="search" style="position:relative;margin-bottom:8px">${icon('magnifier', 16)}<input id="bm-q" placeholder="${esc(t('bm.search_ph'))}" style="padding-left:32px"></div>`));
+    app.append(el(`<div class="search" style="position:relative;margin-bottom:8px">${icon('magnifier', 16)}<input id="bm-q" aria-label="${esc(t('bm.search_ph'))}" placeholder="${esc(t('bm.search_ph'))}" style="padding-left:32px"></div>`));
     app.append(el(`<div class="chips" id="bm-chips" style="margin-bottom:8px"></div>`));
     app.append(el(`<div id="bm-crumbs" class="bm-crumbs"></div>`));
     app.append(el(`<div id="bm-msg" class="err" style="margin:0 0 6px"></div>`));
@@ -640,11 +640,11 @@ async function renderBookmarks() {
         const d = detailEl(); if (! d) return;
         d.innerHTML = '';
         d.append(el(`<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
-            <label class="fld">${t('bm.title')}</label><input id="be-title" value="${esc(bm.title || '')}">
-            <label class="fld">${t('bm.url')}</label><input id="be-url" value="${esc(bm.url || '')}">
-            <label class="fld">${t('bm.description')}</label><textarea id="be-desc" rows="2" style="resize:vertical">${esc(bm.description || '')}</textarea>
-            <label class="fld">${t('bm.tags')}</label><input id="be-tags" value="${esc((bm.tags || []).join(', '))}">
-            <label class="fld">${t('bm.folder')}</label><select id="be-folder">${folderOptions(bm.folderId, t('bm.no_folder'))}</select>
+            <label class="fld" for="be-title">${t('bm.title')}</label><input id="be-title" value="${esc(bm.title || '')}">
+            <label class="fld" for="be-url">${t('bm.url')}</label><input id="be-url" value="${esc(bm.url || '')}">
+            <label class="fld" for="be-desc">${t('bm.description')}</label><textarea id="be-desc" rows="2" style="resize:vertical">${esc(bm.description || '')}</textarea>
+            <label class="fld" for="be-tags">${t('bm.tags')}</label><input id="be-tags" value="${esc((bm.tags || []).join(', '))}">
+            <label class="fld" for="be-folder">${t('bm.folder')}</label><select id="be-folder">${folderOptions(bm.folderId, t('bm.no_folder'))}</select>
             <div class="opts" style="margin-top:8px">
                 <label><input type="checkbox" id="be-fav"${bm.favorite ? ' checked' : ''}> ${t('bm.favorite')}</label>
                 <label><input type="checkbox" id="be-rl"${bm.readLater ? ' checked' : ''}> ${t('bm.read_later_check')}</label>
@@ -681,11 +681,11 @@ async function renderBookmarks() {
         d.innerHTML = '';
         d.append(el(`<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
             <div style="font-weight:600;margin-bottom:8px">${icon('bookmark', 14)} ${t('bm.save_page_heading')}</div>
-            <label class="fld">${t('bm.title')}</label><input id="sp-title" value="${esc(tab ? (tab.title || '') : '')}">
-            <label class="fld">${t('bm.url')}</label><input id="sp-url" value="${esc(tab ? (tab.url || '') : '')}">
-            <label class="fld">${t('bm.description')}</label><textarea id="sp-desc" rows="2" style="resize:vertical"></textarea>
-            <label class="fld">${t('bm.tags')}</label><input id="sp-tags">
-            <label class="fld">${t('bm.folder')}</label><select id="sp-folder">${folderOptions(bmCwd, t('bm.no_folder'))}</select>
+            <label class="fld" for="sp-title">${t('bm.title')}</label><input id="sp-title" value="${esc(tab ? (tab.title || '') : '')}">
+            <label class="fld" for="sp-url">${t('bm.url')}</label><input id="sp-url" value="${esc(tab ? (tab.url || '') : '')}">
+            <label class="fld" for="sp-desc">${t('bm.description')}</label><textarea id="sp-desc" rows="2" style="resize:vertical"></textarea>
+            <label class="fld" for="sp-tags">${t('bm.tags')}</label><input id="sp-tags">
+            <label class="fld" for="sp-folder">${t('bm.folder')}</label><select id="sp-folder">${folderOptions(bmCwd, t('bm.no_folder'))}</select>
             <div class="opts" style="margin-top:8px">
                 <label><input type="checkbox" id="sp-fav"> ${t('bm.favorite')}</label>
                 <label><input type="checkbox" id="sp-rl"> ${t('bm.read_later_check')}</label>
@@ -769,11 +769,11 @@ function renderNew(prefill = {}) {
     document.getElementById('back').onclick = () => render();
     app.innerHTML = '';
     app.append(el(`<div>
-        <label class="fld">${t('new.title')}</label><input id="n-title">
-        <label class="fld">${t('new.username')}</label><input id="n-user">
-        <label class="fld">${t('new.password')}</label>
+        <label class="fld" for="n-title">${t('new.title')}</label><input id="n-title">
+        <label class="fld" for="n-user">${t('new.username')}</label><input id="n-user">
+        <label class="fld" for="n-pass">${t('new.password')}</label>
         <div class="prev" style="margin-top:4px"><input id="n-pass" type="text" class="grow" style="border:0;background:transparent;padding:0"><button class="ic" id="n-gen" title="${esc(t('new.generate'))}">${icon('refresh', 16)}</button><button class="ic" id="n-copy" title="${esc(t('new.copy'))}">${icon('clipboard', 16)}</button></div>
-        <label class="fld">${t('new.website')}</label><input id="n-url">
+        <label class="fld" for="n-url">${t('new.website')}</label><input id="n-url">
         <button class="primary" id="n-save">${t('new.save')}</button>
         <p class="err" id="n-err"></p>
     </div>`));
@@ -823,8 +823,8 @@ function renderGen() {
         <div id="cWords" style="display:none">
             <label class="rng">${t('gen.words_label')}<span id="wcv"></span><input type="range" min="3" max="8" id="wc"></label>
             <div class="grid2">
-                <label>Language<select id="lang">${langOpts}</select></label>
-                <label>Separator<select id="sep"><option value="-">-</option><option value=".">.</option><option value="_">_</option><option value="space">${t('gen.sep_space')}</option><option value="">${t('gen.sep_none')}</option></select></label>
+                <label>${t('gen.language')}<select id="lang">${langOpts}</select></label>
+                <label>${t('gen.separator')}<select id="sep"><option value="-">-</option><option value=".">.</option><option value="_">_</option><option value="space">${t('gen.sep_space')}</option><option value="">${t('gen.sep_none')}</option></select></label>
             </div>
             <div class="opts"><label><input type="checkbox" id="cap">${t('gen.capitalize')}</label><label><input type="checkbox" id="num">${t('gen.add_number')}</label></div>
         </div>

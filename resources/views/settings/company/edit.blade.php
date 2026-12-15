@@ -11,9 +11,9 @@
         {{-- Tabs --}}
         <div class="flex gap-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] p-0.5 text-sm">
             @foreach (['info' => 'company_tab_info', 'design' => 'company_tab_design', 'mail' => 'company_tab_mail'] as $key => $lk)
-                <button type="button" @click="tab = '{{ $key }}'"
+                <button type="button" @click="tab = $binding[0]"
                         class="flex-1 rounded-lg px-3 py-1.5 font-medium transition"
-                        :class="tab === '{{ $key }}' ? 'bg-white dark:bg-[#2c2c2e] text-accent shadow-sm' : 'text-gray-600 dark:text-gray-400 hover:text-accent'">
+                        :class="tab === $binding[1] ? 'bg-white dark:bg-[#2c2c2e] text-accent shadow-sm' : 'text-gray-600 dark:text-gray-400 hover:text-accent'" data-alpine-values="{{ json_encode([$key, $key], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                     {{ __('settings.' . $lk) }}
                 </button>
             @endforeach
@@ -140,7 +140,7 @@
                 <div class="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     @foreach (['editorial', 'modern', 'elegant', 'klassisch'] as $opt)
                         <label class="relative flex cursor-pointer flex-col rounded-lg border p-3 text-sm"
-                               :class="profile.template === @js($opt) ? 'border-gray-900 dark:border-gray-100 ring-1 ring-gray-900 dark:ring-gray-100' : 'border-gray-200 dark:border-gray-700'">
+                               :class="profile.template === $binding[0] ? 'border-gray-900 dark:border-gray-100 ring-1 ring-gray-900 dark:ring-gray-100' : 'border-gray-200 dark:border-gray-700'" data-alpine-values="{{ json_encode([$opt], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                             <input type="radio" value="{{ $opt }}" x-model="profile.template" class="sr-only">
                             <span class="font-medium text-gray-900 dark:text-gray-100">{{ __('settings.invoice_template_' . $opt) }}</span>
                             <span class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{{ __('settings.invoice_template_' . $opt . '_hint') }}</span>

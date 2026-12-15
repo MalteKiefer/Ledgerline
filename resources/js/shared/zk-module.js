@@ -25,6 +25,23 @@ export async function bootGalleryStore(store) {
     return store.vault.unlocked;
 }
 
+// Keep search in the unlocked browser while bounding the number of row views.
+export function pagedList() {
+    const pageSize = 100;
+    return {
+        listPage: 1,
+        listPages: 1,
+        listCurrentPage: 1,
+        listRows: [],
+        refreshList(items, page) {
+            this.listPages = Math.max(1, Math.ceil(items.length / pageSize));
+            this.listCurrentPage = Math.min(page, this.listPages);
+            const first = (this.listCurrentPage - 1) * pageSize;
+            this.listRows = items.slice(first, first + pageSize);
+        },
+    };
+}
+
 export function zkModule(cfg) {
     const moduleName = cfg.store;
     return {
@@ -83,7 +100,7 @@ export function zkModule(cfg) {
                 catch { this.state = this.$store.vault.unlocked ? 'error' : 'locked'; }
             };
             await boot();
-            this.$watch('$store.vault.unlocked', async (on) => {
+            this.$watch(() => this.$store.vault.unlocked, async (on) => {
                 if (on && this.state !== 'ready') await boot();
                 if (! on) {
                     this.state = 'locked';

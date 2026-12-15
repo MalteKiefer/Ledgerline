@@ -67,6 +67,9 @@ class SharedVaultStoreController extends Controller
             $vault->id,
             $request->string('sealed_manifest')->value(),
             $request->integer('expected_version'),
+            function () use ($vault): void {
+                $this->authorize('update', $vault->refresh());
+            },
         );
 
         if ($result['conflict']) {

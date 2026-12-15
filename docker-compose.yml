@@ -19,7 +19,7 @@ x-app-image: &app-image
     args:
       # Keep this digest in lockstep with the ARG PHP_BASE default in Dockerfile —
       # this build arg overrides that default, so a PHP bump must change BOTH.
-      PHP_BASE: serversideup/php:8.5-fpm-nginx-alpine@sha256:13af81f6fb5fbb9e26c6a7cd9e8c8bf22e32dd21842ae3c587b9ac4f24da4c6e
+      PHP_BASE: serversideup/php:8.5-fpm-nginx-alpine@sha256:e5bd5da2bcca2977d98ae2b2a445ec0b296711bb6988676fda70ac702bee9919
   env_file: .env
   environment:
     # This host has no route to the EC2 instance-metadata IP (169.254.169.254),

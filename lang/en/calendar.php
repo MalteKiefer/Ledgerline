@@ -83,6 +83,7 @@ return [
     'kind_anniversary' => 'Anniversary',
     'sub_heading' => 'Subscribed calendars',
     'sub_name' => 'Name',
+    'ambiguous_events' => 'Multiple events have the same identifier. No changes were made.',
     'ics_error' => 'Expected a valid ICS file with events (max 5 MiB).',
     'sub_add' => 'Subscribe',
     'sub_none' => 'No subscriptions yet.',
@@ -123,4 +124,11 @@ return [
     'share_fp_verified' => 'Fingerprint verified.',
     'share_invite_invalid' => 'This invitation could not be opened.',
     'share_readonly' => 'You can only view this calendar.',
-    'shared_badge' => 'Shared', ];
+    'shared_badge' => 'Shared',     'transfer' => 'Destination and export',
+    'transfer_hint' => 'One time import. For subscriptions, refresh the existing source under Calendars.',
+    'update_events' => 'Update :n existing events from the file? Cancel skips the entire import.',
+    'export_all' => 'Export all',
+    'import_summary' => ':added added, :updated updated, :ignored ignored',
+    'calendar_files' => 'Imported calendar files',
+    'calendar_files_hint' => 'These are local snapshots. Choose a newer ICS file to replace a snapshot.',
+];

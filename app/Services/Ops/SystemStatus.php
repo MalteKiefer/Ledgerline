@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Ops;
 
-use App\Models\BackupRun;
+use App\Models\BackupJob;
 use App\Models\ErrorEvent;
-use App\Models\FileBlob;
-use App\Models\GalleryBlob;
 use App\Providers\AppServiceProvider;
+use App\Support\BlobRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Cache;
@@ -27,22 +26,37 @@ class SystemStatus
      * @return array{
      *   version: string,
      *   queue: array{pending: int, failed: int},
-     *   storage: array{files: int, gallery: int, database: int, total: int},
+     *   storage: array<string, int>,
      *   errors: array{unresolved: int, total: int, lastAt: ?string},
-     *   backup: array{lastSuccessAt: ?string},
+     *   backup: array{lastSuccessAt: ?string, lastVerifyStatus:string,lastVerifyAt:?string,jobs:array<int,array{at:?string,ok:bool,latestOk:bool}>},
      *   scheduler: array{lastRunAt: ?string},
      *   disk: array{free: int, total: int}
      * }
      */
     public function snapshot(): array
     {
-        $files = (int) FileBlob::sum('size');
-        $gallery = (int) GalleryBlob::sum('size');
-        $database = $this->databaseBytes();
+        $storage = $this->cachedStorageSizes();
 
         $lastError = ErrorEvent::whereNull('resolved_at')->max('last_seen_at');
-        $lastBackup = BackupRun::where('status', 'success')->max('finished_at');
-        $lastVerified = BackupRun::whereNotNull('verified_at')->orderByDesc('verified_at')->first();
+        $jobs = [];
+        $lastBackup = $lastVerified = null;
+        $missing = $unverified = false;
+        foreach (BackupJob::where('enabled', true)->get() as $job) {
+            $complete = $job->latestComplete();
+            $jobs[$job->id] = [
+                'at' => $this->toIso($complete['at']),
+                'ok' => $complete['ok'],
+                'latestOk' => $complete['at'] !== null && $job->last_status === 'success',
+            ];
+            $missing = $missing || $complete['at'] === null;
+            $unverified = $unverified || ! $complete['ok'] || ! $jobs[$job->id]['latestOk'];
+            if ($complete['at'] !== null && ($lastBackup === null || $complete['at']->lt($lastBackup))) {
+                $lastBackup = $complete['at'];
+            }
+            if ($complete['verified'] !== null && ($lastVerified === null || $complete['verified']->lt($lastVerified))) {
+                $lastVerified = $complete['verified'];
+            }
+        }
 
         $appVersion = config('app.version');
 
@@ -52,21 +66,17 @@ class SystemStatus
                 'pending' => $this->queueSize(),
                 'failed' => $this->tableCount('failed_jobs'),
             ],
-            'storage' => [
-                'files' => $files,
-                'gallery' => $gallery,
-                'database' => $database,
-                'total' => $files + $gallery + $database,
-            ],
+            'storage' => $storage,
             'errors' => [
                 'unresolved' => ErrorEvent::whereNull('resolved_at')->count(),
                 'total' => (int) ErrorEvent::sum('count'),
                 'lastAt' => $this->toIso($lastError),
             ],
             'backup' => [
-                'lastSuccessAt' => $this->toIso($lastBackup),
-                'lastVerifyStatus' => $lastVerified?->verify_status,
-                'lastVerifyAt' => $this->toIso($lastVerified?->verified_at),
+                'jobs' => $jobs,
+                'lastSuccessAt' => $missing ? null : $this->toIso($lastBackup),
+                'lastVerifyStatus' => $jobs !== [] && ! $unverified ? 'ok' : 'failed',
+                'lastVerifyAt' => $this->toIso($lastVerified),
             ],
             'scheduler' => [
                 'lastRunAt' => $this->schedulerLastRun(),
@@ -76,6 +86,30 @@ class SystemStatus
                 'total' => (int) (@disk_total_space(storage_path()) ?: 0),
             ],
         ];
+    }
+
+    /** @return array<string, int> */
+    private function cachedStorageSizes(): array
+    {
+        // Only aggregate sizes can tolerate brief staleness. Backup and
+        // heartbeat state stay live. The optimization must not gate scraping.
+        try {
+            return Cache::remember('ops:storage-sizes', 30, $this->storageSizes(...));
+        } catch (Throwable) {
+            return $this->storageSizes();
+        }
+    }
+
+    /** @return array<string, int> */
+    private function storageSizes(): array
+    {
+        $sizes = [];
+        foreach (BlobRegistry::modules() as $module) {
+            $sizes[$module] = (int) BlobRegistry::model($module)::query()->sum('size');
+        }
+        $database = $this->databaseBytes();
+
+        return $sizes + ['database' => $database, 'total' => array_sum($sizes) + $database];
     }
 
     private function queueSize(): int

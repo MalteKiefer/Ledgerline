@@ -21,10 +21,33 @@ class TwoFactorTest extends TestCase
         return app(Google2FA::class)->getCurrentOtp($secret);
     }
 
+    public function test_security_page_opens_after_confirming_the_account_password(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $this->get(route('profile.security'))->assertRedirect(route('password.confirm'));
+        $this->post(route('password.confirm.store'), ['password' => 'password'])
+            ->assertRedirect(route('profile.security'));
+        $this->get(route('profile.security'))->assertOk();
+    }
+
+    public function test_password_confirmation_has_its_own_rate_limit(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $pairing = $this->postJson(route('device-pairings.store'))->assertOk()->json('id');
+        for ($i = 0; $i < 6; $i++) {
+            $this->getJson(route('device-pairings.show', $pairing))->assertOk();
+        }
+
+        for ($i = 0; $i < 6; $i++) {
+            $this->postJson(route('password.confirm.store'), ['password' => 'password'])->assertCreated();
+        }
+        $this->postJson(route('password.confirm.store'), ['password' => 'password'])->assertTooManyRequests();
+    }
+
     public function test_a_user_can_enable_confirm_and_disable_two_factor(): void
     {
         $user = User::factory()->create();
-        $this->actingAs($user);
+        $this->actingAs($user)->withSession(['auth.password_confirmed_at' => time()]);
 
         // Enable — generates a pending secret + recovery codes, not yet confirmed.
         $this->post(route('two-factor.enable'))->assertSessionHasNoErrors();
@@ -52,7 +75,7 @@ class TwoFactorTest extends TestCase
     {
         $user = User::factory()->create(['password' => Hash::make('a-very-strong-passphrase')]);
         // Simulate a fully-enabled 2FA account.
-        $this->actingAs($user);
+        $this->actingAs($user)->withSession(['auth.password_confirmed_at' => time()]);
         $this->post(route('two-factor.enable'));
         $user->refresh();
         $this->post(route('two-factor.confirm'), ['code' => $this->currentOtp($user)]);
@@ -70,7 +93,7 @@ class TwoFactorTest extends TestCase
     public function test_the_challenge_accepts_a_valid_recovery_code(): void
     {
         $user = User::factory()->create(['password' => Hash::make('a-very-strong-passphrase')]);
-        $this->actingAs($user);
+        $this->actingAs($user)->withSession(['auth.password_confirmed_at' => time()]);
         $this->post(route('two-factor.enable'));
         $user->refresh();
         $this->post(route('two-factor.confirm'), ['code' => $this->currentOtp($user)]);

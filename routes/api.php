@@ -46,6 +46,7 @@ use App\Http\Controllers\ThemeController;
 use App\Http\Controllers\TwoFactorDirectoryController;
 use App\Http\Controllers\UserKeyController;
 use App\Http\Controllers\VaultController;
+use App\Http\Middleware\RequireCurrentPassword;
 use App\Http\Middleware\UpdateTokenIp;
 use Illuminate\Support\Facades\Route;
 
@@ -91,7 +92,7 @@ Route::prefix('v1')->group(function (): void {
         // passphrase rotation. Carries only wrapped key material + KDF params — never
         // the plaintext vault key (ZK). Same controller as web, throttled like it.
         Route::post('/vault', [VaultController::class, 'store'])->middleware('throttle:60,1,vault-write:')->name('api.vault.store');
-        Route::put('/vault', [VaultController::class, 'rotate'])->middleware('throttle:60,1,vault-write:')->name('api.vault.rotate');
+        Route::put('/vault', [VaultController::class, 'rotate'])->middleware(['throttle:10,1,vault-rotate:', RequireCurrentPassword::class])->name('api.vault.rotate');
 
         // Per-module sealed stores (Store v3 split): one opaque row per module.
         Route::get('/store/{module}', [ModuleStoreController::class, 'show'])->whereAlpha('module')->middleware('module')->name('api.module-store.show');
@@ -178,6 +179,7 @@ Route::prefix('v1')->group(function (): void {
         // File / folder public share links: create, update metadata, revoke.
         // Mirrors web routes files.shares.{store|update|destroy} on the mobile API.
         Route::post('/files/shares', [FileShareController::class, 'store'])->middleware('throttle:60,1')->name('api.files.shares.store');
+        Route::get('/files/shares/{token}', [FileShareController::class, 'version'])->middleware('throttle:60,1')->name('api.files.shares.version');
         Route::put('/files/shares/{token}', [FileShareController::class, 'update'])->middleware('throttle:60,1')->name('api.files.shares.update');
         Route::delete('/files/shares/{token}', [FileShareController::class, 'destroy'])->middleware('throttle:60,1')->name('api.files.shares.destroy');
 
@@ -201,6 +203,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/gallery/geocode', ClientOnlyController::class)->middleware('module:gallery', 'throttle:60,1')->name('api.gallery.geocode');
         // Album public share links (parity with files.shares): create, update metadata, revoke.
         Route::post('/gallery/shares', [GalleryShareController::class, 'store'])->middleware('throttle:60,1')->name('api.gallery.shares.store');
+        Route::get('/gallery/shares/{token}', [GalleryShareController::class, 'version'])->middleware('throttle:60,1')->name('api.gallery.shares.version');
         Route::put('/gallery/shares/{token}', [GalleryShareController::class, 'update'])->middleware('throttle:60,1')->name('api.gallery.shares.update');
         Route::delete('/gallery/shares/{token}', [GalleryShareController::class, 'destroy'])->middleware('throttle:60,1')->name('api.gallery.shares.destroy');
 
@@ -258,7 +261,7 @@ Route::prefix('v1')->group(function (): void {
         // revoking a browser session. The redirect-based web controllers answer with
         // JSON here via expectsJson().
         Route::get('/account/export', [AccountController::class, 'export'])->middleware('throttle:6,1')->name('api.account.export');
-        Route::delete('/account', [AccountController::class, 'destroy'])->name('api.account.destroy');
+        Route::delete('/account', [AccountController::class, 'destroy'])->middleware(['throttle:10,1,account-delete:', RequireCurrentPassword::class])->name('api.account.destroy');
         Route::delete('/account/sessions/{id}', [AccountController::class, 'revokeSession'])->name('api.account.sessions.revoke');
 
         Route::post('/locale', [LocaleController::class, 'update'])->name('api.locale.update');
@@ -305,14 +308,14 @@ Route::prefix('v1')->group(function (): void {
 
         // 2FA management: enable, QR/secret, confirm, recovery codes, regenerate, disable.
         // Mirrors Fortify's web routes (/user/two-factor-*) for Sanctum bearer clients.
-        // Note: Fortify's `confirm => true` applies only to the web guard; no additional
-        // password-confirmation step is required here — only the TOTP code (POST confirm).
+        // Per-request authentication uses a body credential. In particular,
+        // never carry account passwords in a URL when fetching enrollment data.
         Route::prefix('user')->name('api.user.')->group(function (): void {
-            Route::prefix('two-factor')->name('2fa.')->group(function (): void {
+            Route::prefix('two-factor')->name('2fa.')->middleware(['throttle:30,1,2fa-management:', RequireCurrentPassword::class])->group(function (): void {
                 Route::post('/enable', [ApiTwoFactorController::class, 'enable'])->middleware('throttle:10,1')->name('enable');
-                Route::get('/qr', [ApiTwoFactorController::class, 'qr'])->middleware('throttle:30,1')->name('qr');
+                Route::post('/qr', [ApiTwoFactorController::class, 'qr'])->middleware('throttle:30,1')->name('qr');
                 Route::post('/confirm', [ApiTwoFactorController::class, 'confirm'])->middleware('throttle:10,1')->name('confirm');
-                Route::get('/recovery-codes', [ApiTwoFactorController::class, 'recoveryCodes'])->middleware('throttle:30,1')->name('recovery-codes');
+                Route::post('/recovery-codes', [ApiTwoFactorController::class, 'recoveryCodes'])->middleware('throttle:30,1')->name('recovery-codes');
                 Route::post('/recovery-codes/regenerate', [ApiTwoFactorController::class, 'regenerateRecoveryCodes'])->middleware('throttle:10,1')->name('recovery-codes.regenerate');
                 Route::delete('/', [ApiTwoFactorController::class, 'disable'])->middleware('throttle:10,1')->name('disable');
             });
@@ -334,13 +337,13 @@ Route::prefix('v1')->group(function (): void {
         // Admin user management API (admin-gated, mirrors web Settings/UsersController).
         Route::middleware('can:manage-global-settings')->prefix('users')->name('api.users.')->group(function (): void {
             Route::get('/', [ApiUsersController::class, 'index'])->name('index');
-            Route::post('/', [ApiUsersController::class, 'store'])->middleware('throttle:30,1')->name('store');
-            Route::put('/{user}', [ApiUsersController::class, 'update'])->middleware('throttle:60,1')->name('update');
-            Route::delete('/{user}', [ApiUsersController::class, 'destroy'])->middleware('throttle:10,1')->name('destroy');
-            Route::post('/{user}/reset-password', [ApiUsersController::class, 'resetPassword'])->middleware('throttle:10,1')->name('reset-password');
-            Route::post('/{user}/reset-2fa', [ApiUsersController::class, 'resetTwoFactor'])->middleware('throttle:10,1')->name('reset-2fa');
+            Route::post('/', [ApiUsersController::class, 'store'])->middleware(['throttle:30,1', RequireCurrentPassword::class])->name('store');
+            Route::put('/{user}', [ApiUsersController::class, 'update'])->middleware(['throttle:60,1', RequireCurrentPassword::class])->name('update');
+            Route::delete('/{user}', [ApiUsersController::class, 'destroy'])->middleware(['throttle:10,1', RequireCurrentPassword::class])->name('destroy');
+            Route::post('/{user}/reset-password', [ApiUsersController::class, 'resetPassword'])->middleware(['throttle:10,1', RequireCurrentPassword::class])->name('reset-password');
+            Route::post('/{user}/reset-2fa', [ApiUsersController::class, 'resetTwoFactor'])->middleware(['throttle:10,1', RequireCurrentPassword::class])->name('reset-2fa');
             Route::get('/{user}/avatar', ClientOnlyController::class)->name('avatar');
-            Route::post('/{user}/invite-link', [ApiUsersController::class, 'inviteLink'])->middleware('throttle:20,1')->name('invite-link');
+            Route::post('/{user}/invite-link', [ApiUsersController::class, 'inviteLink'])->middleware(['throttle:20,1', RequireCurrentPassword::class])->name('invite-link');
         });
 
         // Admin security-log API — read-only, metadata-only audit trail.

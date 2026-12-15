@@ -1,3 +1,4 @@
+import { canSearchPlace, searchPlaces } from '../shared/place-search';
 import { addStreetMap } from '../shared/offline-map';
 // Explore map module (ZK). Tracks, photo↔track couplings and the coupling
 // tolerances live in the sealed `explore` module store (window.LLModuleStore.
@@ -28,6 +29,13 @@ import {
 import { buildGpx, gpxFilename } from '../shared/track-export';
 import { estimateCalories } from '../shared/explore-calories';
 import { routeGroup } from '../shared/track-similarity';
+
+const MEDIA_PIN_CELL = 44;
+const MAX_VISIBLE_PHOTO_PINS = 500;
+
+function mapAnimation() {
+    return !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
 
 // Distinct, deterministic polyline colours cycled per track (iOS-ish accents).
 const TRACK_COLORS = ['#7066f5', '#3b9fd6', '#59ad6b', '#e2915a', '#d9a441', '#3fae9f', '#9e70fa', '#ef4444'];
@@ -99,18 +107,18 @@ export default (config = {}, labels = {}) => ({
 
     async init() {
         await this._boot();
-        this.$watch('$store.vault.unlocked', async (on) => {
+        this.$watch(() => this.$store.vault.unlocked, async (on) => {
             if (on && this.state !== 'ready') await this._boot();
             if (! on) this._onLock();
         });
         // Re-render map contents when the view flips or the data mutates.
-        this.$watch('view', () => {
+        this.$watch(() => this.view, () => {
             if (this.view !== 'tracks' && this.planning) this._exitPlan();
             this._renderView();
             if (this.view === 'detail') { this.$nextTick(() => { this.fitToData(); this.renderElevation(); }); }
         });
-        this.$watch('_mut', () => this._renderView());
-        this.$watch('selectedTrackId', () => { this.focusedPhotoId = null; this._renderView(); this.$nextTick(() => this.renderElevation()); });
+        this.$watch(() => this._mut, () => this._renderView());
+        this.$watch(() => this.selectedTrackId, () => { this.focusedPhotoId = null; this._renderView(); this.$nextTick(() => this.renderElevation()); });
     },
 
     async _boot() {
@@ -213,6 +221,13 @@ export default (config = {}, labels = {}) => ({
                 if (! this._map) return;
                 const c = this._map.getCenter();
                 this._cam = { center: [c.lat, c.lng], zoom: this._map.getZoom() };
+                if (this.view === 'media' && this._mapReady) {
+                    this._clearMarkers();
+                    this._drawMediaPins();
+                } else if (this.view === 'detail' && this._mapReady) {
+                    this._clearMarkers();
+                    this._drawDetailPhotos();
+                }
             });
             this._mapReady = true;
             this._renderView();
@@ -275,7 +290,7 @@ export default (config = {}, labels = {}) => ({
         if (! L || ! this._map) return;
         const pts = [];
         for (const t of (this.tracks || [])) for (const p of (t.points || [])) pts.push([p.lat, p.lng]);
-        if (pts.length) { try { this._map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 15 }); } catch (e) { /* ignore */ } }
+        if (pts.length) { try { this._map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 15, animate: mapAnimation() }); } catch (e) { /* ignore */ } }
     },
 
     _drawTracks() {
@@ -382,50 +397,72 @@ export default (config = {}, labels = {}) => ({
     },
 
     _applyThumb(marker, photo) {
-        this._thumbFor(photo).then((url) => {
+        this._thumbFor(photo, () => Boolean(marker.getElement())).then((url) => {
             if (! url) return;
             const span = marker.getElement()?.querySelector('span');
             if (span) span.style.backgroundImage = `url("${url}")`;
         });
     },
 
-    // Draw every coupled photo that has a position directly onto the detail map.
+    _visiblePoint(lat, lng, bounds = this._map.getBounds().pad(0.1), center = this._map.getCenter().lng) {
+        // Leaflet may show a copy of the world across the antimeridian.
+        const position = [lat, lng + 360 * Math.round((center - lng) / 360)];
+        return bounds.contains(position) ? position : null;
+    },
+
     _drawDetailPhotos() {
         const L = this._L;
-        if (! L || this.view !== 'detail') return;
+        if (!L || this.view !== 'detail') return;
         this._photoMarkers = {};
-        for (const p of this.coupledPhotos) {
-            const pos = this._photoPosition(p);
-            if (! pos) continue;
-            const focused = this.focusedPhotoId === p.id;
+        const bounds = this._map.getBounds().pad(0.1);
+        const center = this._map.getCenter().lng;
+        for (const photo of this.coupledPhotos) {
+            const point = this._photoPosition(photo);
+            if (!point) continue;
+            const focused = this.focusedPhotoId === photo.id;
+            const pos = this._visiblePoint(...point, bounds, center);
+            if (!pos || (!focused && this._markers.length >= MAX_VISIBLE_PHOTO_PINS)) continue;
             try {
                 const marker = L.marker(pos, { icon: this._photoIcon(focused), zIndexOffset: focused ? 1000 : 500 }).addTo(this._map);
-                marker.on('click', () => this.focusPhoto(p));
-                this._photoMarkers[p.id] = { marker, photo: p };
+                marker.on('click', () => this.focusPhoto(photo));
+                this._photoMarkers[photo.id] = { marker, photo };
                 this._markers.push(marker);
-                this._applyThumb(marker, p);
-            } catch (e) { /* ignore */ }
+                this._applyThumb(marker, photo);
+            } catch { /* Skip positions rejected by Leaflet. */ }
         }
     },
 
     _drawMediaPins() {
-        const L = this._L;
-        if (! L) return;
-        for (const p of this.placedMedia) {
-            const icon = L.divIcon({
+        const L = this._L, map = this._map;
+        if (!L || !map) return;
+        const bounds = map.getBounds().pad(0.1);
+        const center = map.getCenter().lng;
+        const cells = new Map();
+        for (const photo of this.placedMedia) {
+            const pos = this._visiblePoint(photo._lat, photo._lng, bounds, center);
+            if (!pos) continue;
+            const point = map.latLngToContainerPoint(pos);
+            const key = `${Math.floor(point.x / MEDIA_PIN_CELL)},${Math.floor(point.y / MEDIA_PIN_CELL)}`;
+            const cell = cells.get(key);
+            if (cell) {
+                cell.count++;
+                cell.bounds.extend(pos);
+            } else if (cells.size < MAX_VISIBLE_PHOTO_PINS) {
+                cells.set(key, { count: 1, photo, pos, bounds: L.latLngBounds([pos]) });
+            }
+        }
+        for (const { count, photo, pos, bounds: cellBounds } of cells.values()) {
+            const clustered = count > 1;
+            const icon = clustered ? L.divIcon({
                 className: 'explore-pin',
-                html: '<span style="display:block;width:34px;height:34px;border-radius:9px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);background:#7066f5 center/cover no-repeat;"></span>',
-                iconSize: [34, 34],
-                iconAnchor: [17, 17],
-            });
-            const marker = L.marker([p._lat, p._lng], { icon }).addTo(this._map);
+                html: `<span class="flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-accent text-xs font-semibold text-white shadow">${count}</span>`,
+                iconSize: [36, 36],
+                iconAnchor: [18, 18],
+            }) : this._photoIcon(false);
+            const marker = L.marker(pos, { icon, title: clustered ? (labels.mediaGroup || ':n photos').replace(':n', count) : photo.name || '' }).addTo(map);
             this._markers.push(marker);
-            // Lazy thumbnail into the pin background (bounded worker lane).
-            this._thumbFor(p).then((url) => {
-                if (! url) return;
-                const span = marker.getElement()?.querySelector('span');
-                if (span) span.style.backgroundImage = `url("${url}")`;
-            });
+            if (clustered) marker.on('click', () => map.fitBounds(cellBounds, { maxZoom: 18, animate: mapAnimation() }));
+            else this._applyThumb(marker, photo);
         }
     },
 
@@ -443,7 +480,7 @@ export default (config = {}, labels = {}) => ({
             for (const m of this.placedMedia) pts.push([m._lat, m._lng]);
         }
         if (pts.length === 0) return;
-        try { this._map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 15 }); } catch (e) { /* ignore */ }
+        try { this._map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 15, animate: mapAnimation() }); } catch (e) { /* ignore */ }
     },
 
     /* ------------------------------------------------------------- Map search */
@@ -455,12 +492,8 @@ export default (config = {}, labels = {}) => ({
         this.searchMsg = '';
     },
 
-    get canSearchPlace() {
-        const q = this.searchQuery.trim();
-        return q.length >= 2 && q.length <= 200 && !/[:/@#]/.test(q) && classifySearch(q)?.kind === 'geocode';
-    },
+    get canSearchPlace() { return canSearchPlace(this.searchQuery); },
 
-    // One explicit request per click. Never include the viewport, track or photo data.
     async searchPlace() {
         if (this.state !== 'ready' || this._placeRequest || !this.canSearchPlace) return;
         this.resetSearch();
@@ -468,23 +501,9 @@ export default (config = {}, labels = {}) => ({
         this._placeRequest = controller;
         const timer = setTimeout(() => controller.abort(), 10000);
         try {
-            const params = new URLSearchParams({ q: this.searchQuery.trim(), limit: '5' });
-            const response = await fetch('https://photon.komoot.io/api/?' + params, {
-                credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store',
-                signal: controller.signal,
-            });
-            if (!response.ok) throw new Error('Place search unavailable');
-            const { features } = await response.json();
-            if (this._placeRequest !== controller) return;
-            for (const feature of features.slice(0, 5)) {
-                if (feature?.geometry?.type !== 'Point' || !Array.isArray(feature.geometry.coordinates)) continue;
-                const [lng, lat] = feature.geometry.coordinates;
-                if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) continue;
-                const { name, street, housenumber, city, country } = feature.properties || {};
-                const parts = [name, street, housenumber, city, country].filter(s => typeof s === 'string' && s.trim());
-                const display = [...new Set(parts)].join(', ').slice(0, 300);
-                if (display) this.searchResults.push({ display, lat, lng });
-            }
+            const results = await searchPlaces(this.searchQuery, controller.signal);
+            if (this._placeRequest !== controller || this.state !== 'ready') return;
+            this.searchResults = results;
             if (!this.searchResults.length) this.searchMsg = labels.searchNotFound || 'Nothing found.';
         } catch {
             if (this._placeRequest === controller) this.searchMsg = labels.searchFailed || 'Place search failed.';
@@ -529,7 +548,7 @@ export default (config = {}, labels = {}) => ({
             this._searchMarker = L.marker([lat, lng]).addTo(this._map)
                 .bindPopup(`<strong>${escapeHtml(title)}</strong><br><span style="color:#6b7280">${escapeHtml(coordText)}</span>`)
                 .openPopup();
-            this._map.flyTo([lat, lng], Math.max(this._map.getZoom() || 0, 14), { duration: 0.6 });
+            this._map.flyTo([lat, lng], Math.max(this._map.getZoom() || 0, 14), { animate: mapAnimation(), duration: 0.6 });
         } catch (e) { /* ignore */ }
         this.searchMsg = (labels.searchResult || 'Found: :place').replace(':place', title);
     },
@@ -599,36 +618,34 @@ export default (config = {}, labels = {}) => ({
     async _importOne(file) {
         const name = file.name || 'track';
         const ext = (name.split('.').pop() || '').toLowerCase();
-        let track;
-        let rawForBlob = null; // ArrayBuffer or string to seal
-
-        if (ext === 'fit') {
-            const buf = await file.arrayBuffer();
-            track = parseTrackBinary(buf, name);
-            rawForBlob = buf;
-        } else if (ext === 'kmz') {
-            const buf = await file.arrayBuffer();
-            const kml = await this._extractKmlFromKmz(new Uint8Array(buf));
-            track = parseTrack(kml, name.replace(/\.kmz$/i, '.kml'));
-            rawForBlob = buf;
-        } else {
-            // gpx / kml / tcx — text, sniffed if extension unknown.
-            const text = await file.text();
-            track = parseTrack(text, name);
-            rawForBlob = text;
+        const tracks = this.tracks;
+        const active = () => this.state === 'ready' && this.tracks === tracks;
+        const bytes = await file.arrayBuffer();
+        const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+            n => n.toString(16).padStart(2, '0')).join('');
+        if (!active()) return;
+        let entry = tracks.find(t => t.sourceDigest === digest);
+        if (!entry) {
+            let track;
+            if (ext === 'fit') track = parseTrackBinary(bytes, name);
+            else if (ext === 'kmz') {
+                const kml = await this._extractKmlFromKmz(new Uint8Array(bytes));
+                track = parseTrack(kml, name.replace(/\.kmz$/i, '.kml'));
+            } else track = parseTrack(new TextDecoder().decode(bytes), name);
+            entry = { id: window.LLModuleStore.explore.newId(), ...track, importedAt: new Date().toISOString(),
+                sourceDigest: digest, rawBlobId: null, rawBlobKey: null };
         }
-
-        const entry = { id: window.LLModuleStore.explore.newId(), ...track, importedAt: new Date().toISOString(), rawBlobId: null, rawBlobKey: null };
-
-        // Best-effort seal of the original file so it can be re-exported later;
-        // never blocks the import (a failed upload just leaves rawBlobId null).
-        try {
-            const sealed = await this._sealRaw(rawForBlob, name);
-            entry.rawBlobId = sealed.id;
-            entry.rawBlobKey = sealed.key;
-        } catch (e) { /* optional */ }
-
-        this.tracks.push(entry);
+        if (!active()) return;
+        if (!entry.rawBlobId) {
+            try {
+                const sealed = await this._sealRaw(bytes, name);
+                if (!active()) return;
+                entry.rawBlobId = sealed.id;
+                entry.rawBlobKey = sealed.key;
+            } catch { /* The track list indicates when to retry the same file. */ }
+        }
+        if (!active()) return;
+        if (!tracks.some(t => t.id === entry.id)) tracks.push(entry);
         this._save();
         this.selectedTrackId = entry.id;
         this.view = 'tracks';
@@ -1216,24 +1233,27 @@ export default (config = {}, labels = {}) => ({
                 this._applyThumb(marker, photo);
             } catch (e) { /* ignore */ }
         }
-        this._map.flyTo(pos, Math.max(this._map.getZoom() || 0, 15), { duration: 0.6 });
+        this._map.flyTo(pos, Math.max(this._map.getZoom() || 0, 15), { animate: mapAnimation(), duration: 0.6 });
     },
 
     /* --------------------------------------------------------- Thumbnails */
 
-    async _thumbFor(p) {
+    async _thumbFor(p, visible) {
         if (! p.thumbRef) return '';
         if (this.thumbs[p.id]) return this.thumbs[p.id];
         if (this._thumbPending[p.id]) return this._thumbPending[p.id];
+        const pending = this._thumbPending;
         const job = thumbLane(async () => {
+            if (this.state !== 'ready' || this._thumbPending !== pending || visible?.() === false) return '';
             // Photo thumbnails are GALLERY blobs (thumbRef), not explore raw files —
             // fetch from the gallery raw base, not /explore/raw.
             const bytes = await fetchDecryptWorker(config.galleryRawBase, p.thumbRef, p.thumbKey);
+            if (this.state !== 'ready' || this._thumbPending !== pending || visible?.() === false) return '';
             const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
             this.thumbs[p.id] = url;
             return url;
-        }).catch(() => '').finally(() => { delete this._thumbPending[p.id]; });
-        this._thumbPending[p.id] = job;
+        }).catch(() => '').finally(() => { delete pending[p.id]; });
+        pending[p.id] = job;
         return job;
     },
     _revokeThumbs() {

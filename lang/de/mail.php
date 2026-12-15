@@ -3,12 +3,12 @@
 declare(strict_types=1);
 
 return [
-    'title' => 'Mail',
+    'title' => 'Mailarchiv',
     'subheading' => 'Lies, filtere und durchsuche lokal verschlüsselte Nachrichten.',
     'import_eml' => 'EML importieren',
     'export_eml' => 'EML herunterladen',
-    'import_hint' => 'Bis zu 32 MiB pro Nachricht. Nur verschlüsselte Nachrichten werden hochgeladen.',
-    'import_summary' => ':added importiert, :duplicates Duplikate, :failed übersprungen oder fehlgeschlagen.',
+    'import_hint' => 'Bis zu 32 MiB pro Nachricht. Nur verschlüsselte Nachrichten werden hochgeladen. Neue Nachrichten bitte erneut importieren. Änderungen im Archiv lassen das Postfach unverändert.',
+    'import_summary' => ':added importiert, :duplicates Duplikate, :failed fehlgeschlagen, :pending ausstehend.',
 
     // List
     'loading' => 'Konten werden geladen…',
@@ -43,7 +43,7 @@ return [
     'delete_origin' => 'Vom Server löschen',
     'bulk_selected' => ':n ausgewählt',
     'bulk_clear' => 'Aufheben',
-    'trash_confirm' => 'Diese Nachricht in den Papierkorb verschieben? Archivierte Mail wird nie gelöscht, nur ausgeblendet.',
+    'trash_confirm' => 'Nachricht in den Papierkorb verschieben? Der Papierkorb blendet die Nachricht nur aus. Das verschlüsselte Original bleibt im Archiv.',
     'trash_done' => ':n Nachricht(en) in den Papierkorb.',
     'restore_done' => ':n Nachricht(en) wiederhergestellt.',
     'trash_failed' => 'Aktion fehlgeschlagen.',
@@ -58,7 +58,7 @@ return [
     'unread_count' => ':n ungelesen',
     'trash_toggle' => 'Papierkorb',
     'archive_toggle' => 'Archiv',
-    'trash_immutable' => 'Archivierte Mail wird nie gelöscht — nur ausgeblendet.',
+    'trash_immutable' => 'Der Papierkorb blendet die Nachricht nur aus. Das verschlüsselte Original bleibt im Archiv.',
     'col_read' => 'Gelesen',
     'push_back' => 'Zurück auf Server',
     'push_done' => 'Zurück auf den Server gespielt.',
@@ -135,4 +135,9 @@ return [
     'save_failed' => 'Das Konto konnte nicht gespeichert werden. Bitte die Felder prüfen und erneut versuchen.',
     'delete_confirm' => 'Dieses Konto löschen? Die archivierten Nachrichten werden ebenfalls entfernt. Das kann nicht rückgängig gemacht werden.',
     'delete_failed' => 'Das Konto konnte nicht gelöscht werden.',
+    'failed_files' => 'Fehlgeschlagen',
+    'pending_files' => 'Ausstehend',
+    'ledger_window' => 'Die Suche gilt für Nachrichtengruppe',
+    'ledger_newer' => 'Neuere Nachrichten',
+    'ledger_older' => 'Ältere Nachrichten',
 ];

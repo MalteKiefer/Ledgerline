@@ -1,3 +1,4 @@
+import { galleryReconcile } from '../shared/gallery-reconcile';
 // Mail archive LIST view. Zero-knowledge: the server lists only the
 // metadata ledger (id / account / folder / size / archived-at / sealed_key).
 // This component pulls the WHOLE ledger for the current account scope, decrypts
@@ -39,9 +40,8 @@ function b64ToBytes(b64) {
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
 }
-// Safety cap on how many ledger rows to pull for one scope (newest first). With
-// the sealed envelope index only new rows need full body decryption, so this
-// can be large; it only bounds a pathological mailbox.
+// Only one range of the encrypted ledger is held in memory at a time.
+// Browser search is limited to this unlocked range.
 const MAX_LOAD = 50000;
 const LEDGER_PAGE = 1000;
 
@@ -54,12 +54,15 @@ export default (config) => ({
     _pendingRows: null,
     progress: 0,
     progressTotal: 0,
-    capped: false,
+    ledgerWindow: 0,
+    ledgerStarts: [null],
+    nextLedgerCursor: null,
     error: '',
     showTrash: false,
     selected: [],
     importing: false,
     importResult: '',
+    failedFiles: [], pendingFiles: [],
     // filters
     fAccount: '',
     fFolder: 'INBOX', // default the archive view to the INBOX folder
@@ -80,7 +83,7 @@ export default (config) => ({
     },
 
     async init() {
-        this.$watch('unlocked', (v) => {
+        this.$watch(() => this.unlocked, (v) => {
             if (v) { this.load(); return; }
             this._generation++;
             this._pendingRows?.clear();
@@ -91,27 +94,44 @@ export default (config) => ({
             this.closeMessage();
             this.cache = [];
             this.accounts = [];
+            this.ledgerWindow = 0;
+            this.ledgerStarts = [null];
+            this.nextLedgerCursor = null;
             window.LLModuleStore.mailstate.reset();
             window.LLModuleStore.mailkeys?.reset();
             this.importResult = '';
+            this.failedFiles = []; this.pendingFiles = [];
             this.selected = [];
             this.fText = this.fFrom = this.fTo = '';
             this.fFolder = 'INBOX';
         });
-        this.$watch('fAccount', () => this.load());
-        this.$watch('showTrash', () => this.load());
-        for (const k of ['fFolder', 'fText', 'fFrom', 'fTo']) this.$watch(k, () => { this.page = 1; });
+        this.$watch(() => this.fAccount, () => this.resetLedgerScope());
+        this.$watch(() => this.showTrash, () => this.resetLedgerScope());
+        for (const k of ['fFolder', 'fText', 'fFrom', 'fTo']) this.$watch(() => this[k], () => { this.page = 1; });
         if (this.unlocked) this.load();
     },
 
-    async load() {
+    resetLedgerScope() {
+        this._generation++;
+        this._pendingRows?.clear();
+        this._pendingRows = null;
+        this.loading = false;
+        this.closeMessage();
+        this.cache = [];
+        this.selected = [];
+        this.ledgerWindow = 0;
+        this.ledgerStarts = [null];
+        this.nextLedgerCursor = null;
+        return this.load();
+    },
+
+    async load(windowIndex = this.ledgerWindow, start = this.ledgerStarts[windowIndex]) {
         if (!this.unlocked || this.loading) return;
         this.loading = true;
         const generation = this._generation;
         const active = () => this.unlocked && this._generation === generation;
         const state = window.LLModuleStore.mailstate;
         this.error = '';
-        this.capped = false;
         this.progress = 0;
         this.progressTotal = 0;
         try {
@@ -119,11 +139,12 @@ export default (config) => ({
             else await state.refresh();
             if (!active()) return;
             if (!Array.isArray(state.data.read)) throw new Error('Invalid mail state');
-            const ledger = await this.fetchLedger(generation);
+            const { rows: ledger, next } = await this.fetchLedger(generation, start);
             if (!active()) return;
             if (!this.fAccount) {
-                this.accounts = [...new Set(ledger.map((m) => m.account_id).filter(Boolean))]
-                    .map((id) => ({ id, name: '#' + id }));
+                const previousAccounts = this.accounts.map(account => account.id);
+                this.accounts = [...new Set([...previousAccounts, ...ledger.map(m => m.account_id).filter(Boolean)])]
+                    .map(id => ({ id, name: '#' + id }));
             }
 
             // Warm the identity-key cache ONCE up front. Every decryptMailBlob
@@ -159,7 +180,11 @@ export default (config) => ({
             });
             if (!active()) return;
             const read = new Set(state.data.read.map(r => r.id));
-            this.cache = ledger.map((m) => this._buildRow(m, cached.get(m.id), read.has(m.id)));
+            this.cache = ledger.map(m => this._buildRow(m, cached.get(m.id), read.has(m.id)));
+            this.ledgerWindow = windowIndex;
+            this.ledgerStarts[windowIndex] = start ?? null;
+            this.nextLedgerCursor = next;
+            this.closeMessage();
             // Default-to-INBOX only holds if the mailbox actually has an INBOX
             // folder; otherwise fall back to "all folders" so nothing is hidden.
             if (this.fFolder === 'INBOX' && !this.cache.some((r) => r.folder === 'INBOX')) this.fFolder = '';
@@ -185,10 +210,12 @@ export default (config) => ({
         this.importResult = '';
         this.progress = 0;
         this.progressTotal = files.length;
+        this.failedFiles = []; this.pendingFiles = [];
         let added = 0, duplicates = 0;
         try {
             for (const file of files) {
                 if (!active()) break;
+                let accepted = false;
                 try {
                     const body = await sealEml(file, window.Vault);
                     if (!active()) break;
@@ -209,14 +236,21 @@ export default (config) => ({
                     const result = await res.json();
                     if (result.duplicate === true) duplicates++;
                     else if (result.id) added++;
+                    accepted = result.duplicate === true || !!result.id;
                 } catch { /* Count this failure and continue with the other files. */ }
-                finally { if (active()) this.progress++; }
+                finally {
+                    if (active()) {
+                        if (!accepted) this.failedFiles.push(file);
+                        this.progress++;
+                    }
+                }
             }
         } finally {
             if (active()) {
                 this.importing = false;
+                this.pendingFiles = files.slice(this.progress);
                 this.importResult = this.config.importSummary.replace(':added', added).replace(':duplicates', duplicates)
-                    .replace(':failed', files.length - added - duplicates);
+                    .replace(':failed', this.failedFiles.length).replace(':pending', this.pendingFiles.length);
             }
         }
         if (added && active()) {
@@ -232,22 +266,31 @@ export default (config) => ({
         return this.accounts.find((a) => a.id === id)?.name || (id ? `#${id}` : this.config.unknown);
     },
 
-    // Walk the paginated ledger for the current account scope (newest first).
-    async fetchLedger(generation = this._generation) {
+    olderLedger() {
+        if (this.nextLedgerCursor) return this.load(this.ledgerWindow + 1, this.nextLedgerCursor);
+    },
+
+    newerLedger() {
+        if (this.ledgerWindow > 0) return this.load(this.ledgerWindow - 1);
+    },
+
+    async fetchLedger(generation, start = null) {
         const rows = [];
-        let page = 1;
-        let last = 1;
+        const params = new URLSearchParams({ cursor_paging: '1', per_page: String(LEDGER_PAGE) });
+        if (this.fAccount) params.set('account_id', this.fAccount);
+        if (this.showTrash) params.set('trashed', '1');
+        let cursor = start;
         do {
-            const acc = this.fAccount ? `&account_id=${encodeURIComponent(this.fAccount)}` : '';
-            const trash = this.showTrash ? '&trashed=1' : '';
-            const res = await getJson(`${this.config.messagesUrl}?page=${page}&per_page=${LEDGER_PAGE}${acc}${trash}`);
-            if (!this.unlocked || generation !== this._generation) return [];
-            rows.push(...(res.data ?? []));
-            last = res.meta?.last_page ?? 1;
-            page++;
-            if (rows.length >= MAX_LOAD) { this.capped = true; break; }
-        } while (page <= last);
-        return rows.slice(0, MAX_LOAD);
+            if (cursor) params.set('cursor', cursor);
+            const res = await getJson(`${this.config.messagesUrl}?${params}`);
+            if (!this.unlocked || generation !== this._generation) return { rows: [], next: null };
+            if (!Array.isArray(res.data)) throw new Error('Invalid mail ledger');
+            rows.push(...res.data);
+            const next = res.meta?.next_cursor ?? null;
+            if (next && (typeof next !== 'string' || next === cursor || !res.data.length)) throw new Error('Invalid mail cursor');
+            cursor = next;
+        } while (cursor && rows.length < MAX_LOAD);
+        return { rows, next: cursor };
     },
 
     // Bounded-concurrency runner.
@@ -865,17 +908,13 @@ export default (config) => ({
     // Full Gallery live-set (every photo's blob refs + shard refs) so the fresh
     // blob survives the orphan sweep. Mirrors gallery.js reconcileBlobs.
     async _reconcileGallery() {
-        const blobs = [];
-        for (const p of window.LLGalleryStore.data.photos) {
-            for (const ref of [p.originalRef, p.thumbRef, p.mediumRef, p.motionRef, p.metaRef]) if (ref) blobs.push(ref);
-            for (const ref of (p.faceCropRefs || [])) if (ref) blobs.push(ref);
-        }
-        for (const ref of window.LLGalleryStore.shardRefs()) blobs.push(ref);
+        const payload = galleryReconcile(window.LLGalleryStore);
+        if (!payload || payload.blobs.length > 100000) return;
         try {
             await fetch(this.config.galleryReconcileUrl, {
                 method: 'POST',
                 headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': this.config.csrf },
-                body: JSON.stringify({ blobs: [...new Set(blobs)], allow_empty: 1 }),
+                body: JSON.stringify(payload),
             });
         } catch { /* best effort */ }
     },

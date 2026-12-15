@@ -402,12 +402,14 @@ class VaultApiTest extends TestCase
     {
         $manager = $this->signIn();
         $vault = $this->makeVault($manager);
+        SharedVaultStore::create(['vault_id' => $vault->id, 'version' => 0]);
         $this->addMember($vault, $manager, 'manager');
 
         $target = User::factory()->create();
         $target->forceFill(['x25519_public_key' => 't-pub', 'mlkem_public_key' => 't-mlkem'])->save();
 
         $response = $this->postJson(route('vaults.members.store', $vault), [
+            'expected_version' => 0,
             'user_id' => $target->id,
             'role' => 'viewer',
             'wrapped_vault_key' => self::memberKey('WRAPPED-FOR-TARGET'),
@@ -439,11 +441,11 @@ class VaultApiTest extends TestCase
         // Both a keyless existing user AND a non-existent id must be rejected by the
         // user_id validation (redirect/422 on the web route), never a 201 — so the
         // 201-vs-reject difference is not a user-existence oracle. No member is created.
-        $r1 = $this->postJson(route('vaults.members.store', $vault), ['user_id' => $keyless->id, 'role' => 'viewer', 'wrapped_vault_key' => self::memberKey('x')]);
+        $r1 = $this->postJson(route('vaults.members.store', $vault), ['expected_version' => 0, 'user_id' => $keyless->id, 'role' => 'viewer', 'wrapped_vault_key' => self::memberKey('x')]);
         $this->assertGreaterThanOrEqual(300, $r1->getStatusCode());
         $this->assertLessThan(500, $r1->getStatusCode());
 
-        $r2 = $this->postJson(route('vaults.members.store', $vault), ['user_id' => 999999, 'role' => 'viewer', 'wrapped_vault_key' => self::memberKey('x')]);
+        $r2 = $this->postJson(route('vaults.members.store', $vault), ['expected_version' => 0, 'user_id' => 999999, 'role' => 'viewer', 'wrapped_vault_key' => self::memberKey('x')]);
         $this->assertSame($r1->getStatusCode(), $r2->getStatusCode()); // identical outcome → no oracle
 
         $this->assertSame(0, SharedVaultMember::where('vault_id', $vault->id)->where('user_id', $keyless->id)->count());
@@ -460,6 +462,7 @@ class VaultApiTest extends TestCase
         $target->forceFill(['x25519_public_key' => 't-pub', 'mlkem_public_key' => 't-mlkem'])->save();
 
         $response = $this->postJson(route('vaults.members.store', $vault), [
+            'expected_version' => 0,
             'user_id' => $target->id,
             'role' => 'viewer',
             'wrapped_vault_key' => self::memberKey('WRAPPED'),
@@ -480,6 +483,7 @@ class VaultApiTest extends TestCase
         $this->addMember($vault, $target, 'viewer');
 
         $response = $this->postJson(route('vaults.members.store', $vault), [
+            'expected_version' => 0,
             'user_id' => $target->id,
             'role' => 'viewer',
             'wrapped_vault_key' => self::memberKey('WRAPPED'),
@@ -500,6 +504,7 @@ class VaultApiTest extends TestCase
         $owner = User::factory()->create();
         $invitee = $this->signIn();
         $vault = $this->makeVault($owner);
+        SharedVaultStore::create(['vault_id' => $vault->id, 'version' => 0]);
         $this->addMember($vault, $owner, 'manager');
         $membership = $this->addMember($vault, $invitee, 'viewer', 'pending');
 
@@ -531,6 +536,7 @@ class VaultApiTest extends TestCase
     {
         $manager = $this->signIn();
         $vault = $this->makeVault($manager);
+        SharedVaultStore::create(['vault_id' => $vault->id, 'version' => 0]);
         $this->addMember($vault, $manager, 'manager');
 
         $other = User::factory()->create();
@@ -569,6 +575,7 @@ class VaultApiTest extends TestCase
     {
         $manager = $this->signIn();
         $vault = $this->makeVault($manager);
+        SharedVaultStore::create(['vault_id' => $vault->id, 'version' => 0]);
         $this->addMember($vault, $manager, 'manager');
 
         $other = User::factory()->create();
@@ -586,6 +593,7 @@ class VaultApiTest extends TestCase
     {
         $manager = $this->signIn();
         $vault = $this->makeVault($manager);
+        SharedVaultStore::create(['vault_id' => $vault->id, 'version' => 0]);
         $this->addMember($vault, $manager, 'manager');
 
         $other = User::factory()->create();

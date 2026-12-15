@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 return [
+    'cleanup_failed' => 'Bereinigung ausgesetzt. Galerie neu laden und erneut prüfen. Bei mehr als 100.000 Verweisen ist keine Bereinigung möglich.',
     'selected' => ':count ausgewählt',
     'select_all' => 'Alle auswählen',
     'info_date' => 'Datum',
@@ -43,7 +44,7 @@ return [
     'jobs_done' => 'Aktuell',
     'jobs_run' => 'Starten',
     'bulk_date' => 'Datum & Uhrzeit für die Auswahl setzen',
-    'search_place' => 'Koordinaten (Breite, Länge)',
+    'search_place' => 'Koordinaten oder Ort',
     'no_place_results' => 'Keine Orte gefunden.',
     'library' => 'Bibliothek',
     'albums' => 'Alben',
@@ -201,17 +202,22 @@ return [
     'share_close' => 'Schließen',
     'share_copy' => 'Link kopieren',
     'share_copied' => 'Link kopiert',
+    'share_conflict' => 'Dieser Link wurde an anderer Stelle geändert. Lade die Seite neu und versuche es erneut.',
     'share_error' => 'Freigabe-Link konnte nicht erstellt werden.',
     // Öffentliche Ansichtsseite
     'share_page_title' => 'Geteiltes Album',
     'share_download' => 'Original herunterladen',
     'share_unlock' => 'Entsperren',
-    'share_password_prompt' => 'Gib das Passwort ein, um diesen Link zu entschlüsseln.',
+    'share_password_label' => 'Freigabepasswort',
+    'share_password_prompt' => 'Öffne diese Freigabe mit dem Passwort, das du vom Absender erhalten hast.',
     'share_expired' => 'Dieser Link ist abgelaufen.',
     'share_not_found' => 'Dieser Link ist nicht mehr verfügbar.',
-    'share_err_no_key' => 'Diesem Link fehlt der Schlüssel; er kann nicht geöffnet werden.',
+    'share_err_no_key' => 'Diesem Link fehlt der Schlüssel. Bitte den Absender um den vollständigen Link.',
     'share_err_bad_key' => 'Der Schlüssel dieses Links ist ungültig — das Album kann nicht entschlüsselt werden.',
     'share_err_wrong_password' => 'Falsches Passwort.',
     'download' => 'Herunterladen',
+    'bulk_download_failed' => 'Der Download konnte nicht abgeschlossen werden. Es wurde kein unvollständiges Archiv gespeichert.',
+    'zip_limit' => 'Ein ZIP darf 128 MiB und 10 000 Einträge enthalten. Wähle weniger Fotos aus oder lade ein großes Original einzeln.',
     'download_failed' => 'Download fehlgeschlagen.',
+    'index_pending' => 'Die Galerie hat das Speichern noch nicht bestätigt. Prüfe den Stand nach erneuter Verbindung, bevor du es wiederholst.',
 ];

@@ -95,7 +95,7 @@ return [
     'groups_shareable' => 'teilbar',
     'groups_shareable_label' => 'Mitglieder können Inhalte mit dieser Gruppe teilen',
     'modules_label' => 'Freigeschaltete Module',
-    'modules_hint' => 'Ein Modul abwählen, um es für diesen Nutzer/diese Gruppe auszublenden und zu sperren. Alle aktiv = keine Einschränkung.',
+    'modules_hint' => 'Die persönliche Auswahl hat Vorrang. Sonst gelten alle Freigaben der Gruppen zusammen. Eine uneingeschränkte Gruppe gibt alle Module frei.',
     'groups_shareable_hint' => 'Eine teilbare Gruppe erscheint als Ziel im Teilen-Dialog; Teilen lädt jedes Mitglied ein.',
     'groups_delete' => 'Gruppe löschen',
     'groups_delete_confirm' => 'Diese Gruppe löschen? Mitglieder behalten ihre Konten; die Limits der Gruppe gelten nicht mehr.',

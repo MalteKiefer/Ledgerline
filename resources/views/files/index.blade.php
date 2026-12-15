@@ -3,57 +3,66 @@
       $typeLabels = collect(\App\Enums\FileType::cases())
           ->mapWithKeys(fn (\App\Enums\FileType $c): array => [$c->value => $c->label()]);
   @endphp
-  <div x-data="vaultFiles({
-        usageUrl: '{{ url('/files/usage') }}',
-        reconcileUrl: '{{ url('/files/blobs/reconcile') }}',
-        multipart: @js(config('filesystems.disks.'.config('files.disk').'.driver') === 's3'),
-        uploadUrl: '{{ url('/files/upload') }}',
-        rawBase: '{{ url('/files/raw') }}',
-        blobBase: '{{ url('/files/blob') }}',
-        maxVersions: {{ $maxVersions }},
-        fileSharesUrl: '{{ url('/files/shares') }}',
-        shareBase: '{{ url('/s') }}',
-        token: '{{ csrf_token() }}',
-     }, {
-        paperless: @js(__('common.paperless_export')),
-        folderLabel: @js(__('files.folder')),
-        filetypeLabels: @js(collect(trans('filetype'))->all()),
-        uploadUnreadable: @js(__('files.upload_unreadable')),
-        types: @js($typeLabels),
-        stale: @js(__('files.vault_stale')),
-        recipientNotFound: @js(__('files.folder_recipient_not_found')),
-        fingerprintChangedWarn: @js(__('files.folder_fingerprint_changed')),
-        saveFailed: @js(__('files.save_failed')),
-        uploadFailed: @js(__('files.upload_failed')),
-        downloadFailed: @js(__('files.download_failed')),
-        indexDegraded: @js(__('files.index_degraded')),
-        rootFolder: @js(__('files.all_files')),
-        migrateFailed: @js(__('files.migrate_failed')),
-        restoreConfirm: @js(__('files.version_restore_confirm')),
-        quotaExceeded: @js(__('files.quota_exceeded')),
-        purgeConfirm: @js(__('files.purge_confirm')),
-        emptyTrashConfirm: @js(__('files.empty_trash_confirm')),
-        extractConfirm: @js(__('files.extract_confirm')),
-        extractNone: @js(__('files.extract_none')),
-        extractDone: @js(__('files.extract_done')),
-        extractOne: @js(__('files.extract_one')),
-        extractEmptyOne: @js(__('files.extract_empty_one')),
-        extractFailedOne: @js(__('files.extract_failed_one')),
-        shareError: @js(__('files.share_error')),
-        shareEmpty: @js(__('files.share_empty')),
-        shareCopied: @js(__('files.share_copied')),
-        convertConfirm: @js(__('files.convert_confirm')),
-        toPrivateConfirm: @js(__('files.folder_to_private_confirm')),
-        activity: {
-            created: @js(__('files.act_created')),
-            renamed: @js(__('files.act_renamed')),
-            moved: @js(__('files.act_moved')),
-            version: @js(__('files.act_version')),
-            restored: @js(__('files.act_restored')),
-            trashed: @js(__('files.act_trashed')),
-            untrashed: @js(__('files.act_untrashed')),
-        },
-     })">
+  @php
+      $viewBindings = [
+          [
+              'usageUrl' => url('/files/usage'),
+              'reconcileUrl' => url('/files/blobs/reconcile'),
+              'multipart' => config('filesystems.disks.'.config('files.disk').'.driver') === 's3',
+              'uploadUrl' => url('/files/upload'),
+              'rawBase' => url('/files/raw'),
+              'blobBase' => url('/files/blob'),
+              'maxVersions' => $maxVersions,
+              'fileSharesUrl' => url('/files/shares'),
+              'shareBase' => url('/s'),
+              'token' => csrf_token(),
+          ],
+          [
+              'paperless' => __('common.paperless_export'),
+              'folderLabel' => __('files.folder'),
+              'filetypeLabels' => collect(trans('filetype'))->all(),
+              'uploadUnreadable' => __('files.upload_unreadable'),
+              'types' => $typeLabels,
+              'stale' => __('files.vault_stale'),
+              'recipientNotFound' => __('files.folder_recipient_not_found'),
+              'fingerprintChangedWarn' => __('files.folder_fingerprint_changed'),
+              'saveFailed' => __('files.save_failed'),
+              'uploadFailed' => __('files.upload_failed'),
+              'zipWarning' => __('files.zip_warning'),
+              'zipLimit' => __('files.zip_limit'),
+              'downloadFailed' => __('files.download_failed'),
+              'indexDegraded' => __('files.index_degraded'),
+              'rootFolder' => __('files.all_files'),
+              'migrateFailed' => __('files.migrate_failed'),
+              'restoreConfirm' => __('files.version_restore_confirm'),
+              'quotaExceeded' => __('files.quota_exceeded'),
+              'purgeConfirm' => __('files.purge_confirm'),
+              'emptyTrashConfirm' => __('files.empty_trash_confirm'),
+              'extractConfirm' => __('files.extract_confirm'),
+              'extractNone' => __('files.extract_none'),
+              'extractDone' => __('files.extract_done'),
+              'extractOne' => __('files.extract_one'),
+              'extractEmptyOne' => __('files.extract_empty_one'),
+              'extractFailedOne' => __('files.extract_failed_one'),
+              'shareError' => __('files.share_error'),
+              'shareConflict' => __('files.share_conflict'),
+              'shareEmpty' => __('files.share_empty'),
+              'shareCopied' => __('files.share_copied'),
+              'convertConfirm' => __('files.convert_confirm'),
+              'toPrivateConfirm' => __('files.folder_to_private_confirm'),
+              'activity' => [
+                  'created' => __('files.act_created'),
+                  'renamed' => __('files.act_renamed'),
+                  'moved' => __('files.act_moved'),
+                  'version' => __('files.act_version'),
+                  'restored' => __('files.act_restored'),
+                  'trashed' => __('files.act_trashed'),
+                  'untrashed' => __('files.act_untrashed'),
+              ],
+          ],
+      ];
+  @endphp
+  <div data-ll-feature="vaultFiles" data-load-error="{{ __('common.page_feature_failed') }}" x-data="vaultFiles($binding[0], $binding[1])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Whole-window drop zone (folders with subfolders supported) --}}
     <div x-show="dragging && state === 'ready'" x-cloak @drop.prevent="drop($event)" @dragover.prevent
@@ -80,7 +89,7 @@
       <div class="flex flex-col gap-4 md:flex-row">
         {{-- Sidebar: mobile trigger + desktop rail + slide-over (like calendar/contacts) --}}
         <x-module-sidebar class="ll-card !p-3 md:w-56" :title="__('messages.nav.files')">
-            <x-slot:trigger><span x-text="({files:@js(__('files.all_files')),favorites:@js(__('files.favorites')),recent:@js(__('files.recent')),shared:@js(__('files.shared')),trash:@js(__('files.trash'))})[view]"></span></x-slot:trigger>
+            <x-slot:trigger><span x-text="({files:$binding[0],favorites:$binding[1],recent:$binding[2],shared:$binding[3],trash:$binding[4]})[view]" data-alpine-values="{{ json_encode([__('files.all_files'), __('files.favorites'), __('files.recent'), __('files.shared'), __('files.trash')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span></x-slot:trigger>
             @include('files._sidebar_content')
         </x-module-sidebar>
 
@@ -98,10 +107,14 @@
                         </span>
                     </template>
                 </nav>
-                <h1 class="mt-1 text-2xl font-semibold text-gray-900 dark:text-gray-100" x-text="view === 'files' ? (currentFolderName ?? @js(__('messages.nav.files'))) : ({favorites:@js(__('files.favorites')),recent:@js(__('files.recent')),shared:@js(__('files.shared')),trash:@js(__('files.trash'))})[view]"></h1>
+                <h1 class="mt-1 text-2xl font-semibold text-gray-900 dark:text-gray-100" x-text="view === 'files' ? (currentFolderName ?? $binding[0]) : ({favorites:$binding[1],recent:$binding[2],shared:$binding[3],trash:$binding[4]})[view]" data-alpine-values="{{ json_encode([__('messages.nav.files'), __('files.favorites'), __('files.recent'), __('files.shared'), __('files.trash')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h1>
             </div>
             {{-- Browser actions (hidden in the trash view); empty-trash shown there --}}
             <div class="flex flex-wrap items-center gap-2">
+                <x-button variant="secondary" size="sm" icon="arrow-down-tray"
+                    x-show="view === 'files' && cwd === null && !_isSharedContext()" ::disabled="dl.active" @click="downloadFolder()">
+                    {{ __('files.export_private_files') }}
+                </x-button>
                 <template x-if="view === 'files' && _canEditActive()">
                     {{-- Upload (hidden for shared-folder viewers) --}}
                     <label title="{{ __('files.upload') }}" aria-label="{{ __('files.upload') }}"
@@ -130,7 +143,7 @@
                     <option value="size">{{ __('files.sort_size') }}</option>
                     <option value="date">{{ __('files.sort_date') }}</option>
                 </select>
-                <button type="button" @click="sortDir = sortDir === 'asc' ? 'desc' : 'asc'" :title="sortDir === 'asc' ? @js(__('files.sort_asc')) : @js(__('files.sort_desc'))" class="rounded-md border border-gray-300 dark:border-gray-700 p-1.5 text-gray-600 dark:text-gray-300 hover:bg-accent/5">
+                <button type="button" @click="sortDir = sortDir === 'asc' ? 'desc' : 'asc'" :title="sortDir === 'asc' ? $binding[0] : $binding[1]" class="rounded-md border border-gray-300 dark:border-gray-700 p-1.5 text-gray-600 dark:text-gray-300 hover:bg-accent/5" data-alpine-values="{{ json_encode([__('files.sort_asc'), __('files.sort_desc')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                     <span x-text="sortDir === 'asc' ? '↑' : '↓'"></span>
                 </button>
             </div>
@@ -160,7 +173,7 @@
                 <template x-for="inv in pendingFolderInvites" :key="inv.member_id">
                     <div class="flex items-center gap-2">
                         <span class="ll-chip flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white" style="background:#e2915a"><x-icon name="envelope" class="h-4 w-4" /></span>
-                        <span class="min-w-0 flex-1 truncate text-sm text-gray-700 dark:text-gray-300" x-text="inv.name || '{{ __('files.folder_pending_invite') }}'"></span>
+                        <span class="min-w-0 flex-1 truncate text-sm text-gray-700 dark:text-gray-300" x-text="inv.name || $binding[0]" data-alpine-values="{{ json_encode([__('files.folder_pending_invite')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                         <x-button variant="primary" size="sm" @click="acceptFolderInvite(inv)" class="shrink-0">{{ __('files.folder_accept') }}</x-button>
                     </div>
                 </template>
@@ -195,7 +208,7 @@
                             </button>
                             <div class="flex flex-col gap-0 px-2 py-1.5">
                                 <div class="flex items-center gap-1">
-                                <button type="button" x-show="row.kind === 'file'" @click="toggleFavorite(row)" class="shrink-0" :class="row.favorite ? 'text-amber-500' : 'text-gray-300 dark:text-gray-600 hover:text-gray-500'" :aria-label="row.favorite ? @js(__('files.unfavorite')) : @js(__('files.favorite'))">
+                                <button type="button" x-show="row.kind === 'file'" @click="toggleFavorite(row)" class="shrink-0" :class="row.favorite ? 'text-amber-500' : 'text-gray-300 dark:text-gray-600 hover:text-gray-500'" :aria-label="row.favorite ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('files.unfavorite'), __('files.favorite')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                                     <span x-show="row.favorite"><x-icon name="star-solid" class="h-3.5 w-3.5" /></span>
                                     <span x-show="! row.favorite"><x-icon name="star" class="h-3.5 w-3.5" /></span>
                                 </button>
@@ -295,7 +308,7 @@
                                 </div>
                                 <div x-show="! trashView" class="flex items-center justify-end gap-1">
                                     {{-- Quick actions (icon-only): favourite, preview, info, download. --}}
-                                    <button type="button" x-show="row.kind === 'file'" @click="toggleFavorite(row)" :title="row.favorite ? @js(__('files.unfavorite')) : @js(__('files.favorite'))" :aria-label="row.favorite ? @js(__('files.unfavorite')) : @js(__('files.favorite'))" class="min-h-11 min-w-11 inline-flex items-center justify-center rounded p-2.5 hover:bg-accent/5" :class="row.favorite ? 'text-amber-500' : 'text-gray-400 dark:text-gray-500 hover:text-gray-600'">
+                                    <button type="button" x-show="row.kind === 'file'" @click="toggleFavorite(row)" :title="row.favorite ? $binding[0] : $binding[1]" :aria-label="row.favorite ? $binding[2] : $binding[3]" class="min-h-11 min-w-11 inline-flex items-center justify-center rounded p-2.5 hover:bg-accent/5" :class="row.favorite ? 'text-amber-500' : 'text-gray-400 dark:text-gray-500 hover:text-gray-600'" data-alpine-values="{{ json_encode([__('files.unfavorite'), __('files.favorite'), __('files.unfavorite'), __('files.favorite')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                                         <span x-show="row.favorite"><x-icon name="star-solid" class="h-4 w-4" /></span>
                                         <span x-show="! row.favorite"><x-icon name="star" class="h-4 w-4" /></span>
                                     </button>
@@ -483,7 +496,7 @@
                     </div>
                     <div class="flex justify-between gap-4 py-2">
                         <dt class="text-gray-500 dark:text-gray-400">{{ __('files.info_type') }}</dt>
-                        <dd class="text-right text-gray-900 dark:text-gray-100" x-text="infoRow?.kind === 'folder' ? @js(__('files.folder')) : typeLabel(infoRow)"></dd>
+                        <dd class="text-right text-gray-900 dark:text-gray-100" x-text="infoRow?.kind === 'folder' ? $binding[0] : typeLabel(infoRow)" data-alpine-values="{{ json_encode([__('files.folder')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></dd>
                     </div>
                     <div class="flex justify-between gap-4 py-2" x-show="infoRow?.kind === 'file'">
                         <dt class="text-gray-500 dark:text-gray-400">{{ __('files.info_mime') }}</dt>
@@ -542,7 +555,7 @@
                     <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ __('files.share_title') }} <span class="font-normal text-gray-500 dark:text-gray-400" x-text="share.name"></span></h3>
                     <x-icon-button name="x-mark" @click="closeShare()" aria-label="{{ __('gallery.share_close') }}" />
                 </div>
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400" x-text="share.kind === 'folder' ? '{{ __('files.share_intro_folder') }}' : '{{ __('files.share_intro_file') }}'"></p>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400" x-text="share.kind === 'folder' ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('files.share_intro_folder'), __('files.share_intro_file')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
 
                 <div x-show="share.link" x-cloak class="mt-4 rounded-xl border border-black/[0.06] dark:border-white/10 p-3">
                     <label class="text-xs uppercase tracking-wide text-gray-400 dark:text-gray-500">{{ __('gallery.share_link_label') }}</label>
@@ -555,8 +568,8 @@
 
                 <div class="mt-4 space-y-3">
                     <label class="block text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.share_password') }}
-                        <input type="password" x-model="share.password" autocomplete="new-password" :placeholder="share.hasPassword ? '{{ __('gallery.share_password_set') }}' : '{{ __('gallery.share_password_hint') }}'"
-                            class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm text-gray-900 dark:text-gray-100 focus:border-accent focus:ring-accent">
+                        <input type="password" x-model="share.password" autocomplete="new-password" :placeholder="share.hasPassword ? $binding[0] : $binding[1]"
+                            class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm text-gray-900 dark:text-gray-100 focus:border-accent focus:ring-accent" data-alpine-values="{{ json_encode([__('gallery.share_password_set'), __('gallery.share_password_hint')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                     </label>
                     <label class="block text-xs text-gray-500 dark:text-gray-400">{{ __('gallery.share_expiry') }}
                         <input type="datetime-local" x-model="share.expiresAt"

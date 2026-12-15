@@ -84,4 +84,5 @@ return [
     'report_status_ok' => 'OK',
     'report_status_amber' => 'Повышено',
     'report_status_red' => 'Высокое',
+    'export_all' => 'Все показатели в CSV',
 ];

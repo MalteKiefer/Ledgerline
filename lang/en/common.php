@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    'reload_confirm' => 'Part of the application could not load. Reload now? Unsaved changes may be lost.',
+    'show_more' => 'Show more',
     'load_failed' => 'The data could not be loaded.',
     'retry' => 'Retry',
     'paperless_export' => [
@@ -33,4 +35,5 @@ return [
     'offline' => 'Offline. Only previously loaded content is available.',
     'offline_pending' => 'Changes are encrypted on this device and waiting to sync.',
     'offline_failed' => 'Could not save locally. Keep this tab open and reconnect.',
+    'page_feature_failed' => 'This part of the page could not load. Reload to try again.',
 ];

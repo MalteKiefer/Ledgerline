@@ -1,14 +1,19 @@
 <x-layouts.app :title="__('mailkeys.title')">
-    <div class="mx-auto w-full max-w-[1700px]" x-data="mailKeys({
-        errNotPrivate: @js(__('mailkeys.err_not_private')),
-        errImport: @js(__('mailkeys.err_import')),
-        errGenerate: @js(__('mailkeys.err_generate')),
-        errNoIdentity: @js(__('mailkeys.err_no_identity')),
-        errLocked: @js(__('mailkeys.err_locked')),
-        filesRawBase: '{{ url('/files/raw') }}',
-        confirmDelete: @js(__('mailkeys.confirm_delete')),
-        copied: @js(__('mailkeys.copied')),
-     })">
+    @php
+        $viewBindings = [
+            [
+                'errNotPrivate' => __('mailkeys.err_not_private'),
+                'errImport' => __('mailkeys.err_import'),
+                'errGenerate' => __('mailkeys.err_generate'),
+                'errNoIdentity' => __('mailkeys.err_no_identity'),
+                'errLocked' => __('mailkeys.err_locked'),
+                'filesRawBase' => url('/files/raw'),
+                'confirmDelete' => __('mailkeys.confirm_delete'),
+                'copied' => __('mailkeys.copied'),
+            ],
+        ];
+    @endphp
+    <div class="mx-auto w-full max-w-[1700px]" x-data="mailKeys($binding[0])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
         @include('profile._header', ['title' => __('mailkeys.title')])
 
         <p class="mt-4 mb-4 px-1 text-sm text-gray-500 dark:text-gray-400">{{ __('mailkeys.subtitle') }}</p>

@@ -10,7 +10,7 @@ function failure(status) {
 
 // S3 accepts replacement of a numbered part, and completion is idempotent
 // for the same ordered etags. Never replay a non-idempotent init or plain POST.
-async function retryTransfer(send, assertUnlocked) {
+export async function retryTransfer(send, assertUnlocked) {
     for (let attempt = 0; ; attempt++) {
         assertUnlocked();
         try { return await send(); }

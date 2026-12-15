@@ -92,8 +92,9 @@ return [
     'import' => 'Import vCard',
     'export' => 'Export vCard',
     'export_all' => 'Export all',
-    'imported' => ':n contact(s) imported',
+    'imported' => ':n new, :same unchanged, :changed different, :updated updated',
     'import_failed' => 'Could not read that vCard file.',
     'finance_receipts' => 'Finance receipts',
     'finance_receipt' => 'Receipt',
+    'replace_card' => 'Apply changed contact fields? Cancel keeps existing data.',
 ];

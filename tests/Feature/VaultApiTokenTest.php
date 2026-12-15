@@ -241,6 +241,7 @@ class VaultApiTokenTest extends TestCase
 
         // Step 1: manager creates a pending member.
         $createResponse = $this->postJson("/api/v1/vaults/{$vault->id}/members", [
+            'expected_version' => 0,
             'user_id' => $invitee->id,
             'role' => 'viewer',
             'wrapped_vault_key' => self::memberKey('WRAPPED-FOR-INVITEE'),

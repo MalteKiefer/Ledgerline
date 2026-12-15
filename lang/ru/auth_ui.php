@@ -5,9 +5,9 @@ declare(strict_types=1);
 return [
     // Login
     'login_title' => 'Вход',
-    'login_subtitle' => 'Войдите в свой аккаунт Ledgerline.',
+    'login_subtitle' => 'Храните файлы, фотографии и встречи в своём личном облаке.',
     'email' => 'Эл. почта',
-    'password' => 'Пароль',
+    'password' => 'Пароль аккаунта',
     'remember' => 'Оставаться в системе',
     'sign_in' => 'Войти',
     'forgot' => 'Забыли пароль?',
@@ -56,12 +56,16 @@ return [
     // Invite / reset link (mail-independent)
     'invite_title' => 'Задайте пароль',
     'invite_subtitle' => 'Выберите пароль для :email.',
+    'invite_purpose' => 'Это приглашение даёт доступ к этому экземпляру Ledgerline. Задайте пароль аккаунта. После входа выберите отдельную парольную фразу для зашифрованного хранилища.',
     'invite_password_hint' => 'Не менее 12 символов.',
     'invite_button' => 'Задать пароль и войти',
     'invite_invalid' => 'Эта ссылка недействительна, истекла или уже использована.',
-    'invite_mail_subject' => 'Ваша ссылка для входа',
+    'reset_account' => 'Сбросить пароль аккаунта',
+    'reset_mail_line' => ':name отправил ссылку для сброса пароля аккаунта на :host. Парольная фраза хранилища не изменится.',
+    'reset_mail_subject' => 'Смена пароля аккаунта на :host',
+    'invite_mail_subject' => 'Приглашение в :host',
     'invite_mail_greeting' => 'Здравствуйте!',
-    'invite_mail_line' => 'Нажмите кнопку ниже, чтобы задать пароль и войти.',
+    'invite_mail_line' => ':name предоставил доступ к :host. Задайте пароль аккаунта. Парольная фраза хранилища остаётся отдельной.',
     'invite_mail_action' => 'Задать пароль',
     'invite_mail_expires' => 'Срок действия ссылки истекает :time.',
 ];

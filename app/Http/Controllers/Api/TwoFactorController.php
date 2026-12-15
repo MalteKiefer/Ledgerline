@@ -20,10 +20,8 @@ use Laravel\Fortify\Fortify;
  * classes are resolved from the container and invoked directly — no TOTP logic
  * is reimplemented here.
  *
- * Confirmations: config/fortify.php has `confirm => true` but
- * `confirmPassword => false`, so no password re-confirmation is required before
- * enabling. The client must still confirm the secret with a live TOTP code
- * (POST /user/two-factor/confirm) before 2FA is considered active.
+ * Each management request also verifies the account password. Enrolling 2FA
+ * still requires a live TOTP code to confirm the new secret.
  */
 class TwoFactorController extends Controller
 {
@@ -46,15 +44,13 @@ class TwoFactorController extends Controller
      * Return the QR code SVG, plain-text TOTP secret and otpauth URI.
      *
      * Only meaningful between enable and confirm; returns 404 when 2FA has not
-     * been enabled yet (no secret stored).
+     * been enabled yet or enrollment has already been confirmed.
      */
     public function qr(Request $request): JsonResponse
     {
         $user = $this->requireUser($request);
 
-        if (is_null($user->two_factor_secret)) {
-            abort(404, 'Two-factor authentication has not been enabled.');
-        }
+        abort_if(is_null($user->two_factor_secret) || $user->two_factor_confirmed_at !== null, 404);
 
         $secret = Fortify::currentEncrypter()->decrypt((string) $user->two_factor_secret);
 
@@ -111,6 +107,8 @@ class TwoFactorController extends Controller
     public function regenerateRecoveryCodes(Request $request, GenerateNewRecoveryCodes $generate): JsonResponse
     {
         $user = $this->requireUser($request);
+
+        abort_if(is_null($user->two_factor_secret) || is_null($user->two_factor_confirmed_at), 404);
 
         ($generate)($user);
 

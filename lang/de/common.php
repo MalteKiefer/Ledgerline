@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    'reload_confirm' => 'Ein Teil der Anwendung konnte nicht geladen werden. Jetzt neu laden? Ungespeicherte Eingaben können verloren gehen.',
+    'show_more' => 'Mehr anzeigen',
     'load_failed' => 'Die Daten konnten nicht geladen werden.',
     'retry' => 'Erneut versuchen',
     'paperless_export' => [
@@ -33,4 +35,5 @@ return [
     'offline' => 'Offline. Nur bereits geladene Inhalte sind verfügbar.',
     'offline_pending' => 'Änderungen sind lokal verschlüsselt gespeichert. Synchronisierung steht aus.',
     'offline_failed' => 'Lokales Speichern fehlgeschlagen. Lass den Tab geöffnet und stelle die Verbindung wieder her.',
+    'page_feature_failed' => 'Dieser Teil der Seite konnte nicht geladen werden. Lade die Seite neu und versuche es erneut.',
 ];

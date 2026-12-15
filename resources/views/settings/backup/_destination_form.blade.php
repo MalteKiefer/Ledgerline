@@ -5,7 +5,7 @@
 @endphp
 <form method="POST" action="{{ $action }}"
     x-data="{
-        driver: '{{ old('driver', $d->driver ?? 's3') }}',
+        driver: $binding[0],
         testing: false,
         testOk: null,
         testMsg: '',
@@ -13,7 +13,7 @@
         async testConn(e) {
             this.testing = true; this.testOk = null; this.testMsg = ''; this.testDetail = '';
             try {
-                const res = await fetch('{{ route('settings.backup.destinations.test') }}', {
+                const res = await fetch($binding[1], {
                     method: 'POST',
                     headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                     body: new FormData(e.target.closest('form')),
@@ -25,14 +25,14 @@
                     this.testDetail = data.detail || '';
                 } else {
                     this.testOk = false;
-                    this.testMsg = @js(__('flash.backup_test_failed', ['error' => '']));
+                    this.testMsg = $binding[2];
                     this.testDetail = (data && data.errors) ? Object.values(data.errors).flat().join('\n') : '';
                 }
             } catch (err) {
-                this.testOk = false; this.testMsg = @js(__('settings.backup_connect_failed'));
+                this.testOk = false; this.testMsg = $binding[3];
             } finally { this.testing = false; }
         },
-    }" class="space-y-3">
+    }" class="space-y-3" data-alpine-values="{{ json_encode([old('driver', $d->driver ?? 's3'), route('settings.backup.destinations.test'), __('flash.backup_test_failed', ['error' => '']), __('settings.backup_connect_failed')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
     @csrf
     @if ($d) @method('PUT') <input type="hidden" name="destination_id" value="{{ $d->id }}"> @endif
     <div class="grid gap-3 sm:grid-cols-2">

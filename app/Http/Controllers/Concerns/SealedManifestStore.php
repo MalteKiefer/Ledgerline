@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Concerns;
 
 use App\Models\StoreHistory;
+use App\Models\User;
 use App\Rules\SealedPayload;
 use App\Support\BlobAudit;
+use App\Support\BlobWriteLock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -126,16 +127,19 @@ trait SealedManifestStore
 
         $user = $this->requireUser($request);
         $model = $this->manifestModel();
-        $row = $this->manifestScope($request, $model::query())->first();
-
-        $version = (int) ($row?->version ?? 0);
-        $etag = sprintf('W/"%d%s-%d"', (int) $user->id, $this->etagSuffix($request), $version);
-
-        if (trim((string) $request->header('If-None-Match')) === $etag) {
+        $query = $this->manifestScope($request, $model::query());
+        $tag = fn (int $v): string => sprintf('W/"%d%s-%d"', (int) $user->id, $this->etagSuffix($request), $v);
+        $candidate = trim((string) $request->header('If-None-Match'));
+        if ($candidate !== '' && $candidate === $tag((int) ((clone $query)->first(['version'])?->version ?? 0))) {
             return response('', 304)
-                ->header('ETag', $etag)
+                ->header('ETag', $candidate)
                 ->header('Cache-Control', 'private, must-revalidate');
         }
+
+        // Derive the response tag from the same read as its payload.
+        $row = $query->first();
+        $version = (int) ($row?->version ?? 0);
+        $etag = $tag($version);
 
         return response()->json([
             'ciphertext' => $row?->ciphertext,
@@ -215,6 +219,9 @@ trait SealedManifestStore
             }
 
             $version = DB::transaction(function () use ($request, $ciphertext, $expectedVersion, $model, $key, $auditModule, $uid): ?int {
+                // Share the account transfer publication fence even when a
+                // normal writer creates a root in a different module.
+                User::query()->whereKey($uid)->lockForUpdate()->firstOrFail();
                 $row = $this->manifestScope($request, $model::query())->lockForUpdate()->first();
                 $current = (int) ($row?->version ?? 0);
                 if ($current !== $expectedVersion) {
@@ -244,7 +251,7 @@ trait SealedManifestStore
 
         if ($ledger !== null && $auditModule !== null) {
             /** @var array{missing_shard?: bool, version?: int|null} $result */
-            $result = Cache::lock($auditModule.'-write:'.$uid, 120)->block(20, $commit);
+            $result = BlobWriteLock::run($auditModule, $uid, $commit);
         } else {
             $result = $commit();
         }

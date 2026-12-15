@@ -1,5 +1,8 @@
 // End-to-end test of the production asset bundle. Never connects to a deployed site.
 import { checkProcessing } from './browser-processing.mjs';
+import { checkPublicShares } from './browser-public-shares.mjs';
+import { checkAccountTransfer } from './browser-account-transfer.mjs';
+import { assertStrictProfile, checkSecuritySettings } from './browser-security-settings.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -12,6 +15,16 @@ import { checkScale } from './browser-scale.mjs';
 import { chromium, firefox, webkit } from 'playwright-core';
 
 assert(existsSync('public/build/manifest.json') && !existsSync('public/hot'), 'Build assets and stop Vite before testing');
+// Budget all initial guest scripts including Vite's shared chunks, uncompressed.
+const manifest = JSON.parse(readFileSync('public/build/manifest.json', 'utf8'));
+const guestScripts = new Set(['resources/js/guest.js']);
+let guestBytes = 0;
+for (const key of guestScripts) {
+    const chunk = manifest[key];
+    guestBytes += readFileSync(join('public/build', chunk.file)).length;
+    for (const dep of chunk.imports ?? []) guestScripts.add(dep);
+}
+assert(guestBytes <= 80 * 1024, 'Guest bundle exceeds 80 KiB');
 const temp = mkdtempSync(join(tmpdir(), 'ledgerline-browser-'));
 const storage = join(temp, 'storage');
 const database = join(temp, 'test.sqlite');
@@ -51,7 +64,9 @@ try {
         require 'vendor/autoload.php';
         $app = require 'bootstrap/app.php';
         $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-        App\Models\User::factory()->admin()->create(['email'=>'browser@example.test','password'=>getenv('BROWSER_TEST_PASSWORD')]);
+        foreach (['browser', 'transfer-source', 'transfer-destination'] as $name) {
+            App\Models\User::factory()->admin()->create(['email'=>$name.'@example.test','password'=>getenv('BROWSER_TEST_PASSWORD')]);
+        }
         $user = App\Models\User::factory()->create();
         $reset = Illuminate\Support\Facades\Password::createToken($user);
         $token = App\Models\InviteLink::newToken();
@@ -73,6 +88,12 @@ try {
     const context = await browser.newContext({baseURL, serviceWorkers: 'block'});
     const page = await context.newPage();
     page.setDefaultTimeout(60000);
+    await page.addInitScript(() => {
+        window.appCspViolations = [];
+        document.addEventListener('securitypolicyviolation', event => {
+            window.appCspViolations.push([event.effectiveDirective, event.blockedURI]);
+        });
+    });
     if (engine === 'chrome') await page.addInitScript(() => {
         window.previewJobs = 0;
         window.Worker = class extends Worker {
@@ -87,29 +108,38 @@ try {
     const errors = [];
     const secrets = [note, phrase];
     const tokens = links.map(url => new URLSearchParams(new URL(url).hash.slice(1)).get('token'));
-    const guardRequest = route => {
-        const req = route.request();
-        if (new URL(req.url()).origin !== baseURL) {
-            errors.push('external request');
-            return route.abort();
-        }
+    const auditRequest = req => {
         if (tokens.some(token => req.url().includes(token))) errors.push('token in URL');
         if (secrets.some(secret => req.url().includes(secret) || req.postDataBuffer()?.includes(secret))) errors.push('cleartext request');
-        return route.continue();
     };
-    await context.route('**/*', guardRequest);
+    const guardContext = async browserContext => {
+        // Observe local uploads without replaying their multipart bodies through
+        // WebKit's interception. Only cross-origin requests need interception.
+        browserContext.on('request', auditRequest);
+        await browserContext.route(url => url.origin !== baseURL, route => {
+            errors.push('external request');
+            return route.abort();
+        });
+    };
+    await guardContext(context);
     page.on('pageerror', e => errors.push('browser error: ' + e.name + ' ' + e.message.slice(0,95)));
-    page.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + new URL(r.url()).pathname); });
+    page.on('response', response => {
+        const path = new URL(response.url()).pathname;
+        if (response.status() === 409 && path === '/gallery/blobs/reconcile' && response.request().method() === 'POST') return;
+        if (response.status() >= 400) errors.push(response.status() + ' ' + path);
+    });
     const check = () => assert.deepEqual(errors, []);
     const visit = async path => {
         const res = await page.goto(path, {waitUntil:'load'});
+        await assertStrictProfile(res);
         assert(res.ok() && new URL(res.url()).pathname === path, 'Unexpected response for ' + path);
         await page.waitForFunction(() => window.Alpine?.store('vault')?.ready);
         check();
+        return res;
     };
     // Invite acceptance signs in another user. Keep its cookies and storage isolated.
     const authContext = await browser.newContext({baseURL, serviceWorkers: 'block'});
-    await authContext.route('**/*', guardRequest);
+    await guardContext(authContext);
     const auth = await authContext.newPage();
     auth.setDefaultTimeout(12000);
     for (const [i, url] of links.entries()) {
@@ -124,6 +154,7 @@ try {
     await authContext.close();
     const login = await page.goto('/login');
     assert(login.ok() && new URL(login.url()).pathname === '/login', 'Expected the signed-out login page');
+    assert.equal(await page.evaluate(() => typeof window.Vault), 'undefined', 'Guest loads no vault or module stores');
     await page.fill('#email', 'browser@example.test');
     await page.fill('#password', password);
     await page.click('button[type=submit]');
@@ -137,11 +168,35 @@ try {
     assert.equal(recovery.replace(/\s/g, '').length, 64);
     secrets.push(recovery);
     await modal.locator('button').last().click();
+    await modal.waitFor({ state: 'hidden' });
+    const vaultButton = page.locator('button[data-unlocked-title]');
+    assert.equal(await vaultButton.getAttribute('aria-label'), await vaultButton.getAttribute('data-unlocked-title'));
+    assert.equal(await vaultButton.getAttribute('title'), await vaultButton.getAttribute('data-unlocked-title'));
+    const bellLabel = await page.evaluate(() => {
+        const bell = document.querySelector('[x-data="notificationBell"]');
+        return [window.Alpine.$data(bell).fmt(new Date().toISOString()), bell.dataset.now];
+    });
+    assert.equal(bellLabel[0], bellLabel[1]);
+    await page.evaluate(() => {
+        window.testPrompt = window.Alpine.store('confirm').prompt("Confirm the user's value", { ok: 'Run check' });
+    });
+    await modal.getByText("Confirm the user's value", { exact: true }).waitFor();
+    await modal.locator('[x-model="$store.confirm.input"]').fill('accepted');
+    await modal.getByRole('button', { name: 'Run check' }).click();
+    assert.equal(await page.evaluate(() => window.testPrompt), 'accepted');
+    check();
     if (process.env.LEDGERLINE_SCALE === '1') await checkScale(page, visit, check);
     await visit('/notes');
     await page.waitForFunction(() => window.LLNotesStore.loaded);
     await page.locator('[\\@click="newNote()"]:visible').first().click();
     await page.locator('textarea[x-model="current.content"]:visible').fill(note);
+    const prompt = page.waitForEvent('dialog');
+    const failedImport = page.evaluate(() => window.dispatchEvent(new Event('vite:preloadError')));
+    const dialog = await prompt;
+    assert.equal(dialog.type(), 'confirm');
+    await dialog.dismiss();
+    await failedImport;
+    assert.equal(await page.locator('textarea[x-model="current.content"]:visible').inputValue(), note);
     const savedNote = await page.evaluate(() => window.LLNotesStore.flush());
     check();
     assert(savedNote);
@@ -191,11 +246,13 @@ try {
     await menuButton.click();
     const menu = page.locator('[x-ref="amPanel"]:visible').first();
     await menu.waitFor();
-    await page.waitForFunction(() => {
-        const panel = [...document.querySelectorAll('[x-ref="amPanel"]')].find(el => el.offsetWidth);
-        const box = panel?.getBoundingClientRect();
-        return box && box.left > 0 && box.top > 0 && box.right <= innerWidth && box.bottom <= innerHeight;
-    });
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('[x-ref="amPanel"]'))
+        .some(panel => panel.getClientRects().length && panel.style.top !== ''));
+    const box = await menu.boundingBox();
+    const viewport = page.viewportSize();
+    assert(box && viewport && box.x > 0 && box.y > 0
+        && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height,
+    'Menu sits outside the viewport: ' + JSON.stringify({ box, viewport, style: await menu.getAttribute('style') }));
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden' });
     check();
@@ -211,6 +268,7 @@ try {
         name:note + '.png', mimeType:'image/png', buffer:Buffer.concat([Buffer.from(png,'base64'),file]),
     });
     assert((await photoSaved).ok());
+    await page.locator('[data-photo-tile]').getByRole('button', { name: note + '.png' }).first().waitFor();
     // The first PUT saves the original. Do not navigate away mid preview upload.
     await page.waitForFunction(() => {
         const gallery = window.Alpine.$data(document.querySelector('[x-data^="vaultGallery"]'));
@@ -243,6 +301,8 @@ try {
         const p = gallery.index.photos.find(item => item.originalRef === originalRef);
         return p.motionRef === motionRef && !p.failed && p.thumbRef && p.mediumRef && p.width === 160 && p.height === 128;
     }), 'Restore HEIC previews while retaining both encrypted Live Photo originals');
+    await checkPublicShares({ browser, page, visit, baseURL, png, guardContext, note, errors });
+    check();
     const tiles = /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/;
     await page.route(tiles, route => {
         const req = route.request();
@@ -262,6 +322,7 @@ try {
         await visit(path);
         assert(await page.evaluate(() => window.Vault.unlocked()), 'Unexpected lock on ' + path);
         await page.waitForLoadState('networkidle');
+        assert.deepEqual(await page.evaluate(() => window.appCspViolations), []);
         check();
         if (path === '/files' || path === '/gallery') {
             const root = page.locator(path === '/files' ? '[x-data^="vaultFiles"]' : '[x-data^="vaultGallery"]');
@@ -288,6 +349,8 @@ try {
             await toggle.click();
             await tray.locator('progress').first().waitFor({ state: 'hidden' });
             assert.equal(await tray.locator('progress:visible').count(), 0);
+            assert.match(await toggle.innerText(), /1 \/ 4/);
+            assert.match(await toggle.getByRole('status').innerText(), /1/);
             await toggle.click();
             await root.evaluate((el) => {
                 const data = window.Alpine.$data(el);
@@ -326,8 +389,58 @@ try {
             await page.setViewportSize(desktop);
             check();
         }
+        if (path === '/bookmarks') {
+            const bookmarks = page.locator('[x-data^="bookmarks("]');
+            await page.waitForFunction(() => window.Alpine.$data(document.querySelector('[x-data^="bookmarks("]')).state === 'ready');
+            await bookmarks.evaluate(el => {
+                window.Alpine.$data(el).bookmarks = [{ id: 'menu-test', title: 'Keyboard menu', url: 'https://example.test', tags: [] }];
+            });
+            const entry = bookmarks.getByText('Keyboard menu').locator('xpath=ancestor::li');
+            const trigger = entry.locator('[x-ref="amTrigger"]');
+            const panel = entry.locator('[x-ref="amPanel"]');
+            await trigger.press('Enter');
+            await panel.locator('button:focus').waitFor();
+            await page.keyboard.press('Escape');
+            await panel.waitFor({ state: 'hidden' });
+            assert(await trigger.evaluate(el => el === document.activeElement));
+        }
+        if (path === '/mail') {
+            const archive = page.locator('[x-data^="mailArchive("]');
+            await archive.evaluate(el => {
+                const data = window.Alpine.$data(el);
+                data.cache = [{ id: 1, subject: 'Keyboard mail', folder: 'INBOX', ok: true, ts: Date.now() }];
+                data.openMessage = row => { el.dataset.opened = row.id; };
+            });
+            await page.getByRole('button', { name: 'Keyboard mail' }).press('Enter');
+            assert.equal(await archive.getAttribute('data-opened'), '1');
+            assert.equal(await archive.evaluate(el => window.Alpine.$data(el).selected.length), 0);
+        }
+        if (path === '/passwords') {
+            const passwords = page.locator('[x-data^="passwords("]');
+            await passwords.evaluate(el => {
+                window.Alpine.$data(el).current = { id: 'temporary', type: 'password', title: 'Keyboard', fields: { password: 'Temporary' } };
+            });
+            const reveal = passwords.locator('button[aria-label]:visible').filter({ has: page.locator('svg[x-show="!reveal[k]"]') });
+            await reveal.press('Enter');
+            assert.equal(await passwords.evaluate(el => window.Alpine.$data(el).reveal.password), true);
+            await reveal.press('Space');
+            assert.equal(await passwords.evaluate(el => window.Alpine.$data(el).reveal.password), false);
+        }
         if (path === '/calendar') {
             const calendar = page.locator('[x-data^="calendar("]');
+            await calendar.evaluate(el => { window.Alpine.$data(el).view = 'day'; });
+            // Alpine keeps the hour grid mounted while the month view hides it.
+            const hours = calendar.locator('button[data-hour]:visible');
+            await hours.first().waitFor();
+            await hours.first().press('ArrowDown');
+            assert(await hours.nth(1).evaluate(el => el === document.activeElement), 'ArrowDown must focus the next hour');
+            assert((await hours.nth(1).getAttribute('aria-label'))?.trim(), 'The focused hour needs a label');
+            await page.keyboard.press('Enter');
+            assert.equal(await calendar.evaluate(el => window.Alpine.$data(el).editorOpen), true);
+            // The dialog takes focus on the next animation frame after Alpine renders.
+            await page.locator('[x-dialog="editorOpen"]:focus-within').waitFor();
+            await page.keyboard.press('Escape');
+            await page.locator('[x-dialog="editorOpen"]').waitFor({ state: 'hidden' });
             await calendar.evaluate(el => window.Alpine.$data(el).openShareDialog(1));
             const input = page.locator('[x-model="shareDialog.identifier"]:visible');
             await input.fill('test@example.test');
@@ -347,14 +460,14 @@ try {
     }
     await visit('/notes');
     await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);
-    const search = page.locator('input[type=search][x-model="query"]:visible').first();
+    const search = page.locator('input[data-notes-search]:visible').first();
     await search.fill('missing-note-' + note);
     await page.getByText(/^(Keine Treffer|No matches)\.$/).first().waitFor();
     await search.fill('');
     check();
     // A real, independently authenticated browser with its own file session.
     const lostContext = await browser.newContext({baseURL, serviceWorkers: 'block'});
-    await lostContext.route('**/*', guardRequest);
+    await guardContext(lostContext);
     const lost = await lostContext.newPage();
     await lost.goto('/login');
     await lost.fill('#email', 'browser@example.test');
@@ -370,7 +483,8 @@ try {
     const before = await lostContext.request.get('/vault', { headers: { Accept: 'application/json' } });
     assert.equal(before.status(), 200);
     await page.bringToFront();
-    await visit('/profile/sessions');
+
+    await assertStrictProfile(await visit('/profile/sessions'));
     await page.locator('#lost-device input[type=password]').fill(password);
     await page.locator('#lost-device button[type=submit]').click();
     await page.waitForURL('**/profile/encryption');
@@ -402,6 +516,7 @@ try {
     assert(!await page.evaluate(() => !!window.LLNotesStore.data));
     check();
     await second.close();
+    await assertStrictProfile(await visit('/profile/encryption'));
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('vault-recover')));
     await modal.locator('textarea[x-model=code]').fill(recovery);
     await modal.locator('button').last().click();
@@ -409,6 +524,7 @@ try {
     secrets.push(replacement);
     await modal.locator('[x-model=pass]').fill(replacement);
     await modal.locator('[x-model=pass2]').fill(replacement);
+    await modal.locator('[x-model=accountPassword]').fill(password);
     await modal.locator('button').last().click();
     const rotated = await modal.locator('pre').innerText().catch(async error => {
         check();
@@ -418,8 +534,24 @@ try {
     assert.notEqual(rotated, recovery);
     secrets.push(rotated);
     await modal.locator('button').last().click();
+    assert.deepEqual(await page.evaluate(() => window.appCspViolations), []);
     await visit('/notes');
     await page.waitForFunction(text => window.LLNotesStore.data?.notes.some(item => item.content === text), note);
+    check();
+    if (engine === 'chrome') {
+        await checkAccountTransfer({ browser, baseURL, password, secrets, guardContext });
+        check();
+    }
+    await checkSecuritySettings({
+        page, visit, png, password,
+        currentOtp: () => php(['-r', String.raw`
+            require 'vendor/autoload.php';
+            $app = require 'bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            $user = App\Models\User::where('email', 'browser@example.test')->firstOrFail();
+            echo app(PragmaRX\Google2FA\Google2FA::class)->getCurrentOtp(decrypt((string) $user->two_factor_secret));
+        `]),
+    });
     check();
     for (const file of readdirSync(temp,{recursive:true,withFileTypes:true})) {
         if (!file.isFile()) continue;

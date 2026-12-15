@@ -314,9 +314,13 @@ class DevicePairingTest extends TestCase
         $this->app['auth']->forgetGuards();
         // The client learns of the wipe from both heartbeat and /me.
         $this->postJson('/api/v1/device/heartbeat', ['state' => 'idle'], ['Authorization' => 'Bearer '.$token])
-            ->assertOk()->assertJson(['wipe' => true]);
+            ->assertOk()->assertExactJson(['wipe' => true]);
         $this->getJson('/api/v1/me', ['Authorization' => 'Bearer '.$token])
-            ->assertOk()->assertJson(['wipe' => true]);
+            ->assertOk()->assertExactJson(['wipe' => true]);
+        $this->getJson('/api/v1/vault', ['Authorization' => 'Bearer '.$token])
+            ->assertUnauthorized()->assertExactJson(['error' => 'device_wipe_pending', 'wipe' => true]);
+        $this->deleteJson('/api/v1/auth/session', [], ['Authorization' => 'Bearer '.$token])->assertOk();
+        $this->assertNull(PersonalAccessToken::query()->find($id));
     }
 
     public function test_wipe_is_owner_scoped(): void

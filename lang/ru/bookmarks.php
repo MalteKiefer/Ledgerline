@@ -53,4 +53,8 @@ return [
     'in_folder' => 'в',
     'more_icons' => 'Ещё…',
     'all_icons' => 'Выбрать значок',
+    'import_html' => 'Импорт HTML',
+    'export_html' => 'Экспорт HTML',
+    'import_result' => 'Добавлено: :n, дубликатов: :skip, неверных ссылок: :invalid',
+    'invalid_html' => 'Неверные закладки или размер более 8 МиБ.',
 ];

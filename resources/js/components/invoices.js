@@ -75,7 +75,7 @@ export default (config = {}, labels = {}) => ({
         // Keep the URL in sync with any detail that is open, across every tab, so a reload or
         // shared link lands on the exact target.
         for (const prop of ['section', 'current', 'receiptDoc', 'payAccount', 'payView', 'openProjectId', 'openPartnerId', 'partnersView']) {
-            this.$watch(prop, () => this._writeHash());
+            this.$watch(() => this[prop], () => this._writeHash());
         }
         try { await this._initZk(); }
         catch { this.state = 'error'; return; }
@@ -2307,7 +2307,8 @@ export default (config = {}, labels = {}) => ({
                 : new Uint8Array(await (await this._invoicePdfBlob(i)).arrayBuffer());
             if (! this.$store.vault.unlocked || ! this.mailOpen || this._mailInv !== i) return;
             const draft = invoiceDraft(this.mailTo.trim(), this.mailSubject, this.mailBody, pdf);
-            saveBlobAs(draft, 'invoice.eml', draft.type);
+            const number = String(i.number).replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 100);
+            saveBlobAs(draft, 'invoice-' + number + '.eml', draft.type);
             this.closeMailInvoice();
         } catch { window.llToast(labels.mail_failed); }
         finally { this.mailBusy = false; }

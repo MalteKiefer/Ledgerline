@@ -192,7 +192,7 @@ class ApiExtraEndpointsTest extends TestCase
 
         $this->deleteJson(
             route('api.account.destroy'),
-            ['confirmation' => $user->email],
+            ['confirmation' => $user->email, 'current_password' => 'password'],
             $this->bearer($user),
         )
             ->assertOk()
@@ -207,7 +207,7 @@ class ApiExtraEndpointsTest extends TestCase
 
         $this->deleteJson(
             route('api.account.destroy'),
-            ['confirmation' => 'wrong@example.com'],
+            ['confirmation' => 'wrong@example.com', 'current_password' => 'password'],
             $this->bearer($user),
         )->assertUnprocessable();
     }

@@ -5,13 +5,10 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Models\PublicShare;
-use App\Support\BlobRegistry;
-use App\Support\BlobStore;
+use App\Support\PublicShareBlob;
 use Illuminate\Contracts\View\View;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -83,23 +80,8 @@ class PublicShareController extends Controller
         $share = $this->resolve($token);
         abort_if($share === null || $share->isExpired(), 404);
         abort_if($share->needsPassword(), 403);
-        abort_unless(Str::isUuid($ref), 404);
-        // The link may only stream blobs the owner explicitly put in it, and only
-        // blobs that owner actually owns (defence in depth against a stale ref).
-        abort_unless(in_array($ref, $share->blob_refs ?? [], true), 404);
-        [$prefix, $ledger] = $this->blobSource($share);
-        abort_unless($ledger::where('blob', $ref)->where('user_id', $share->user_id)->exists(), 404);
 
-        $disk = BlobStore::disk();
-        $path = $prefix.'/'.$ref;
-        abort_unless($disk->exists($path), 404);
-
-        // Ciphertext; the browser decrypts in memory. Force a script-less sandbox
-        // and immutable caching (blobs are content-addressed and never mutate).
-        return BlobStore::immutableResponse(
-            $disk->response($path, 'file', ['Content-Type' => 'application/octet-stream'], 'attachment'),
-            $ref,
-        );
+        return PublicShareBlob::response($share, $ref);
     }
 
     private function resolve(string $token): ?PublicShare
@@ -109,17 +91,5 @@ class PublicShareController extends Controller
         }
 
         return PublicShare::where('token', $token)->first();
-    }
-
-    /**
-     * Where a share's opaque blobs live: [disk prefix, ownership-ledger model].
-     *
-     * @return array{string, class-string<Model>}
-     */
-    private function blobSource(PublicShare $share): array
-    {
-        $module = $share->kind === 'gallery_album' ? 'gallery' : 'files';
-
-        return [BlobRegistry::prefix($module), BlobRegistry::model($module)];
     }
 }

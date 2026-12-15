@@ -1,5 +1,5 @@
 <x-layouts.app :title="__('account.delete_heading')">
-    <div class="mx-auto w-full max-w-[1700px]" x-data="{ del: false }">
+    <div class="mx-auto w-full max-w-[1700px]" x-data="{ del: $binding[0] }" data-alpine-values="{{ json_encode([($errors->has('confirmation') || $errors->has('current_password')) ? true : false], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
         @include('profile._header', ['title' => __('account.delete_heading')])
 
         <div class="mt-5 ll-card border-red-300 dark:border-red-800">
@@ -25,6 +25,11 @@
                             class="mt-1 block w-full rounded-xl border-gray-300 dark:border-gray-700 text-sm shadow-sm focus:border-accent focus:ring-accent">
                     </label>
                     @error('confirmation')<p class="text-xs text-red-600 dark:text-red-400">{{ $message }}</p>@enderror
+                    <label class="block text-sm text-gray-700 dark:text-gray-300">{{ __('account.account_password') }}
+                        <input type="password" name="current_password" required autocomplete="current-password"
+                            class="mt-1 block w-full rounded-xl border-gray-300 dark:border-gray-700 text-sm shadow-sm focus:border-accent focus:ring-accent">
+                    </label>
+                    @error('current_password')<p role="alert" class="text-xs text-red-600 dark:text-red-400">{{ $message }}</p>@enderror
                     <div class="flex justify-end gap-2">
                         <x-button variant="secondary" type="button" @click="del = false">{{ __('common.cancel') }}</x-button>
                         <x-button variant="danger" type="submit">{{ __('account.delete_button') }}</x-button>

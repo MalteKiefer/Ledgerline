@@ -1,38 +1,45 @@
 <x-layouts.app :title="__('explore.title')">
-  <div x-data="explore({
-        uploadUrl: '{{ url('/explore/upload') }}',
-        rawBase: '{{ url('/explore/raw') }}',
-        galleryRawBase: '{{ url('/gallery/raw') }}',
-        usageUrl: '{{ url('/explore/usage') }}',
-        deleteUrl: '{{ url('/explore/blob') }}',
-        token: '{{ csrf_token() }}',
-     }, {
-        loadFailed: @js(__('explore.load_failed')),
-        mapUnavailable: @js(__('explore.map_unavailable')),
-        importFailed: @js(__('explore.import_failed')),
-        kmzNoKml: @js(__('explore.kmz_no_kml')),
-        matched: @js(__('explore.matched')),
-        deleteTrackConfirm: @js(__('explore.delete_track_confirm')),
-        sourceExif: @js(__('explore.source_exif')),
-        sourceInterpolated: @js(__('explore.source_interpolated')),
-        sourceManual: @js(__('explore.source_manual')),
-        sourceNone: @js(__('explore.source_none')),
-        photoNoPosition: @js(__('explore.photo_no_position')),
-        elevation: @js(__('explore.elevation')),
-        surfaces: @js(__('explore.surface')),
-        unitKm: @js(__('explore.unit_km')),
-        unitM: @js(__('explore.unit_m')),
-        unitKmh: @js(__('explore.unit_kmh')),
-        save: @js(__('explore.save')),
-        routeName: @js(__('explore.route_name')),
-        plannedRoute: @js(__('explore.planned_route_default')),
-        routeFallback: @js(__('explore.auto_route_fallback')),
-        routeRateLimited: @js(__('explore.auto_route_rate_limited')),
-        routeTooMany: @js(__('explore.auto_route_too_many')),
-        searchNotFound: @js(__('explore.search_not_found')),
-        searchFailed: @js(__('explore.search_failed')),
-        searchResult: @js(__('explore.search_result')),
-     })">
+  @php
+      $viewBindings = [
+          [
+              'uploadUrl' => url('/explore/upload'),
+              'rawBase' => url('/explore/raw'),
+              'galleryRawBase' => url('/gallery/raw'),
+              'usageUrl' => url('/explore/usage'),
+              'deleteUrl' => url('/explore/blob'),
+              'token' => csrf_token(),
+          ],
+          [
+              'mediaGroup' => __('explore.media_group'),
+              'loadFailed' => __('explore.load_failed'),
+              'mapUnavailable' => __('explore.map_unavailable'),
+              'importFailed' => __('explore.import_failed'),
+              'kmzNoKml' => __('explore.kmz_no_kml'),
+              'matched' => __('explore.matched'),
+              'deleteTrackConfirm' => __('explore.delete_track_confirm'),
+              'sourceExif' => __('explore.source_exif'),
+              'sourceInterpolated' => __('explore.source_interpolated'),
+              'sourceManual' => __('explore.source_manual'),
+              'sourceNone' => __('explore.source_none'),
+              'photoNoPosition' => __('explore.photo_no_position'),
+              'elevation' => __('explore.elevation'),
+              'surfaces' => __('explore.surface'),
+              'unitKm' => __('explore.unit_km'),
+              'unitM' => __('explore.unit_m'),
+              'unitKmh' => __('explore.unit_kmh'),
+              'save' => __('explore.save'),
+              'routeName' => __('explore.route_name'),
+              'plannedRoute' => __('explore.planned_route_default'),
+              'routeFallback' => __('explore.auto_route_fallback'),
+              'routeRateLimited' => __('explore.auto_route_rate_limited'),
+              'routeTooMany' => __('explore.auto_route_too_many'),
+              'searchNotFound' => __('explore.search_not_found'),
+              'searchFailed' => __('explore.search_failed'),
+              'searchResult' => __('explore.search_result'),
+          ],
+      ];
+  @endphp
+  <div data-ll-feature="explore" data-load-error="{{ __('common.page_feature_failed') }}" x-data="explore($binding[0], $binding[1])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Zero-knowledge gate: tracks + couplings decrypt with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -59,7 +66,7 @@
 
             {{-- Import --}}
             <x-button variant="primary" size="sm" icon="arrow-up-tray" @click="$refs.file.click()" ::disabled="importing">
-              <span x-text="importing ? @js(__('explore.importing')) : @js(__('explore.import'))"></span>
+              <span x-text="importing ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('explore.importing'), __('explore.import')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
             </x-button>
             <input type="file" x-ref="file" class="hidden" accept=".gpx,.kml,.kmz,.tcx,.fit" multiple @change="onImport($event)">
 
@@ -132,7 +139,7 @@
                 <button type="button" @click="matchPhotos()" :disabled="busy || ! tracks.length"
                   class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-accent hover:bg-accent/5 disabled:opacity-40">
                   <x-icon name="arrow-path" class="h-3.5 w-3.5" />
-                  <span x-text="busy ? @js(__('explore.matching')) : @js(__('explore.match_photos'))"></span>
+                  <span x-text="busy ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('explore.matching'), __('explore.match_photos')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                 </button>
               </div>
 
@@ -261,6 +268,10 @@
                       <template x-if="renamingId !== t.id">
                         <button type="button" @click="openDetail(t.id)" class="min-w-0 flex-1 text-left">
                           <p class="truncate text-sm text-gray-900 dark:text-gray-100" x-text="t.name"></p>
+                          <p x-show="t.importedAt" class="text-xs" :class="t.rawBlobId ? 'text-gray-500' : 'text-amber-700 dark:text-amber-400'">
+                            <span x-show="t.rawBlobId">{{ __('explore.original_saved') }}</span>
+                            <span x-show="!t.rawBlobId">{{ __('explore.original_missing') }}</span>
+                          </p>
                           <p class="text-xs text-gray-500 dark:text-gray-400">
                             <span x-text="fmtDistance(t.stats.distanceM)"></span>
                             <span x-show="t.stats.durationTotalS"> · <span x-text="fmtDuration(t.stats.durationTotalS)"></span></span>
@@ -397,10 +408,10 @@
                         <button type="button"
                              class="h-14 w-14 shrink-0 rounded-lg bg-black/[0.06] dark:bg-white/10 bg-cover bg-center ring-offset-1 ring-offset-white dark:ring-offset-[#1c1c1e] transition hover:opacity-90 focus:outline-none"
                              :class="focusedPhotoId === p.id ? 'ring-2 ring-accent' : ''"
-                             :title="(p.name || p.id) + ' — ' + @js(__('explore.show_on_route'))"
+                             :title="(p.name || p.id) + ' — ' + $binding[0]"
                              @click="focusPhoto(p)"
                              :style="thumbs[p.id] ? ('background-image:url(\'' + thumbs[p.id] + '\')') : ''"
-                             x-init="$nextTick(() => _thumbFor(p))"></button>
+                             x-init="$nextTick(() => _thumbFor(p))" data-alpine-values="{{ json_encode([__('explore.show_on_route')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></button>
                       </template>
                     </div>
                     <p x-show="! coupledPhotos.length" class="text-xs text-gray-400 dark:text-gray-500">{{ __('explore.no_coupled_photos') }}</p>
@@ -452,9 +463,9 @@
                 {{-- Source filter chips --}}
                 <div class="flex flex-wrap gap-1.5">
                   @foreach (['all','imported','planned','recorded'] as $src)
-                    <button type="button" @click="assignSource = '{{ $src }}'"
+                    <button type="button" @click="assignSource = $binding[0]"
                       class="rounded-full px-2.5 py-1 text-xs font-medium"
-                      :class="assignSource === '{{ $src }}' ? 'll-accent' : 'bg-black/[0.04] dark:bg-white/10 text-gray-600 dark:text-gray-300 hover:bg-accent/10'">
+                      :class="assignSource === $binding[1] ? 'll-accent' : 'bg-black/[0.04] dark:bg-white/10 text-gray-600 dark:text-gray-300 hover:bg-accent/10'" data-alpine-values="{{ json_encode([$src, $src], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                       {{ __('explore.filter_' . $src) }}
                     </button>
                   @endforeach

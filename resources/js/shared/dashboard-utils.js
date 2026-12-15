@@ -70,7 +70,7 @@ export function yearsAgoPhotos(photos, todayYmd) {
 }
 
 export function sortTodos(todos, nowYmd) {
-    const open = (todos || []).filter((t) => !t.done);
+    const open = (todos || []).filter((t) => !t.done && !t.trashed);
     const key = (t) => {
         const due = ymd(t.due);
         if (!due) return [2, '￿'];        // undated last

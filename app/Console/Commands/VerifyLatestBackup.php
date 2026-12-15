@@ -103,8 +103,8 @@ class VerifyLatestBackup extends Command
             return null;
         }
 
-        $last = $job->runs()->where('status', 'success')->max('finished_at');
-        if (! is_string($last) && ! $last instanceof \DateTimeInterface) {
+        $last = $job->latestComplete()['at'];
+        if ($last === null) {
             return __('settings.backup_verify_none');
         }
         $at = Carbon::parse($last);

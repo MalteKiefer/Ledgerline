@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Models\AccountTransferObject;
+use App\Models\PublicShareStagedBlob;
 use App\Support\BlobAudit;
 use App\Support\BlobStore;
 use Illuminate\Console\Command;
@@ -37,6 +39,14 @@ abstract class SweepOrphanBlobs extends Command
 
     /** Config namespace holding blob_orphan_grace_hours (e.g. 'files'). */
     abstract protected function configNs(): string;
+
+    /** @param list<string> $ids
+     * @return list<string>
+     */
+    protected function protectedIds(array $ids): array
+    {
+        return [];
+    }
 
     public function handle(): int
     {
@@ -76,7 +86,22 @@ abstract class SweepOrphanBlobs extends Command
             if ($candidates === []) {
                 continue;
             }
+            // Check staging first. A committed transfer publishes ownership
+            // before its staging rows can be removed.
+            $reserved = AccountTransferObject::query()->where('module', $prefix)->whereIn('blob', array_keys($candidates))->get(['blob']);
+            foreach ($reserved as $reservation) {
+                unset($candidates[$reservation->blob]);
+            }
+            if (in_array($prefix, ['files', 'gallery'], true)) {
+                $staged = PublicShareStagedBlob::query()->where('module', $prefix)->whereIn('blob', array_keys($candidates))->get(['blob']);
+                foreach ($staged as $reservation) {
+                    unset($candidates[$reservation->blob]);
+                }
+            }
             $known = $model::query()->whereIn('blob', array_keys($candidates))->pluck('blob')->flip();
+            foreach ($this->protectedIds(array_keys($candidates)) as $protected) {
+                unset($candidates[$protected]);
+            }
             foreach ($candidates as $blob => $path) {
                 if (isset($known[$blob])) {
                     continue;
@@ -91,7 +116,9 @@ abstract class SweepOrphanBlobs extends Command
                 if (! $disk->delete($path)) {
                     continue;
                 }
-                $disk->delete('thumbs/'.$blob.'.jpg');
+                if ($prefix !== 'mail') {
+                    $disk->delete('thumbs/'.$blob.'.jpg');
+                }
                 $swept++;
                 BlobAudit::record('sweep_delete', $this->configNs(), [
                     'blob' => $blob,

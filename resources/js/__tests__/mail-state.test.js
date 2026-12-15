@@ -14,12 +14,17 @@ async function archive() {
     const page = mailArchive({ seenFailed: 'write failed' });
     page.$store = { vault: { unlocked: false } };
     let lock;
-    page.$watch = (key, fn) => { if (key === 'unlocked') lock = fn; };
+    page.$watch = (read, fn) => {
+        const before = read();
+        page.$store.vault.unlocked = true;
+        if (read() !== before) lock = fn;
+        page.$store.vault.unlocked = false;
+    };
     await page.init();
     page.$store.vault.unlocked = true;
-    page.fetchLedger = async () => ['private-id', 'other-id'].map(id => ({
+    page.fetchLedger = async () => ({ next: null, rows: ['private-id', 'other-id'].map(id => ({
         id, folder: 'INBOX', seen: true, envelope: 'opaque', envelope_key: 'sealed',
-    }));
+    })) });
     page._decryptEnvelope = async () => ({ subject: 'private' });
     return { page, state: stores.mailstate, vault, fetch, lock };
 }

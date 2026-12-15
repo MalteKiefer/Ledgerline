@@ -69,6 +69,34 @@ class MailImmutableTest extends TestCase
         $this->assertNull($message->fresh()->trashed_at);
     }
 
+    public function test_cursor_listing_keeps_owner_and_timestamp_order_across_pages(): void
+    {
+        $user = User::factory()->create();
+        $newer = $this->message($user, null);
+        $newer->forceFill(['created_at' => now()])->save();
+        $older = $this->message($user, null);
+        $older->forceFill(['created_at' => now()->subDay()])->save();
+        $withoutDate = $this->message($user, null);
+        $this->message(User::factory()->create(), null);
+
+        $url = '/mail/messages?cursor_paging=1&per_page=1';
+        $first = $this->actingAs($user)->getJson($url)
+            ->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $newer->id);
+        $cursor = $first->json('meta.next_cursor');
+        $this->assertIsString($cursor);
+
+        $second = $this->actingAs($user)->getJson($url.'&cursor='.urlencode($cursor))
+            ->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $older->id);
+        $next = $second->json('meta.next_cursor');
+        $this->assertIsString($next);
+        $this->actingAs($user)->getJson($url.'&cursor='.urlencode($next))
+            ->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $withoutDate->id)
+            ->assertJsonPath('meta.next_cursor', null);
+    }
+
     public function test_a_user_cannot_trash_another_users_messages(): void
     {
         $owner = User::factory()->create();

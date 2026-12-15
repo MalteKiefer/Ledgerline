@@ -6,9 +6,11 @@ namespace App\Http\Controllers\Concerns;
 
 use App\Models\AuditLog;
 use App\Models\PublicShare;
+use App\Models\PublicShareBlobBinding;
 use App\Rules\SealedPayload;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -59,29 +61,40 @@ trait ManagesPublicShares
         return response()->json(['token' => $token, 'version' => (int) $share->version]);
     }
 
-    protected function updateShareRecord(Request $request, string $token): JsonResponse
+    /** Fetch the current revision when upgrading an older local share record. */
+    public function version(Request $request, string $token): JsonResponse
     {
         $share = $this->ownedShare($request, $token);
-        abort_if($request->filled('password'), 410, 'Protect share keys on the client.');
-        $request->validate($this->shareRules() + ['clear_password' => ['boolean'], 'expected_version' => ['sometimes', 'integer', 'min:0']]);
 
-        // Optimistic concurrency (store merge-safety spec §6.4): a stale editor is
-        // rejected with 409 rather than clobbering a newer share manifest. Optional —
-        // older clients omit expected_version and keep the blind (version-bumping)
-        // behaviour. The manifest is an owner-derived snapshot, so no client-side
-        // merge is needed; the client just re-reads on 409.
-        if ($request->has('expected_version') && (int) $share->version !== $request->integer('expected_version')) {
-            return response()->json(['error' => 'version_conflict', 'version' => (int) $share->version], 409);
-        }
+        return response()->json(['version' => $share->version])
+            ->header('Cache-Control', 'no-store');
+    }
 
-        $this->applyShareData($share, $request);
-        if ($request->boolean('clear_password')) {
-            $share->password_hash = null;
-        }
-        $share->version = (int) $share->version + 1;
-        $share->save();
+    protected function updateShareRecord(Request $request, string $token): JsonResponse
+    {
+        return DB::transaction(function () use ($request, $token): JsonResponse {
+            $share = $this->ownedShare($request, $token, lock: true);
+            abort_if($request->filled('password'), 410, 'Protect share keys on the client.');
+            $request->validate($this->shareRules() + [
+                'clear_password' => ['boolean'],
+                'expected_version' => ['required', 'integer', 'min:0'],
+            ]);
 
-        return response()->json(['token' => $share->token, 'version' => (int) $share->version]);
+            if ($share->version !== $request->integer('expected_version')) {
+                return response()->json(['error' => 'version_conflict', 'version' => $share->version], 409);
+            }
+
+            $this->applyShareData($share, $request);
+            if ($request->boolean('clear_password')) {
+                $share->password_hash = null;
+            }
+            $share->version++;
+            $share->save();
+            PublicShareBlobBinding::query()->where('public_share_id', $share->getKey())
+                ->whereNotIn('ref', $share->blob_refs)->delete();
+
+            return response()->json(['token' => $share->token, 'version' => $share->version]);
+        });
     }
 
     /**
@@ -106,18 +119,21 @@ trait ManagesPublicShares
 
     protected function destroyShareRecord(Request $request, string $token): JsonResponse
     {
-        $this->ownedShare($request, $token)->delete();
+        DB::transaction(function () use ($request, $token): void {
+            $this->ownedShare($request, $token, lock: true)->delete();
+        });
 
         return response()->json(['ok' => true]);
     }
 
-    private function ownedShare(Request $request, string $token): PublicShare
+    private function ownedShare(Request $request, string $token, bool $lock = false): PublicShare
     {
         $user = $this->requireUser($request);
 
         return PublicShare::query()
             ->where('token', $token)
             ->where('user_id', (int) $user->id)
+            ->when($lock, fn ($query) => $query->lockForUpdate())
             ->firstOrFail();
     }
 

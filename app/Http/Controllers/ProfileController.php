@@ -12,6 +12,7 @@ use App\Models\UserSetting;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Laravel\Fortify\Fortify;
 
 /**
  * The signed-in user's personal area, modelled on iOS Settings: a root hub
@@ -84,17 +85,13 @@ class ProfileController extends Controller
 
         $qr = null;
         $recovery = [];
-        if ($pending || $enabled) {
-            try {
-                $qr = $user->twoFactorQrCodeSvg();
-            } catch (\Throwable) {
-                $qr = null;
-            }
-            $codes = $user->two_factor_recovery_codes;
-            if (is_string($codes)) {
-                $decoded = json_decode($codes, true);
-                $recovery = is_array($decoded) ? array_values(array_filter($decoded, 'is_string')) : [];
-            }
+        if ($pending) {
+            $qr = $user->twoFactorQrCodeSvg();
+        }
+        if ($enabled && is_string($user->two_factor_recovery_codes)) {
+            $codes = Fortify::currentEncrypter()->decrypt($user->two_factor_recovery_codes);
+            $decoded = is_string($codes) ? json_decode($codes, true) : null;
+            $recovery = is_array($decoded) ? array_values(array_filter($decoded, 'is_string')) : [];
         }
 
         return view('profile.security', [

@@ -5,9 +5,9 @@ declare(strict_types=1);
 return [
     // Login
     'login_title' => 'Sign in',
-    'login_subtitle' => 'Sign in to your Ledgerline account.',
+    'login_subtitle' => 'Keep your files, photos and appointments together in a personal cloud you control.',
     'email' => 'Email',
-    'password' => 'Password',
+    'password' => 'Account password',
     'remember' => 'Keep me signed in',
     'sign_in' => 'Sign in',
     'forgot' => 'Forgot your password?',
@@ -56,12 +56,16 @@ return [
     // Invite / reset link (mail-independent)
     'invite_title' => 'Set your password',
     'invite_subtitle' => 'Choose a password for :email.',
+    'invite_purpose' => 'This invitation gives you access to this Ledgerline instance. Set your account password here. After signing in, set a separate passphrase for your encrypted vault.',
     'invite_password_hint' => 'At least 12 characters.',
     'invite_button' => 'Set password and sign in',
     'invite_invalid' => 'This link is invalid, has expired, or was already used.',
-    'invite_mail_subject' => 'Your login link',
+    'reset_account' => 'Reset account password',
+    'reset_mail_line' => ':name sent a link to reset the account password for :host. Your vault passphrase stays unchanged.',
+    'reset_mail_subject' => 'Reset your account password for :host',
+    'invite_mail_subject' => 'Invitation to :host',
     'invite_mail_greeting' => 'Hello!',
-    'invite_mail_line' => 'Use the button below to set your password and sign in.',
+    'invite_mail_line' => ':name has arranged access to :host. Set your account password. Your vault passphrase is separate.',
     'invite_mail_action' => 'Set password',
     'invite_mail_expires' => 'This link expires on :time.',
 ];

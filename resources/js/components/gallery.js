@@ -1,3 +1,5 @@
+import { canSearchPlace, searchPlaces } from '../shared/place-search';
+import { galleryReconcile } from '../shared/gallery-reconcile';
 import { photoWindow } from '../shared/gallery-window';
 import { adaptiveConcurrency } from '../shared/concurrency';
 import { nearestCity } from '../shared/nearest-city';
@@ -9,7 +11,7 @@ import { needsMultipart, uploadEncryptedParts } from '../shared/multipart-upload
 import { addStreetMap, localCoordinates } from '../shared/offline-map';
 import { shareKeys, sealLabel } from '../shared/share-password';
 // Gallery module (ZK photos/albums/people/search/map). Extracted from app.js.
-import { postForm } from '../shared/api';
+import { getJson, postForm } from '../shared/api';
 import { fetchDecrypt, fetchDecryptWorker, queueBlobDelete, thumbLane } from '../shared/blob-io';
 import { padBlob } from '../shared/padme';
 import { formatBytes } from '../shared/file-categories';
@@ -20,6 +22,7 @@ import { contactNameParts, contactDisplayName, contactsSortPref } from '../share
 import { dec6 } from '../shared/canonical-json';
 import { fileSigFromBlob } from '../shared/file-sig';
 import { galleryRenderPool } from '../shared/gallery-render-pool';
+import { ARCHIVE_MAX_BYTES, ARCHIVE_MAX_ENTRIES, folderArchive } from './files-subtree';
 
 // Last time a gallery blob-reconcile actually ran — dedupes bursts across
 // component re-mounts (module scope, like files.js `_filesReconAt`).
@@ -59,6 +62,7 @@ return {
     busy: 0,
     uploads: [], // { name, state, progress }
     // Settled (finished) uploads — for the always-visible overall counter.
+    get uploadErrorCount() { return this.uploads.filter((u) => u.state === 'error').length; },
     get uploadsDone() { return this.uploads.filter((u) => u.state === 'done' || u.state === 'duplicate' || u.state === 'error').length; },
     uploadBatches: 0,
     progress: { active: false, done: 0, total: 0 }, // backlog processing
@@ -70,13 +74,14 @@ return {
 
     async init() {
         this.initDropzone();
-        this._online = () => this.runPipeline(false);
+        this._online = () => this.runPipeline();
         window.addEventListener('online', this._online);
         await this.load();
-        this.$watch('$store.vault.unlocked', (on) => {
+        this.$watch(() => this.$store.vault.unlocked, (on) => {
             if (on && this.state !== 'ready') this.load();
             if (! on) {
                 this.state = 'locked';
+                this.closeLocPicker();
                 this.closeViewer();
                 this._revokeThumbs();
                 this.clearSelection();
@@ -90,7 +95,7 @@ return {
             }
         });
         // Leaving the library clears the selection + any active search.
-        this.$watch('view', (v) => {
+        this.$watch(() => this.view, (v) => {
             this.clearSelection();
             if (v !== 'library') this.clearSearch();
             if (v === 'people' || v === 'person') this._loadPeopleContacts();
@@ -98,6 +103,7 @@ return {
     },
 
     destroy() {
+        this.closeLocPicker();
         window.removeEventListener('online', this._online);
         this._revokeThumbs();
     },
@@ -115,7 +121,7 @@ return {
         // the dup-group memo which also held detached refs. Mirrors invoices._reresolveOpenRefs.
         window.LLGalleryStore._afterRebase = () => {
             rebase++;
-            if (this._backlogRunning) this.runPipeline(false);
+            if (this._backlogRunning) this.runPipeline();
             this._mut++;
             if (this.viewer?.photo?.id) { const l = this.index.photos.find((x) => x.id === this.viewer.photo.id); if (l) this.viewer.photo = l; }
             if (this.loc?.target?.id) { const l = this.index.photos.find((x) => x.id === this.loc.target.id); if (l) this.loc.target = l; }
@@ -154,7 +160,7 @@ return {
         // Process pending uploads (its finally pairs Live Photos); also run a pair
         // pass for the backfill case where nothing is pending but split Live Photos
         // already exist. The guard makes a double call a no-op.
-        this.runPipeline(false); // catch up unprocessed thumbnails; no auto face/dup scan on plain load
+        this.runPipeline(); // resume committed work; do not start a fresh scan
     },
 
     _save() { this._mut++; if (this.state === 'ready') window.LLGalleryStore.touch(); },
@@ -288,7 +294,10 @@ return {
         // often reports an empty MIME type for those).
         const rawCount = [...fileList].length;
         const files = [...fileList].filter((f) => /^image\/|^video\//.test(f.type) || /\.(heic|heif|avif|mov|mp4|m4v)$/i.test(f.name));
-        if (! files.length) return;
+        const store = window.LLGalleryStore;
+        const epoch = generation;
+        const active = () => epoch === generation && this.state === 'ready' && !store.degraded;
+        if (!files.length || !active()) return;
         if (this.uploadBatches === 0) this.uploads = [];
         this.uploadBatches++;
         return this._track((async () => {
@@ -345,12 +354,18 @@ return {
                     const idx = next++;
                     const file = queue[idx];
                     const entry = this.uploads[start + idx];
+                    let sig;
+                    let indexed = false;
+                    let reserved = false;
                     try {
-                        const sig = await this._fileSig(file);
+                        if (!active()) throw new Error('Vault locked');
+                        sig = await this._fileSig(file);
+                        if (!active()) throw new Error('Vault locked');
                         if (sig && seen.has(sig)) { entry.state = 'duplicate'; continue; }
-                        if (sig) seen.add(sig);
+                        if (sig) { seen.add(sig); reserved = true; }
                         entry.state = 'uploading';
                         const orig = await uploadOne(file, entry);
+                        if (!active()) throw new Error('Vault locked');
                         const photo = {
                             id: window.LLGalleryStore.newId(),
                             originalRef: orig.id, originalKey: orig.key,
@@ -358,29 +373,55 @@ return {
                             media_type: isVid(file) ? 'video' : 'image',
                             sig,
                             created: new Date().toISOString(),
+                            thumbPending: true,
+                            scanPending: { id: crypto.randomUUID(), faces: this.autoFaces, limit: this.scanLimit },
                         };
                         // Upload the paired .MOV as this still's motion clip.
                         const clip = motionFor.get(file);
                         if (clip) { const m = await uploadOne(clip, null); photo.motionRef = m.id; photo.motionKey = m.key; }
-                        await this._deriveOnDevice(photo, file);
+                        if (!active()) throw new Error('Vault locked');
+                        this.index.photos.push(photo);
+                        indexed = true;
+                        this._save();
+                        if (!await store.flush() || !active()) throw new Error('index_pending');
+                        entry.state = 'done';
+                        entry.progress = 100;
+
+                        // The encrypted index already references the original.
+                        // A closed page can now safely resume this derivation.
+                        const live = this.index.photos.find(p => p.id === photo.id);
+                        if (!live || live.trashed || live.thumbRef) continue;
+                        const revision = rebase;
+                        const before = { ...live };
+                        const derived = { ...before };
+                        await this._deriveOnDevice(derived, file);
+                        if (!active() || revision !== rebase || live.trashed || live.thumbRef || live.originalRef !== before.originalRef) continue;
                         // Do not immediately download a large original twice when
                         // this browser cannot decode it. Manual retry remains available.
-                        if (photo.thumbPending && config.multipart && needsMultipart(file.size)) {
-                            photo.failed = true;
-                            photo._tries = 2;
-                            photo.procError = labels.procErrFailed || 'Local preview unavailable';
+                        if (derived.thumbPending && config.multipart && needsMultipart(file.size)) {
+                            derived.failed = true;
+                            derived._tries = 2;
+                            derived.procError = labels.procErrFailed || 'Local preview unavailable';
                         }
-                        this.index.photos.push(photo);
-                        entry.state = 'done'; entry.progress = 100;
+                        for (const [key, value] of Object.entries(derived)) {
+                            if (key !== 'lat' && key !== 'lng' && key !== 'geoChecked' || live.geoEdited === before.geoEdited) {
+                                if (value !== before[key] && live[key] === before[key]) live[key] = value;
+                            }
+                        }
                         this._save();
-                    } catch (e) { entry.state = 'error'; entry.error = this._uploadErrorText(e); }
+                    } catch (error) {
+                        if (!indexed && reserved) seen.delete(sig);
+                        if (entry.state === 'done') continue;
+                        entry.state = 'error';
+                        entry.error = this._uploadErrorText(error);
+                    }
                 }
             };
             await Promise.all(Array.from({ length: Math.min(adaptiveConcurrency(), queue.length) }, worker));
             this.uploadBatches--;
             this.refreshUsage();
             // Full pipeline after an upload: process → retry → faces → duplicates.
-            if (!this.uploadBatches) this.runPipeline();
+            if (!this.uploadBatches && active()) this.runPipeline();
             const batch = this.uploads;
             if (this.uploadBatches === 0) {
                 setTimeout(() => { if (this.uploads === batch && !this.uploading && batch.every((u) => u.state === 'done')) this.dismissUploads(); }, 4000);
@@ -419,6 +460,7 @@ return {
     // sends a localized {message} for most failures; we pass it through).
     _uploadErrorText(e) {
         const m = (e && e.message) || '';
+        if (m === 'index_pending') return labels.indexPending || 'The original uploaded, but the gallery has not confirmed the save. Reconnect and verify before retrying.';
         if (m === 'quota') return labels.uploadErrQuota || 'Storage quota exceeded';
         if (m === 'network') return labels.uploadErrNetwork || 'Network error';
         if (m === 'timeout') return labels.uploadErrTimeout || 'Timed out';
@@ -548,42 +590,66 @@ return {
         this._save();
         return this.runBacklog();
     },
-    // Full post-upload pipeline, run sequentially to spread load: process the
-    // thumbnail backlog (batched) → retry transient failures once → cluster faces
-    // → detect duplicates. `withScans=false` (on plain page load) skips the heavy
-    // face/duplicate passes and only catches up unprocessed thumbnails.
+    // Pending scan intents are stored inside encrypted photo records. A blank
+    // gallery load only fills missing previews if there is no committed intent.
     _pipelineRunning: false,
-    async runPipeline(withScans = true, includeFaces = this.autoFaces) {
-        if (this.state !== 'ready' || window.LLGalleryStore.degraded) return;
-        // An upload finishing during a scan needs another pass. Coalesce
-        // concurrent requests without dropping an explicit face scan.
-        queuedPipeline = {
-            scans: withScans || queuedPipeline?.scans,
-            faces: (withScans && includeFaces) || queuedPipeline?.faces,
-        };
+    async runPipeline() {
+        const store = window.LLGalleryStore;
+        if (this.state !== 'ready' || store.degraded) return;
+        queuedPipeline = true;
         if (this._pipelineRunning) return;
         this._pipelineRunning = true;
         try {
             while (queuedPipeline && this.state === 'ready') {
-                const { scans, faces } = queuedPipeline;
-                queuedPipeline = null;
+                queuedPipeline = false;
                 const epoch = generation;
-                const active = () => generation === epoch && this.state === 'ready' && globalThis.navigator?.onLine !== false;
+                const active = () => generation === epoch && this.state === 'ready' && !store.degraded && globalThis.navigator?.onLine !== false;
+                if (!active() || this.uploading) break;
                 await this.runBacklog();
                 if (active() && this.index.photos.some(p => !p.trashed && p.failed && (p._tries || 0) < 2)) {
-                    await new Promise(r => setTimeout(r, 4000));
+                    await new Promise(resolve => setTimeout(resolve, 4000));
                     if (active()) await this.retryFailed(true);
                 }
-                if (scans && active() && !this.dupScanning && !this.peopleScanning) {
-                    if (faces) await this.scanFaces();
-                    if (active()) await this.scanDuplicates();
+                if (!active() || this.dupScanning || this.peopleScanning || this.uploading) continue;
+                const requests = this.index.photos.filter(p => !p.trashed && p.scanPending)
+                    .map(p => [p.id, p.scanPending]);
+                if (!requests.length) continue;
+                const intents = requests.map(([, request]) => request);
+                const limit = intents.some(request => !request.limit) ? 0
+                    : intents.reduce((largest, request) => Math.max(largest, request.limit), 0);
+                const targets = this._scanTargets(limit);
+                const revision = rebase;
+                const faceScan = intents.some(request => request.faces);
+                if (faceScan && !await this.scanFaces(false, null, targets)) continue;
+                if (!active() || revision !== rebase) continue;
+                const duplicatesComplete = await this.scanDuplicates(targets);
+                if (!active() || revision !== rebase || !duplicatesComplete) continue;
+
+                const completed = new Map(requests.map(([photoId, request]) => [photoId, request.id]));
+                for (const photo of this.index.photos) {
+                    if (photo.scanPending && completed.get(photo.id) === photo.scanPending.id) delete photo.scanPending;
+                }
+                if (requests.length) {
+                    this._save();
+                    await store.flush();
                 }
             }
+        } catch {
+            // Keep the committed intent for the next page load or reconnect.
+            this.facesFailed = true;
         } finally {
             this._pipelineRunning = false;
         }
     },
-    runAllJobs() { return this.runPipeline(true, true); },
+    async runAllJobs() {
+        const photo = this._scanTargets()[0];
+        const store = window.LLGalleryStore;
+        if (!photo || this.state !== 'ready' || store.degraded || this.uploading) return;
+        photo.scanPending = { id: crypto.randomUUID(), faces: true, limit: this.scanLimit };
+        this._save();
+        if (await store.flush()) await this.runPipeline();
+        else window.llToast?.(labels.indexPending || 'The gallery has not confirmed the request. Reconnect and check before retrying.');
+    },
     _procErrorText(e) {
         const m = (e && e.message) || '';
         if (m === 'network') return labels.uploadErrNetwork || 'Network error';
@@ -707,6 +773,7 @@ return {
             };
             meta.phash ??= phash;
             const metaBlob = await this._encStore(new TextEncoder().encode(JSON.stringify(meta)), 'meta.enc');
+            if (epoch !== generation) return;
             p.thumbRef = tr.id; p.thumbKey = tr.key;
             p.mediumRef = mr.id; p.mediumKey = mr.key;
             p.width = sw; p.height = sh;
@@ -777,8 +844,8 @@ return {
     _padBlob(blob) {
         return padBlob(blob);
     },
-    _decryptBlob(ref, key) {
-        return fetchDecrypt(config.rawBase, ref, key);
+    _decryptBlob(ref, key, maxBytes) {
+        return fetchDecrypt(config.rawBase, ref, key, maxBytes);
     },
     // Cheap exact-file signature: byte size + SHA-256 over the first and last
     // 1 MiB. Bounded memory (never buffers a whole video), and collisions for two
@@ -1037,16 +1104,18 @@ return {
     _locMarker: null,
     geoQuery: '',
     geoResults: [],
-    geoBusy: false,
+    _geoRequest: null,
+    geoFailed: false,
+    get canSearchGeo() { return canSearchPlace(this.geoQuery); },
     geoSearched: false,
     // Single photo (viewer) location.
-    openLocPicker(p) {
+    openLocPicker(p, readOnly = false) {
         if (! p) return;
         // p.lat/p.lng are dec-strings on the record; the working `loc` + Leaflet
         // need Numbers, so parse them here.
         const plat = p.lat != null ? parseFloat(p.lat) : null;
         const plng = p.lng != null ? parseFloat(p.lng) : null;
-        this.loc = { open: true, bulk: false, target: p, lat: plat, lng: plng };
+        this.loc = { open: true, bulk: false, readOnly, target: p, lat: plat, lng: plng };
         this._mountLocMap(plat ?? 48.2082, plng ?? 16.3738, plat != null);
     },
     // Set one location on every selected photo.
@@ -1066,6 +1135,7 @@ return {
             addStreetMap(L, this._locMap, () => { this.locationTileError = true; });
             if (hasMarker) this._locMarker = L.marker([startLat, startLng]).addTo(this._locMap);
             this._locMap.on('click', (e) => {
+                if (this.loc.readOnly) return;
                 this.loc.lat = e.latlng.lat; this.loc.lng = e.latlng.lng;
                 if (this._locMarker) this._locMarker.setLatLng(e.latlng);
                 else this._locMarker = L.marker(e.latlng).addTo(this._locMap);
@@ -1074,6 +1144,7 @@ return {
         });
     },
     saveLoc() {
+        if (this.loc.readOnly) return;
         if (this.loc.lat != null) {
             if (this.loc.bulk) {
                 const dlat = dec6(this.loc.lat); const dlng = dec6(this.loc.lng);
@@ -1094,6 +1165,7 @@ return {
         this.closeLocPicker();
     },
     clearLoc() {
+        if (this.loc.readOnly) return;
         if (this.loc.bulk) {
             this._eachSelected((p) => { p.lat = null; p.lng = null; p.geoEdited = true; p.geoChecked = true; });
             this.selected = [];
@@ -1114,14 +1186,42 @@ return {
         if (this._locMap) { this._locMap.remove(); this._locMap = null; }
         this._locMarker = null;
         this.loc = { open: false, bulk: false, target: null, lat: null, lng: null };
-        this.geoQuery = ''; this.geoResults = []; this.geoBusy = false; this.geoSearched = false;
+        this.geoQuery = '';
+        this.resetGeo();
+    },
+    resetGeo() {
+        this._geoRequest?.abort();
+        this._geoRequest = null;
+        this.geoResults = [];
+        this.geoFailed = false;
+        this.geoSearched = false;
+    },
+    async searchGeoOnline() {
+        if (this.state !== 'ready' || !this.loc.open || this.loc.readOnly || this._geoRequest || !this.canSearchGeo) return;
+        this.resetGeo();
+        const controller = new AbortController();
+        this._geoRequest = controller;
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+            const results = await searchPlaces(this.geoQuery, controller.signal);
+            if (this._geoRequest !== controller || this.state !== 'ready') return;
+            this.geoResults = results;
+            this.geoSearched = true;
+        } catch {
+            if (this._geoRequest === controller) this.geoFailed = true;
+        } finally {
+            clearTimeout(timer);
+            if (this._geoRequest === controller) this._geoRequest = null;
+        }
     },
     geoSearch() {
+        this.resetGeo();
         this.geoResults = localCoordinates(this.geoQuery.trim());
         this.geoSearched = !!this.geoQuery.trim();
     },
     // Drop the map marker on a chosen search result.
     pickGeoResult(r) {
+        if (this.loc.readOnly) return;
         if (r == null || r.lat == null || r.lng == null) return;
         this.loc.lat = r.lat; this.loc.lng = r.lng;
         this.geoResults = []; this.geoSearched = false;
@@ -1193,45 +1293,62 @@ return {
     // client-side (ZK) then zipped; a single selection downloads the bare file.
     async bulkDownload() {
         if (! this.selectedCount || this.downloadBusy) return;
-        const photos = [];
-        this._eachSelected((p) => { if (p.originalRef) photos.push(p); });
-        if (! photos.length) return;
+        const epoch = generation;
+        const active = () => epoch === generation && this.$store.vault.unlocked;
+        if (!active()) return;
+
         this.downloadBusy = true;
         this.downloadDone = 0;
-        this.downloadTotal = photos.length;
+        this.downloadTotal = this.selectedCount;
+        const photos = [];
+        const used = new Set();
+        const suffixes = new Map();
+        const nameKey = name => name.normalize().toLowerCase();
         try {
-            // Single photo → download the file directly (no zip wrapper).
+            if (this.downloadTotal > ARCHIVE_MAX_ENTRIES) throw new Error('archive limit');
+            this._eachSelected(photo => {
+                if (!photo.originalRef || !photo.originalKey) throw new Error('Missing original');
+                const original = this._downloadName(photo).replace(/[\\/:]|\p{Cc}/gu, '_').replace(/[. ]+$/u, '') || 'photo';
+                const dot = original.lastIndexOf('.');
+                const base = dot > 0 ? original.slice(0, dot) : original;
+                const ext = dot > 0 ? original.slice(dot) : '';
+                const originalKey = nameKey(original);
+                let name = original;
+                let suffix = suffixes.get(originalKey) ?? 2;
+                while (used.has(nameKey(name))) name = `${base} (${suffix++})${ext}`;
+                suffixes.set(originalKey, suffix);
+                used.add(nameKey(name));
+                photos.push({ originalRef: photo.originalRef, originalKey: photo.originalKey, name, size: photo.size, mime: photo.mime, folder: null });
+            });
+            if (photos.length !== this.downloadTotal) throw new Error('Missing selection');
+            // Keep direct downloads available for large originals. The ZIP reads
+            // sequentially and separately caps plaintext and padded ciphertext.
             if (photos.length === 1) {
-                const p = photos[0];
-                const bytes = await this._decryptBlob(p.originalRef, p.originalKey);
-                saveBlobAs(new Blob([bytes], { type: p.mime || 'application/octet-stream' }), this._downloadName(p));
+                const photo = photos[0];
+                const bytes = await this._decryptBlob(photo.originalRef, photo.originalKey);
+                if (!active()) return;
+                saveBlobAs(bytes, photo.name, photo.mime);
                 this.downloadDone = 1;
                 return;
             }
-            // Multiple → build a ZIP (fflate). Names deduped so same-named files
-            // don't collide inside the archive.
-            const files = {};
-            const used = new Set();
-            let idx = 0;
-            const worker = async () => {
-                while (idx < photos.length) {
-                    const p = photos[idx++];
-                    try {
-                        const bytes = await this._decryptBlob(p.originalRef, p.originalKey);
-                        let name = this._downloadName(p);
-                        if (used.has(name)) { const dot = name.lastIndexOf('.'); const base = dot > 0 ? name.slice(0, dot) : name; const ext = dot > 0 ? name.slice(dot) : ''; let k = 2; while (used.has(`${base} (${k})${ext}`)) k++; name = `${base} (${k})${ext}`; }
-                        used.add(name);
-                        files[name] = new Uint8Array(bytes);
-                    } catch { /* skip one bad blob */ }
-                    this.downloadDone++;
-                }
-            };
-            await Promise.all(Array.from({ length: Math.min(3, photos.length) }, worker));
-            const { zip } = await import('fflate');
-            const zipped = await new Promise((resolve, reject) => zip(files, { level: 0 }, (err, data) => err ? reject(err) : resolve(data)));
-            saveBlobAs(new Blob([zipped], { type: 'application/zip' }), `fotos-${photos.length}.zip`);
-        } catch {
-            window.llToast?.(labels.downloadFailed || 'Download failed.');
+
+            let bytesRemaining = ARCHIVE_MAX_BYTES;
+            const archive = await folderArchive({ folders: [], files: photos }, async photo => {
+                if (!active()) throw new Error('Vault locked');
+                // Leave room for Padmé padding, encryption frames and headers.
+                const maxCiphertext = Math.ceil(bytesRemaining * 1.25) + 65536;
+                const bytes = await this._decryptBlob(photo.originalRef, photo.originalKey, maxCiphertext);
+                if (!active()) throw new Error('Vault locked');
+                bytesRemaining -= bytes.byteLength;
+                if (bytesRemaining < 0) throw new Error('archive limit');
+                this.downloadDone++;
+                return bytes;
+            });
+            if (active()) saveBlobAs(archive, `fotos-${photos.length}.zip`, 'application/zip');
+        } catch (error) {
+            if (!active()) return;
+            const message = error.message === 'archive limit' ? labels.zipLimit : labels.downloadFailed;
+            window.llToast?.(message || 'Download failed.');
         } finally {
             this.downloadBusy = false;
         }
@@ -1521,21 +1638,21 @@ return {
         if (! al || ! al.share || this.share.busy) return;
         this.share.busy = true; this.share.error = '';
         try {
+            const url = `${config.sharesUrl}/${al.share.token}`;
+            const expectedVersion = al.share.version ?? (await getJson(url)).version;
             const keys = await shareKeys(al.share.sk, this.share.password.trim(), al.share);
             const { sealed, refs } = await this._buildShareManifest(al, keys.protectedKey || keys.sk, this.share.allowDownload);
             const body = this._shareBody(sealLabel(sealed, keys), refs);
             if (al.share.hasPassword && ! al.share.protectedKey) body.clear_password = true;
-            // Optimistic concurrency: reject (409 → error) rather than clobber a
-            // concurrent edit from another device. Older shares have no version → blind.
-            if (al.share.version != null) body.expected_version = al.share.version;
-            const upd = await postForm(`${config.sharesUrl}/${al.share.token}`, body, 'PUT');
+            body.expected_version = expectedVersion;
+            const upd = await postForm(url, body, 'PUT');
             if (upd && upd.version != null) al.share.version = upd.version;
             al.share.allowDownload = this.share.allowDownload;
             al.share.expiresAt = this.share.expiresAt || null;
             Object.assign(al.share, keys);
             this.share.password = '';
             this._save();
-        } catch (e) { this.share.error = labels.shareError || 'Error'; } finally { this.share.busy = false; }
+        } catch (e) { this.share.error = e.status === 409 ? labels.shareConflict : (labels.shareError || 'Error'); } finally { this.share.busy = false; }
     },
 
     _revokeShareRequest(token) {
@@ -1557,24 +1674,27 @@ return {
     /* ---- Scan scope (shared by faces + duplicates): 0 = whole library, N = the
        N most-recently-added photos, so a re-scan needn't re-crunch everything. --- */
     scanLimit: 0,
-    _scanTargets() {
-        if (! this.scanLimit) return this.libraryPhotos;
+    _scanTargets(limit = this.scanLimit) {
+        if (! limit) return this.libraryPhotos;
         return [...this.index.photos.filter((p) => ! p.trashed)]
             .sort((a, b) => new Date(b.created || 0) - new Date(a.created || 0))
-            .slice(0, this.scanLimit);
+            .slice(0, limit);
     },
 
     /* ---- Duplicates (pHash Hamming + CLIP cosine, all client-side) ---- */
     dupGroups: null,
     dupScanning: false,
     dupProgress: { done: 0, total: 0 },
-    async scanDuplicates() {
+    async scanDuplicates(targets = this._scanTargets()) {
+        const epoch = generation;
         this.dupScanning = true;
         this.dupGroups = null;
         try {
-            const targets = this._scanTargets();
             await this._ensureMeta(targets, (d, t) => { this.dupProgress = { done: d, total: t }; });
-            const items = targets.filter((p) => metaCache[p.id]);
+            if (epoch !== generation || this.state !== 'ready') return;
+            const items = targets.filter(photo => metaCache[photo.id]);
+            const complete = targets.every(photo => photo.trashed || metaCache[photo.id]
+                || (!photo.metaRef && (photo.failed || !photo.thumbPending)));
             const N = items.length;
             // Precompute the numeric inputs once: a normalised Float32 CLIP vector
             // plus the 64-bit pHash split into two 32-bit halves (so the worker can
@@ -1596,8 +1716,10 @@ return {
             // library no longer stutters the UI; fall back to an inline scan if the
             // worker can't be created (unsupported / blocked).
             const idxGroups = await this._computeDupGroups({ emb, phHi, phLo, phNull, vid, N });
+            if (epoch !== generation || this.state !== 'ready') return;
             this.dupGroups = idxGroups
                 .map((g) => g.map((i) => items[i]).sort((a, b) => (b.size || 0) - (a.size || 0)));
+            return complete;
         } finally {
             this.dupScanning = false;
         }
@@ -1947,11 +2069,11 @@ return {
     },
 
     get viewerScanned() { return this.viewer.meta?.faceModel === FACE_MODEL; },
-    async scanFaces(force = false, single = null) {
+    async scanFaces(force = false, single = null, scope = this._scanTargets()) {
         if (this.peopleScanning || this.state !== 'ready' || window.LLGalleryStore.degraded) return;
         const generation = ++faceGeneration;
         const active = () => generation === faceGeneration && this.state === 'ready' && !window.LLGalleryStore.degraded;
-        const targets = single ? [single] : this._scanTargets();
+        const targets = single ? [single] : scope;
         this.peopleScanning = true;
         this.facesSkipped = 0;
         this.facesFailed = false;
@@ -2043,6 +2165,7 @@ return {
                 changed++;
             }
             if (changed && !await window.LLGalleryStore.flush()) throw new Error('Save failed');
+            return active() && this.facesSkipped === 0;
         } catch {
             if (active()) this.facesFailed = true;
         } finally {
@@ -2457,21 +2580,21 @@ return {
         if (this.state !== 'ready') return;
         if (Date.now() - _galleryReconAt < 60000) return;
         _galleryReconAt = Date.now();
-        const blobs = [];
-        for (const p of this.index.photos) {
-            for (const ref of [p.originalRef, p.thumbRef, p.mediumRef, p.motionRef, p.metaRef]) if (ref) blobs.push(ref);
-            for (const ref of (p.faceCropRefs || [])) if (ref) blobs.push(ref);
-        }
-        // The shard blobs hold the photo records themselves — keep them too, or the
-        // sweep would treat the whole library index as orphaned.
-        for (const ref of window.LLGalleryStore.shardRefs()) blobs.push(ref);
+        const payload = galleryReconcile(window.LLGalleryStore);
+        if (!payload) return;
+        this.cleanupFailed = payload.blobs.length > 100000;
+        if (this.cleanupFailed) return;
         try {
-            const u = await postForm(config.reconcileUrl, { blobs: [...new Set(blobs)], allow_empty: 1 });
+            const u = await postForm(config.reconcileUrl, payload);
             if (u) this.usage = u;
-        } catch { /* best effort — 429/transient swallowed */ }
+        } catch { this.cleanupFailed = true; }
     },
+    cleanupFailed: false,
 
     fmtBytes: formatBytes,
+    photoLabel(p) {
+        return [p.caption || p.name || p.id, formatDate(p.taken_at || p.created)].filter(Boolean).join(', ');
+    },
     fmtDate: formatDate,
     placeText(place) {
         if (! place) return '';

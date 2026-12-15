@@ -84,4 +84,5 @@ return [
     'report_status_ok' => 'OK',
     'report_status_amber' => 'Erhöht',
     'report_status_red' => 'Hoch',
+    'export_all' => 'Alle Messgrößen als CSV',
 ];

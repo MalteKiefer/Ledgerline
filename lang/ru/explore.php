@@ -152,4 +152,7 @@ return [
     'unit_km' => 'km',
     'unit_m' => 'm',
     'unit_kmh' => 'km/h',
+    'original_saved' => 'Оригинал сохранён',
+    'original_missing' => 'Оригинал не сохранён. Импортируйте файл повторно.',
+    'media_group' => ':n фотографий',
 ];

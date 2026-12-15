@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Models\GalleryStore;
 use App\Models\User;
 use App\Support\BlobAudit;
 use App\Support\BlobStore;
+use App\Support\BlobWriteLock;
 use App\Support\SealedStream;
 use Aws\S3\Exception\S3Exception;
 use Aws\S3\S3Client;
 use Carbon\Carbon;
-use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -19,7 +20,9 @@ use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Psr\Http\Message\StreamInterface;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -231,8 +234,8 @@ abstract class BlobStoreController extends Controller
         $this->authorizeReconcile($request);
 
         $request->validate([
-            'blobs' => ['present', 'array', 'max:100000'],
-            'blobs.*' => ['uuid'],
+            'version' => [$this->module() === 'gallery' ? 'required' : 'sometimes', 'integer', 'min:0'],
+            'blobs' => ['present', 'array', 'list', 'max:100000'],
             // Explicit acknowledgement that an EMPTY live-set (prune everything) is
             // intended. A client with a degraded/failed index must never send this;
             // the guard below refuses an empty-set prune of a non-empty ledger without it.
@@ -240,7 +243,12 @@ abstract class BlobStoreController extends Controller
         ]);
 
         $lockId = $this->reconcileLockId($request);
-        $live = array_flip($request->collect('blobs')->map(static fn ($b): string => is_scalar($b) ? (string) $b : '')->all());
+        // Avoid expanding 100,000 wildcard rules before the list limit is checked.
+        $live = [];
+        foreach ($request->collect('blobs') as $id) {
+            abort_unless(is_string($id) && Str::isUuid($id), 422);
+            $live[$id] = true;
+        }
 
         // Floor guard against a catastrophic wipe: if the caller's live-set is EMPTY
         // but its ledger still holds blobs, that is almost always a bug (a failed/
@@ -264,7 +272,12 @@ abstract class BlobStoreController extends Controller
         // Serialize against the ledger scope's lock so concurrent reconciles from
         // different members of the same shared scope don't race against each other.
         $this->withUserLock($lockId, function () use ($request, $live, $grace, $disk, $prefix, $lockId): void {
-            (clone $this->scopeLedger($request))
+            abort_unless($this->reconcileLockId($request) === $lockId, 409);
+            if ($prefix === 'gallery') {
+                $version = GalleryStore::query()->whereKey($lockId)->first(['version'])?->version ?? 0;
+                abort_if((int) $version !== $request->integer('version'), 409, 'Gallery index changed');
+            }
+            $this->reclaimableLedger($request)
                 ->where('created_at', '<', $grace)
                 ->orderBy('blob')
                 ->chunkById(500, function (Collection $rows) use ($live, $disk, $prefix, $lockId): void {
@@ -277,8 +290,18 @@ abstract class BlobStoreController extends Controller
                             continue;
                         }
                         $size = $row->getAttribute('size');
-                        $disk->delete($prefix.'/'.$blob);
-                        $row->delete();
+                        abort_unless($row->delete() === true, 503);
+                        // Commit ledger changes first. An interrupted unlink is
+                        // recoverable by the orphan sweep. A rolled back deletion
+                        // must never leave a ledger pointing at a missing object.
+                        $unlink = static function () use ($disk, $prefix, $blob): void {
+                            abort_unless($disk->delete($prefix.'/'.$blob), 503);
+                        };
+                        if (DB::transactionLevel() > 0) {
+                            DB::afterCommit($unlink);
+                        } else {
+                            $unlink();
+                        }
                         // Forensic trail: a reconcile freed this grace-expired,
                         // no-longer-referenced blob. This is the path that reclaimed
                         // the missing shard in the incident — every deletion is logged
@@ -323,6 +346,7 @@ abstract class BlobStoreController extends Controller
         $model = $this->blobModel();
         $size = (int) $request->file('file')->getSize();
         $this->withUserLock($uid, function () use ($model, $request, $id, $size, $uid, $prefix): void {
+            abort_unless($this->ownerId($request) === $uid, 409);
             if ($this->quotaExceeded($uid, $size)) {
                 $this->disk()->delete($prefix.'/'.$id);
                 abort(413, __('files.quota_exceeded'));
@@ -440,6 +464,7 @@ abstract class BlobStoreController extends Controller
         $owner = $this->chunkOwnerId($request);
 
         return $this->withUserLock($owner, function () use ($request, $owner): JsonResponse {
+            abort_unless($this->chunkOwnerId($request) === $owner, 409);
             $s = $this->chunkSession($request);
             $cacheKey = $this->chunkKey($request->string('token')->toString());
             /** @var array<int, array{part: int|string, etag: string}> $input */
@@ -620,15 +645,9 @@ abstract class BlobStoreController extends Controller
      */
     private function withUserLock(int $userId, \Closure $fn)
     {
-        // Long TTL so the lock can't auto-expire mid-operation and admit a second
-        // writer; a genuine contention timeout becomes a clean 429 (retryable).
-        try {
-            $scope = $this->module() === 'shared-folders' ? 'files' : $this->module();
+        $scope = $this->module() === 'shared-folders' ? 'files' : $this->module();
 
-            return Cache::lock($scope.'-write:'.$userId, 120)->block(20, $fn);
-        } catch (LockTimeoutException $e) {
-            abort(429, __('files.busy'));
-        }
+        return BlobWriteLock::run($scope, $userId, $fn);
     }
 
     /** Stream a stored blob's ciphertext back to the browser (owner only). */
@@ -679,48 +698,92 @@ abstract class BlobStoreController extends Controller
             'blobs.*' => ['required', 'string', 'uuid'],
         ]);
 
-        // Only ids that are BOTH owned (in the ledger) AND present on disk, keeping
-        // the caller's request order for deterministic client-side splitting.
         $requested = array_values(array_unique(
             $request->collect('blobs')->map(static fn ($b): string => is_scalar($b) ? (string) $b : '')->all()
         ));
-        $owned = (clone $this->scopeLedger($request))
-            ->whereIn('blob', $requested)
-            ->pluck('blob')
-            ->all();
-        $ownedSet = array_flip(array_values(array_filter($owned, 'is_string')));
-
+        $sizes = (clone $this->scopeLedger($request))->whereIn('blob', $requested)->pluck('size', 'blob');
         $disk = $this->disk();
         $prefix = $this->module();
-        $ids = array_values(array_filter($requested, static fn (string $b): bool => isset($ownedSet[$b])));
 
-        return response()->stream(function () use ($ids, $disk, $prefix): void {
+        return response()->stream(function () use ($requested, $sizes, $disk, $prefix): void {
             $out = fopen('php://output', 'wb');
             if ($out === false) {
                 return;
             }
-            foreach ($ids as $blob) {
-                $path = $prefix.'/'.$blob;
-                if (! $disk->exists($path)) {
-                    continue;
+            $remaining = 32 * 1024 * 1024;
+            $deadline = hrtime(true) + 20_000_000_000;
+            try {
+                foreach ($requested as $blob) {
+                    if (connection_aborted() || hrtime(true) >= $deadline) {
+                        break;
+                    }
+                    $size = $sizes->get($blob);
+                    if (! is_numeric($size) || (int) $size < 1 || (int) $size > self::CHUNK_PART_SIZE) {
+                        continue; // Missing, foreign, legacy without a known size or too large for batch.
+                    }
+                    $size = (int) $size;
+                    $header = pack('V', strlen($blob)).$blob.pack('V', $size);
+                    if ($size + strlen($header) > $remaining) {
+                        continue;
+                    }
+                    // Stage one bounded ciphertext frame. A missing or truncated
+                    // object cannot result in a broken length prefix on the wire.
+                    $contents = $this->readBatchObject($disk, $prefix.'/'.$blob, $size, $deadline);
+                    if ($contents === null) {
+                        continue;
+                    }
+                    fwrite($out, $header);
+                    fwrite($out, $contents);
+                    $remaining -= $size + strlen($header);
+                    flush();
                 }
-                $stream = $disk->readStream($path);
-                if ($stream === false || $stream === null) {
-                    continue;
-                }
-                $size = (int) $disk->size($path);
-                fwrite($out, pack('V', strlen($blob)).$blob.pack('V', $size));
-                stream_copy_to_stream($stream, $out);
-                fclose($stream);
-                flush();
+            } finally {
+                fclose($out);
             }
-            fclose($out);
         }, 200, [
             'Content-Type' => 'application/octet-stream',
             'X-Content-Type-Options' => 'nosniff',
             'Content-Security-Policy' => "default-src 'none'; sandbox",
             'Cache-Control' => 'private, no-store',
         ]);
+    }
+
+    private function readBatchObject(Filesystem $disk, string $path, int $size, int|float $deadline): ?string
+    {
+        $stream = null;
+        try {
+            if ($disk instanceof AwsS3V3Adapter) {
+                $timeout = ($deadline - hrtime(true)) / 1_000_000_000;
+                if ($timeout <= 0) {
+                    return null;
+                }
+                // One bounded GET instead of HEAD/GET/HEAD. The extra byte
+                // detects an object larger than the ownership ledger specifies.
+                $body = $disk->getClient()->getObject([
+                    'Bucket' => $this->bucket(),
+                    'Key' => $disk->path($path),
+                    'Range' => 'bytes=0-'.$size,
+                    '@http' => ['timeout' => $timeout, 'connect_timeout' => min(3, $timeout)],
+                    '@retries' => 0,
+                ])['Body'];
+                $stream = $body instanceof StreamInterface ? $body->detach() : null;
+            } else {
+                $stream = $disk->readStream($path);
+            }
+            if (! is_resource($stream)) {
+                return null;
+            }
+            $contents = stream_get_contents($stream, $size + 1);
+
+            return is_string($contents) && strlen($contents) === $size ? $contents : null;
+        } catch (\Throwable) {
+            // Omitted IDs use the existing individually retriable GET path.
+            return null;
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
     }
 
     /**
@@ -739,19 +802,52 @@ abstract class BlobStoreController extends Controller
         // Owner-scope the lookup and always answer identically (idempotent), so a
         // foreign or missing blob is indistinguishable — no 403-vs-200 ownership
         // oracle, mirroring raw()'s uniform-404 pattern.
-        $row = (clone $this->scopeLedger($request))->where('blob', $blob)->first();
-        if ($row !== null) {
+        $owner = $this->reconcileLockId($request);
+
+        return $this->withUserLock($owner, function () use ($request, $blob, $owner): JsonResponse {
+            abort_unless($this->reconcileLockId($request) === $owner, 409);
+            $row = $this->reclaimableLedger($request)->where('blob', $blob)->first();
+            if ($row === null) {
+                $retained = $this->scopeLedger($request)->where('blob', $blob)->exists();
+
+                return response()->json(['deleted' => ! $retained]);
+            }
             $size = $row->getAttribute('size');
-            $this->disk()->delete($this->module().'/'.$blob);
-            $row->delete();
+            abort_unless($row->delete() === true, 503);
+            $unlink = fn () => $this->disk()->delete($this->module().'/'.$blob);
+            if (DB::transactionLevel() > 0) {
+                DB::afterCommit($unlink);
+            } else {
+                $unlink();
+            }
             BlobAudit::record('delete', $this->module(), [
                 'blob' => $blob,
                 'size' => is_numeric($size) ? (int) $size : null,
                 'user_id' => $this->ownerId($request),
                 'reason' => 'client_delete',
             ]);
+
+            return response()->json(['deleted' => true]);
+        });
+    }
+
+    /**
+     * @return Builder<TModel>
+     */
+    private function reclaimableLedger(Request $request): Builder
+    {
+        $ledger = $this->scopeLedger($request);
+        $blob = $ledger->getModel()->qualifyColumn('blob');
+
+        $ledger->whereNotExists(DB::table('transfer_history_blobs')
+            ->where('module', $this->module())
+            ->whereColumn('blob', $blob));
+        if (in_array($this->module(), ['files', 'gallery'], true)) {
+            $ledger->whereNotExists(DB::table('public_share_blob_bindings')
+                ->where('module', $this->module())
+                ->whereColumn('blob', $blob));
         }
 
-        return response()->json(['deleted' => true]);
+        return $ledger;
     }
 }

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 return [
+    'cleanup_failed' => 'Cleanup paused. Reload the gallery and check again. Cleanup is unavailable above 100,000 references.',
     'selected' => ':count selected',
     'select_all' => 'Select all',
     'info_date' => 'Date',
@@ -43,7 +44,7 @@ return [
     'jobs_done' => 'Up to date',
     'jobs_run' => 'Run',
     'bulk_date' => 'Set date & time for the selection',
-    'search_place' => 'Coordinates (latitude, longitude)',
+    'search_place' => 'Coordinates or place',
     'no_place_results' => 'No places found.',
     'library' => 'Library',
     'albums' => 'Albums',
@@ -201,17 +202,22 @@ return [
     'share_close' => 'Close',
     'share_copy' => 'Copy link',
     'share_copied' => 'Link copied',
+    'share_conflict' => 'This link changed elsewhere. Reload the page before trying again.',
     'share_error' => 'Could not create the share link.',
     // Public viewer page
     'share_page_title' => 'Shared album',
     'share_download' => 'Download original',
     'share_unlock' => 'Unlock',
-    'share_password_prompt' => 'Enter the password to decrypt this link.',
+    'share_password_label' => 'Share password',
+    'share_password_prompt' => 'Use the password from the sender to open this share.',
     'share_expired' => 'This link has expired.',
     'share_not_found' => 'This link is no longer available.',
-    'share_err_no_key' => 'This link is missing its key and cannot be opened.',
+    'share_err_no_key' => 'This link is missing its key. Ask the sender for the complete link.',
     'share_err_bad_key' => 'This link’s key is invalid — the album cannot be decrypted.',
     'share_err_wrong_password' => 'Wrong password.',
     'download' => 'Download',
+    'bulk_download_failed' => 'The download could not be completed. No partial archive was saved.',
+    'zip_limit' => 'A ZIP can contain at most 128 MiB and 10,000 items. Select fewer photos or download a large original separately.',
     'download_failed' => 'Download failed.',
+    'index_pending' => 'The gallery has not confirmed the save. Reconnect and verify before retrying.',
 ];

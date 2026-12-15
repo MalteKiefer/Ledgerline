@@ -117,6 +117,7 @@ return [
     'limiters' => [
         'login' => 'login',
         'two-factor' => 'two-factor',
+        'confirm-password' => 'confirm-password',
         'passkeys' => 'passkeys',
     ],
 
@@ -171,7 +172,7 @@ return [
         Features::updatePasswords(),
         Features::twoFactorAuthentication([
             'confirm' => true,
-            'confirmPassword' => false,
+            'confirmPassword' => true,
         ]),
         // First-party WebAuthn login is out of scope for v1 (email+password+TOTP).
     ],

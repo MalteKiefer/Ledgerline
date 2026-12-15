@@ -38,14 +38,8 @@ function phpHasKey(phpSource, key) {
     return new RegExp(`^\\s*(?!\\s*(?://|#))\\s*['"]${escaped}['"]\\s*=>`, 'm').test(phpSource);
 }
 
-/**
- * Returns true if the blade view exposes the given lang key in a @js(__(...))
- * call.  Matches  passwords.key  inside  @js(__('passwords.key'))  or
- * @js(__("passwords.key")).
- */
-function bladeHasLangKey(bladeSource, langKey) {
-    const escaped = langKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`@js\\s*\\(\\s*__\\s*\\(\\s*['"]${escaped}['"]`).test(bladeSource);
+function bladeHasLangKey(bladeSource, property, langKey) {
+    return bladeSource.includes(`'${property}' => __('${langKey}')`);
 }
 
 // ---------------------------------------------------------------------------
@@ -107,8 +101,8 @@ describe('type label parity — blade labels.types map', () => {
     for (const t of typeKeys) {
         it(`maps type_${t} in the blade view`, () => {
             expect(
-                bladeHasLangKey(blade, `passwords.type_${t}`),
-                `missing @js(__('passwords.type_${t}')) in index.blade.php`,
+                bladeHasLangKey(blade, t, `passwords.type_${t}`),
+                `missing translation __('passwords.type_${t}') in index.blade.php`,
             ).toBe(true);
         });
     }
@@ -138,8 +132,8 @@ describe('field label parity — blade labels.fields map', () => {
     for (const f of fieldKeys) {
         it(`maps f_${f} in the blade view`, () => {
             expect(
-                bladeHasLangKey(blade, `passwords.f_${f}`),
-                `missing @js(__('passwords.f_${f}')) in index.blade.php`,
+                bladeHasLangKey(blade, f, `passwords.f_${f}`),
+                `missing translation __('passwords.f_${f}') in index.blade.php`,
             ).toBe(true);
         });
     }

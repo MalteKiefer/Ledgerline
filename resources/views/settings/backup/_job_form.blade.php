@@ -4,12 +4,12 @@
 @endphp
 <form method="POST" action="{{ $action }}"
     x-data="{
-        encrypt: {{ old('encrypt', $j->encrypt ?? false) ? 'true' : 'false' }},
-        source: @js(old('source', $j->source ?? 'database')),
-        mode: @js(old('mode', $j->mode ?? 'mirror')),
+        encrypt: $binding[0],
+        source: $binding[1],
+        mode: $binding[2],
         get canChooseMode() { return this.source !== 'database' && this.source !== 'all'; },
         get isArchive() { return this.source === 'database' || this.source === 'all' || (this.canChooseMode && this.mode === 'archive'); },
-    }" class="space-y-3">
+    }" class="space-y-3" data-alpine-values="{{ json_encode([old('encrypt', $j->encrypt ?? false) ? true : false, old('source', $j->source ?? 'database'), old('mode', $j->mode ?? 'mirror')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
     @csrf
     @if ($j) @method('PUT') @endif
     <div class="grid gap-3 sm:grid-cols-2">

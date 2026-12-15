@@ -57,6 +57,7 @@ export default (labels = {}) => ({
         map: { calendars: 'calendars', events: 'events', settings: 'settings' },
         afterLoad: (self, ms) => self._ensureDefault(ms),
         onLock: (self) => {
+            self._transferCal = '';
             self.schoolForm = { country: 'DE', region: '' };
             self._subForm = { name: '', color: '#3b9fd6' };
             self._subRaw = []; self._contacts = []; self.editorOpen = false;
@@ -136,7 +137,7 @@ export default (labels = {}) => ({
         this.view = calDefaultView();
         await this._initZk();
         if (this.state === 'ready') { this._startRemClock(); if (this.settings?.birthdays) this._loadContacts(); if (this.settings?.subscriptions?.length) this._loadSubscriptions(); this._loadSharedCalendars(); }
-        this.$watch('state', (s) => { if (s === 'ready') { this._startRemClock(); if (this.settings?.birthdays) this._loadContacts(); this._loadSubscriptions(); this._loadSharedCalendars(); } else this._stopRemClock(); });
+        this.$watch(() => this.state, (s) => { if (s === 'ready') { this._startRemClock(); if (this.settings?.birthdays) this._loadContacts(); this._loadSubscriptions(); this._loadSharedCalendars(); } else this._stopRemClock(); });
     },
 
     // ---- virtual feeds (birthdays + holidays) ----
@@ -358,29 +359,28 @@ export default (labels = {}) => ({
     get gridDays() { return this.view === 'day' ? [this.anchorIso] : this.weekDays; },
     get gridColsStyle() { return { gridTemplateColumns: `3.5rem repeat(${this.gridDays.length}, minmax(0,1fr))` }; },
     switchToDay(iso) { this.anchorIso = iso; this.view = 'day'; },
-    // Visible hour span of the week/day grid. The working-hours preference is only
-    // the MINIMUM window; any timed event on a visible day expands the span so an
-    // event outside working hours (e.g. 18:00 when the day ends at 17:00) is never
-    // positioned below the grid. gridHours + eventStyle share this start.
-    _gridBounds() {
+    // Expand recurrences once for the visible range. The Alpine grid effect
+    // replaces this snapshot when the underlying events, day or view changes.
+    gridSchedule() {
+        const days = this.gridDays;
+        const first = days[0], last = days.at(-1);
+        const events = [...this._expandRange(first, last), ...this._virtualEvents(first, last)];
+        const byDay = {};
         let lo = calDayStart();
         let hi = Math.max(lo + 1, calDayEnd());
-        for (const iso of this.gridDays) {
-            for (const ev of this.timedEventsForDay(iso)) {
-                const sd = new Date(ev.start), ed = new Date(ev.end || ev.start);
-                if (! Number.isNaN(sd.getTime())) lo = Math.min(lo, sd.getHours());
-                if (! Number.isNaN(ed.getTime())) hi = Math.max(hi, ed.getHours() + (ed.getMinutes() > 0 ? 1 : 0));
+        for (const iso of days) {
+            const onDay = eventsOnDay(events, iso);
+            const timed = onDay.filter(event => !event.allDay);
+            byDay[iso] = { timed, allDay: onDay.filter(event => event.allDay) };
+            for (const event of timed) {
+                const start = new Date(event.start), end = new Date(event.end || event.start);
+                if (!Number.isNaN(start.getTime())) lo = Math.min(lo, start.getHours());
+                if (!Number.isNaN(end.getTime())) hi = Math.max(hi, end.getHours() + (end.getMinutes() > 0 ? 1 : 0));
             }
         }
         lo = Math.max(0, Math.min(lo, 23));
         hi = Math.min(24, Math.max(hi, lo + 1));
-        return { lo, hi };
-    },
-    get gridHours() {
-        const { lo, hi } = this._gridBounds();
-        const out = [];
-        for (let h = lo; h < hi; h++) out.push(h);
-        return out;
+        return { byDay, lo, hours: Array.from({ length: hi - lo }, (_, offset) => lo + offset) };
     },
     get rangeLabel() {
         const loc = document.documentElement.lang || 'en';
@@ -395,9 +395,8 @@ export default (labels = {}) => ({
         return { wd: d.toLocaleDateString(document.documentElement.lang || 'en', { weekday: 'short' }), day: d.getDate(), iso, isToday: iso === this.todayIso };
     },
     // Absolute position of a timed event within the day column (48px per hour).
-    eventStyle(ev) {
+    eventStyle(ev, s) {
         const rowH = 48;
-        const s = this._gridBounds().lo;
         const sd = new Date(ev.start), ed = new Date(ev.end || ev.start);
         let startMin = (sd.getHours() * 60 + sd.getMinutes()) - s * 60;
         let endMin = (ed.getHours() * 60 + ed.getMinutes()) - s * 60;
@@ -731,49 +730,79 @@ export default (labels = {}) => ({
     },
 
     // ---- iCalendar import / export (client-only, ZK) ----
-    exportIcs() {
-        const name = (this.calendars[0] && this.calendars[0].name) || 'Ledgerline';
-        const ics = buildIcs(this.events, name);
-        saveBlobAs(new Blob([ics], { type: 'text/calendar' }), 'ledgerline-calendar.ics');
+    _transferCal: '',
+    get transferCal() {
+        return this.calendars.some(c => c.id === this._transferCal) ? this._transferCal : this._defaultCalendarId();
+    },
+    set transferCal(id) { this._transferCal = id; },
+    exportIcs(id = null) {
+        const name = this.calendars.find(c => c.id === id)?.name || 'Ledgerline';
+        const ics = buildIcs(id ? this.events.filter(e => e.calendarId === id) : this.events, name);
+        saveBlobAs(ics, name.replace(/[\\/:*?"<>|]/g, '_') + '.ics', 'text/calendar');
     },
     async importIcs(fileList) {
         const files = Array.from(fileList || []);
         if (!files.length) return;
-        const calId = this._defaultCalendarId();
+        const calId = this.transferCal;
+        const target = this.events;
+        const active = () => this.state === 'ready' && this.events === target && this.calendars.some(c => c.id === calId);
         const now = new Date().toISOString();
         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-        let added = 0;
-        for (const file of files) {
-            let text = '';
-            try { text = await file.text(); } catch { continue; }
-            for (const e of parseIcs(text)) {
-                if (!e.start) continue;
-                this.events.push({
-                    id: newId(),
-                    calendarId: calId,
-                    title: e.title || '',
-                    description: e.description || '',
-                    location: e.location || null,
-                    allDay: !!e.allDay,
-                    start: e.start,
-                    end: e.end || e.start,
-                    tz,
-                    rrule: e.rrule || null,
-                    exdates: Array.isArray(e.exdates) ? e.exdates : [],
-                    reminders: Array.isArray(e.reminders) ? e.reminders : [],
-                    status: 'confirmed',
-                    createdAt: now,
-                    updatedAt: now,
-                });
-                added++;
+        const key = e => JSON.stringify(e.uid ? [e.uid, e.icsRecurrenceId || ''] : [null, e.start, e.title || '']);
+        const incoming = new Map();
+        let ignored = 0;
+        try {
+            for (const file of files) {
+                if (file.size > 5 * 1024 * 1024) throw new Error();
+                const text = await file.text();
+                if (!/^BEGIN:VCALENDAR\s*$/im.test(text) || !/^END:VCALENDAR\s*$/im.test(text)) throw new Error();
+                const events = parseIcs(text, { includeIncomplete: true });
+                for (const event of events) {
+                    if (!event.start) { ignored++; continue; }
+                    const id = key(event);
+                    if (incoming.has(id) && (!event.uid || JSON.stringify(incoming.get(id)) !== JSON.stringify(event))) {
+                        window.llToast?.(this.labels.ambiguousEvents);
+                        return;
+                    }
+                    if (incoming.has(id)) { ignored++; continue; }
+                    incoming.set(id, event);
+                }
             }
+        } catch { window.llToast?.(this.labels.icsError); return; }
+        if (!active()) return;
+        const summary = (added, updated) => (this.labels.importSummary || ':added added, :updated updated, :ignored ignored')
+            .replace(':added', added).replace(':updated', updated).replace(':ignored', ignored);
+        if (!incoming.size) {
+            window.llToast?.(ignored ? summary(0, 0) : this.labels.icsError);
+            return;
         }
-        if (added) {
-            this._mut++;
-            this._save();
-            this._queueRemSync();
+        const current = new Map();
+        for (const e of target.filter(e => e.calendarId === calId)) {
+            if (incoming.has(key(e)) && current.has(key(e))) {
+                window.llToast?.(this.labels.ambiguousEvents);
+                return;
+            }
+            current.set(key(e), e);
+            if (!e.uid) current.set(key({ uid: e.id + '@ledgerline' }), e);
         }
-        window.llToast?.((this.labels.import_done || ':n imported').replace(':n', added));
+        const repeats = [...incoming.keys()].filter(k => current.has(k)).length;
+        if (repeats && !await this.$store.confirm.ask(this.labels.updateEvents.replace(':n', repeats))) return;
+        if (!active()) return;
+        for (const [k, e] of incoming) {
+            const values = {
+                uid: e.uid || null, icsRecurrenceId: e.icsRecurrenceId || null,
+                title: e.title || '', description: e.description || '', location: e.location || null,
+                allDay: !!e.allDay, start: e.start, end: e.end || e.start, tz,
+                rrule: e.rrule || null, exdates: e.exdates, reminders: e.reminders, updatedAt: now,
+            };
+            const old = current.get(k);
+            if (old) Object.assign(old, values);
+            else target.push({ id: newId(), calendarId: calId, status: 'confirmed', createdAt: now, ...values });
+        }
+        this._mut++;
+        this._save();
+        this._queueRemSync();
+        window.llToast?.(summary(incoming.size - repeats, repeats));
     },
 
     closeBdayDetail() { this.bdayDetail = null; },
@@ -972,9 +1001,15 @@ export default (labels = {}) => ({
         try {
             const vkBytes = this._sharedKeys[d.vaultId];
             if (!vkBytes) { d.notice = this.labels.share_failed || ''; return; }
+            const expectedVersion = this._sharedVersion[d.vaultId] ?? 0;
             const vkB64 = btoa(String.fromCharCode(...new Uint8Array(vkBytes)));
             const wrapped = await VaultShareCrypto.wrapVaultKeyFor(vkB64, d.resolved.public_key, d.resolved.mlkem_public_key);
-            const res = await fetch(`/vaults/${d.vaultId}/members`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ user_id: d.resolved.user_id, role: this._svServerRole(d.role), wrapped_vault_key: wrapped, recipient_fingerprint: d.resolved.fingerprint }) });
+            const res = await fetch(`/vaults/${d.vaultId}/members`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ user_id: d.resolved.user_id, role: this._svServerRole(d.role), wrapped_vault_key: wrapped, recipient_fingerprint: d.resolved.fingerprint, expected_version: expectedVersion }) });
+            if (res.status === 409) {
+                await this._loadSharedCalendars();
+                d.notice = this.labels.share_conflict || '';
+                return;
+            }
             if (!res.ok) { d.notice = res.status === 422 ? (this.labels.share_already || '') : (this.labels.share_failed || ''); return; }
             d.notice = this.labels.share_sent || '';
             d.resolved = null; d.identifier = '';
@@ -1002,21 +1037,37 @@ export default (labels = {}) => ({
         const vaultId = this.managingVaultId;
         const vkBytes = this._sharedKeys[vaultId];
         if (!vaultId || !vkBytes) { window.llToast?.(this.labels.share_failed || ''); return; }
+        const active = () => this.$store.vault.unlocked && this._sharedKeys[vaultId] === vkBytes;
+        if (!active()) return;
         this.rotatingKeys = true;
         try {
+            const expectedVersion = this._sharedVersion[vaultId] ?? 0;
+            const calendar = this.sharedCals.find((candidate) => candidate.vaultId === vaultId);
+            const events = this.sharedEvents[vaultId];
+            if (!events) throw new Error('Shared calendar is not loaded');
+            const manifest = jsonClone({
+                name: calendar?.name ?? '', color: calendar?.color ?? CALENDAR_COLORS[6], events: this._svStrip(events),
+            });
+            const remaining = this.managingVaultMembers.filter((m) => m.id !== memberId && ['active', 'pending'].includes(m.status));
             const newVkB64 = await VaultShareCrypto.newVaultKey();
             const newVkBytes = Uint8Array.from(atob(newVkB64), (c) => c.charCodeAt(0));
-            const remaining = this.managingVaultMembers.filter((m) => m.id !== memberId && m.status === 'active' && m.public_key);
             await VaultShareCrypto.verifyMembers(remaining);
             const members = await Promise.all(remaining.map(async (m) => ({ user_id: m.user_id, wrapped_vault_key: await VaultShareCrypto.wrapVaultKeyFor(newVkB64, m.public_key, m.mlkem_public_key) })));
-            const cal = this.sharedCals.find((c) => c.vaultId === vaultId);
-            const manifest = { name: cal ? cal.name : '', color: cal ? cal.color : CALENDAR_COLORS[6], events: this._svStrip(this.sharedEvents[vaultId] || []) };
             const sealed = await VaultShareCrypto.sealVaultManifest(manifest, newVkBytes);
-            const res = await fetch(`/vaults/${vaultId}/rotate`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ sealed_manifest: sealed, expected_version: this._sharedVersion[vaultId] ?? 0, members, remove_member_id: memberId }) });
-            if (res.status === 409) { await this._loadSharedCalendars(); window.llToast?.(this.labels.share_conflict || ''); return; }
+            if (!active()) return;
+            const res = await fetch(`/vaults/${vaultId}/rotate`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ sealed_manifest: sealed, expected_version: expectedVersion, members, remove_member_id: memberId }) });
+            if (!active()) return;
+            if (res.status === 409) {
+                await this._loadSharedCalendars();
+                this.managingVaultMembers = await apiRequest('GET', `/vaults/${vaultId}/members`);
+                window.llToast?.(this.labels.share_conflict || '');
+                return;
+            }
             if (!res.ok) { window.llToast?.(this.labels.share_failed || ''); return; }
+            const { version } = await res.json();
+            if (!active()) return;
             this._sharedKeys[vaultId] = newVkBytes;
-            this._sharedVersion[vaultId] = (await res.json()).version;
+            this._sharedVersion[vaultId] = version;
             this.managingVaultMembers = this.managingVaultMembers.filter((m) => m.id !== memberId);
             window.llToast?.(this.labels.share_removed || '');
         } catch { window.llToast?.(this.labels.share_failed || ''); }

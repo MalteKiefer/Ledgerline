@@ -1,21 +1,15 @@
+import Alpine, { loadViewBindings } from './shared/alpine-expressions';
 import './shared/secret-link';
-import Alpine from 'alpinejs';
 import dialog from './shared/dialog';
 import intersect from '@alpinejs/intersect';
 import { Vault, ShareCrypto } from './vault';
 import privateAvatar from './components/private-avatar';
+import accountAvatar from './components/account-avatar';
+import vaultPanel from './components/vault-panel';
 import { buildModuleStores } from './shared/module-store';
 import { makeShardedStore } from './shared/sharded-store';
-import contacts from './components/contacts';
 import health from './components/health';
-import calendar from './components/calendar';
 import mailKeys from './components/mail-keys';
-import passwords from './components/passwords';
-import vaultFiles from './components/files';
-import vaultGallery from './components/gallery';
-import publicShare from './components/public-share';
-import fileShare from './components/file-share';
-import invoices from './components/invoices';
 import todos from './components/todos';
 import notes from './components/notes';
 import bookmarks from './components/bookmarks';
@@ -26,24 +20,27 @@ import devicePairing from './components/device-pairing';
 import companySettings from './components/company-settings';
 import notificationBell from './components/notification-bell';
 import dashboard from './components/dashboard';
-import explore from './components/explore';
 import pwStrength from './components/pw-strength';
 import tagSelect from './components/tag-select';
-import mailArchive from './components/mail-archive';
 
 // After a redeploy, Vite regenerates every chunk hash and the old chunks are
 // gone. A still-open tab holding the previous bundle then 404s when it lazily
-// imports a chunk (map/leaflet, markdown, libsodium…). Reload once to pick up
+// imports a chunk (map/leaflet, markdown, libsodium…). Offer to reload to pick up
 // the fresh assets. A short cooldown prevents a reload loop if the failure is
 // genuinely persistent.
 window.addEventListener('vite:preloadError', () => {
     const last = Number(sessionStorage.getItem('ll-chunk-reload') || 0);
     if (Date.now() - last > 10000) {
         sessionStorage.setItem('ll-chunk-reload', String(Date.now()));
-        window.location.reload();
+        const message = document.querySelector('meta[name="reload-confirm"]')?.content;
+        if (message && window.confirm(message)) window.location.reload();
     }
 });
 
+await loadViewBindings().catch(error => {
+    window.dispatchEvent(new Event('vite:preloadError'));
+    throw error;
+});
 
 // Zero-knowledge encryption vault (client-side crypto for the Files module).
 // Exposed globally so the vault UI + files component can lock/unlock/encrypt.
@@ -161,6 +158,9 @@ document.addEventListener('alpine:init', () => {
             this.open = true;
             return new Promise((resolve) => { this._resolve = resolve; });
         },
+        focusPrompt(element) {
+            if (this.open && this.isPrompt) Alpine.nextTick(() => element.focus());
+        },
         yes() {
             const val = this.isPrompt ? this.input : true;
             this.open = false; const r = this._resolve; this._resolve = null; if (r) r(val);
@@ -256,8 +256,8 @@ document.addEventListener('alpine:init', () => {
         },
         async unlock(passphrase, remember = false) { await window.Vault.unlock(passphrase, remember); this._unlockedAt++; },
         async recover(code, remember = false) { await window.Vault.recover(code, remember); this._unlockedAt++; },
-        async changePassphrase(a, b) { const code = await window.Vault.changePassphrase(a, b); this._unlockedAt++; return code; },
-        async setPassphrase(b) { const code = await window.Vault.setPassphrase(b); this._unlockedAt++; return code; },
+        async changePassphrase(current, replacement, accountPassword) { const code = await window.Vault.changePassphrase(current, replacement, accountPassword); this._unlockedAt++; return code; },
+        async setPassphrase(pass, accountPassword) { const code = await window.Vault.setPassphrase(pass, accountPassword); this._unlockedAt++; return code; },
         // Flush any store with a pending debounced save BEFORE the vault key is
         // cleared — otherwise an edit made within the 800ms debounce window right
         // before an idle/manual lock is silently dropped (the lock watcher's reset()
@@ -326,6 +326,40 @@ function toast(message, url = null) {
 }
 window.llToast = toast;
 
+const pageModules = {
+    accountTransfer: () => import('./components/account-transfer'),
+    publicLinkHandoff: () => import('./components/public-link-handoff'),
+    sharedOwnership: () => import('./components/shared-ownership'),
+    vaultGallery: () => import('./components/gallery'),
+    vaultFiles: () => import('./components/files'),
+    calendar: () => import('./components/calendar'),
+    invoices: () => import('./components/invoices'),
+    mailArchive: () => import('./components/mail-archive'),
+    explore: () => import('./components/explore'),
+    passwords: () => import('./components/passwords'),
+    contacts: () => import('./components/contacts'),
+};
+async function loadPageModules() {
+    await Promise.all(Object.entries(pageModules).map(async ([name, load]) => {
+        const hosts = document.querySelectorAll(`[data-ll-feature="${name}"]`);
+        if (!hosts.length) return;
+        try {
+            Alpine.data(name, (await load()).default);
+        } catch {
+            for (const host of hosts) {
+                // A failed feature chunk should leave the shared shell usable.
+                host.setAttribute('x-ignore', '');
+                host.hidden = true;
+                const notice = document.createElement('p');
+                notice.setAttribute('role', 'alert');
+                notice.className = 'll-card text-sm';
+                notice.textContent = host.dataset.loadError || 'This part of the page could not load. Reload to try again.';
+                host.before(notice);
+            }
+        }
+    }));
+}
+
 // Component registrations (definitions live in ./components/*).
 Alpine.data('toastHub', toastHub);
 // Keep notifications above the activity tray, including when it is minimized.
@@ -349,15 +383,23 @@ Alpine.data('tagSelect', tagSelect);
 
 Alpine.data('companySettings', companySettings);
 Alpine.store('privateAvatar', privateAvatar());
+Alpine.data('accountAvatar', accountAvatar);
 
 Alpine.data('notificationBell', notificationBell);
+Alpine.data('syncSummary', () => ({
+    disconnected: !navigator.onLine,
+    sync: Object.create(null),
+    get failed() { return Object.values(this.sync).includes('failed'); },
+    get pending() { return Object.values(this.sync).includes('pending'); },
+    updateSync({ scope, status }) { this.sync[scope] = status; },
+}));
+Alpine.data('vaultPanel', vaultPanel);
 
 /**
  * Mail archive settings (accounts + sync status only): IMAP account CRUD,
  * "sync now", and a polled status/progress indicator. No message-reading
  * UI yet.
  */
-Alpine.data('mailArchive', mailArchive);
 
 /**
  * File explorer: multiselect, a shared "move to folder" modal (for a single row
@@ -378,16 +420,13 @@ Alpine.data('mailArchive', mailArchive);
  * comes from the URL fragment and unwraps each blob's per-file key from the
  * sealed manifest. No key or plaintext ever goes to the server.
  */
-Alpine.data('publicShare', publicShare);
 
 /**
  * Public file/folder share viewer (/s/{token}). Like publicShare but lists files
  * (a single file or a folder subtree) with preview + download; the share key from
  * the fragment unwraps each blob's per-file key. No key/plaintext hits the server.
  */
-Alpine.data('fileShare', fileShare);
 
-Alpine.data('vaultGallery', vaultGallery);
 
 /* ---- Zero-knowledge file browser (manifest model) ----
  *
@@ -397,7 +436,6 @@ Alpine.data('vaultGallery', vaultGallery);
  * manifest in memory and is written back as a whole (optimistic-locked).
  */
 
-Alpine.data('vaultFiles', vaultFiles);
 
 
 /* ---- Zero-knowledge notes (manifest model) ----
@@ -434,7 +472,6 @@ window.Alpine = Alpine;
  * cfg.onLock(self): optional extra reset (e.g. notes clears currentId).
  */
 
-Alpine.data('invoices', invoices);
 
 Alpine.data('todos', todos);
 
@@ -455,10 +492,8 @@ Alpine.data('notes', notes);
  * small): encrypted + uploaded to the contacts blob store, referenced by
  * avatarRef/avatarKey. vCard mapping + gallery-person linking build on this.
  */
-Alpine.data('contacts', contacts);
 
 Alpine.data('health', health);
-Alpine.data('calendar', calendar);
 Alpine.data('mailKeys', mailKeys);
 
 
@@ -493,7 +528,6 @@ Alpine.data('bookmarks', bookmarks);
  * card, wifi, license, server); per-item version history on every field change;
  * client-side TOTP, password generator, Wi-Fi QR, and copy-with-auto-clear.
  */
-Alpine.data('passwords', passwords);
 Alpine.data('dashboard', dashboard);
 
 /**
@@ -502,10 +536,9 @@ Alpine.data('dashboard', dashboard);
  * from the decrypted gallery index. Leaflet (OSM raster tiles in the browser),
  * uPlot (elevation) and fflate (KMZ unzip) are all lazy-loaded on demand.
  */
-Alpine.data('explore', explore);
 
 Alpine.plugin(dialog);
-Alpine.start();
+void loadPageModules().then(() => Alpine.start());
 
 // PWA: register the service worker (network-first navigations with an offline
 // fallback; hashed build assets cached). Registration failures are non-fatal.

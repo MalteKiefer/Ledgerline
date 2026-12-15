@@ -3,7 +3,7 @@ import { receiptPreview } from '../shared/receipt-preview.js';
 import { postForm } from '../shared/api';
 import { fetchDecrypt, queueBlobDelete } from '../shared/blob-io';
 import { padBlob } from '../shared/padme';
-import { zkModule, bootGalleryStore } from '../shared/zk-module';
+import { pagedList, zkModule, bootGalleryStore } from '../shared/zk-module';
 import { contactNameParts, contactDisplayName } from '../shared/contact-utils';
 
 /**
@@ -205,6 +205,7 @@ const VCard = {
 let _contactsReconAt = 0;
 
 export default (config = {}, labels = {}) => ({
+    ...pagedList(),
     ...zkModule({ store: 'contacts', instance: () => window.LLContactsStore, map: { contacts: 'contacts' }, onLock: (self) => { self.currentId = null; self.financeReceipts = []; self._revokeAvatars(); } }),
     contacts: [],
     currentId: null,
@@ -219,6 +220,7 @@ export default (config = {}, labels = {}) => ({
     async init() {
         this._loadPrefs();
         await this._initZk();
+        for (const key of ['query', 'activeTag', 'view', 'onlyFav', 'sortBy']) this.$watch(() => this[key], () => { this.listPage = 1; });
         this.reconcileBlobs();
         this._checkAnniversaries();
         // Deep link from a linked gallery person (#c=<id>) → open that contact.
@@ -651,15 +653,18 @@ export default (config = {}, labels = {}) => ({
     async importFile(ev) {
         const file = ev.target?.files?.[0];
         ev.target.value = '';
-        if (! file) return;
+        if (!file || this.importing) return;
+        const target = this.contacts;
+        const active = () => this.state === 'ready' && this.contacts === target;
         this.importing = true;
         try {
             const text = await file.text();
             const cards = VCard.parse(text);
-            const known = new Set(this.contacts.map((c) => c.uid).filter(Boolean));
-            let added = 0;
+            const known = new Map(target.filter(c => c.uid).map(c => [c.uid, c]));
+            let added = 0, same = 0, changed = 0, updated = 0;
             for (const { c: parsed, photo } of cards) {
-                if (parsed.uid && known.has(parsed.uid)) continue; // dedupe by UID
+                if (!active()) return;
+                const prev = known.get(parsed.uid);
                 const c = {
                     id: window.LLModuleStore.contacts.newId(), uid: parsed.uid || this._newUid(),
                     fn: parsed.fn, first: parsed.first, last: parsed.last, middle: parsed.middle, prefix: parsed.prefix, suffix: parsed.suffix, nickname: parsed.nickname,
@@ -669,6 +674,20 @@ export default (config = {}, labels = {}) => ({
                     avatarRef: null, avatarKey: null, personId: null, _x: parsed._x,
                     trashed: false, updated: new Date().toISOString(),
                 };
+                if (prev) {
+                    const fields = Object.keys(c).filter(k => !['id', 'uid', 'favorite', 'avatarRef', 'avatarKey', 'personId', 'updated', 'trashed'].includes(k)
+                        && JSON.stringify(prev[k] ?? '') !== JSON.stringify(c[k] ?? ''));
+                    if (!fields.length) { same++; continue; }
+                    changed++;
+                    const changes = fields.map(k => k + ': ' + JSON.stringify(prev[k] ?? '') + ' → ' + JSON.stringify(c[k] ?? '')).join('\n');
+                    if (!prev.trashed && await this.$store.confirm.ask(labels.replaceCard + '\n' + this.displayName(prev) + '\n' + changes)) {
+                        if (!active()) return;
+                        for (const k of fields) prev[k] = c[k];
+                        prev.updated = c.updated;
+                        updated++;
+                    }
+                    continue;
+                }
                 if (photo) {
                     try {
                         const b64 = photo.slice(photo.indexOf(',') + 1);
@@ -681,12 +700,15 @@ export default (config = {}, labels = {}) => ({
                         c.avatarRef = await this._uploadContactBlob(cipher); c.avatarKey = enc.encFileKey;
                     } catch (e) { /* skip a bad photo, keep the contact */ }
                 }
-                this.contacts.unshift(c);
-                if (parsed.uid) known.add(parsed.uid);
+                if (!active()) return;
+                target.unshift(c);
+                if (parsed.uid) known.set(parsed.uid, c);
                 added++;
             }
-            this._save();
-            window.llToast?.((labels.imported || ':n imported').replace(':n', added));
+            if (!active()) return;
+            if (added || updated) this._save();
+            window.llToast?.(labels.imported.replace(':n', added).replace(':same', same)
+                .replace(':changed', changed).replace(':updated', updated));
         } catch (e) { window.llToast?.(labels.importFailed || 'Import failed'); } finally { this.importing = false; }
     },
 

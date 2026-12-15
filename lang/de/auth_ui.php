@@ -5,9 +5,9 @@ declare(strict_types=1);
 return [
     // Login
     'login_title' => 'Anmelden',
-    'login_subtitle' => 'Melde dich bei deinem Ledgerline-Konto an.',
+    'login_subtitle' => 'Verwalte Dateien, Fotos und Termine in deiner eigenen persönlichen Cloud.',
     'email' => 'E-Mail',
-    'password' => 'Passwort',
+    'password' => 'Kontopasswort',
     'remember' => 'Angemeldet bleiben',
     'sign_in' => 'Anmelden',
     'forgot' => 'Passwort vergessen?',
@@ -56,12 +56,16 @@ return [
     // Invite / reset link (mail-independent)
     'invite_title' => 'Passwort festlegen',
     'invite_subtitle' => 'Wähle ein Passwort für :email.',
+    'invite_purpose' => 'Diese Einladung gibt dir Zugang zu dieser Ledgerline Instanz. Lege hier dein Kontopasswort fest. Nach der Anmeldung wählst du eine eigene Passphrase für deinen verschlüsselten Tresor.',
     'invite_password_hint' => 'Mindestens 12 Zeichen.',
     'invite_button' => 'Passwort setzen und anmelden',
     'invite_invalid' => 'Dieser Link ist ungültig, abgelaufen oder wurde bereits verwendet.',
-    'invite_mail_subject' => 'Dein Login-Link',
+    'reset_account' => 'Kontopasswort zurücksetzen',
+    'reset_mail_line' => ':name hat dir einen Link zum Zurücksetzen des Kontopassworts für :host geschickt. Deine Tresorpassphrase bleibt unverändert.',
+    'reset_mail_subject' => 'Kontopasswort für :host neu setzen',
+    'invite_mail_subject' => 'Einladung zu :host',
     'invite_mail_greeting' => 'Hallo!',
-    'invite_mail_line' => 'Nutze den Button unten, um dein Passwort zu setzen und dich anzumelden.',
+    'invite_mail_line' => ':name hat dir Zugang zu :host eingerichtet. Lege dein Kontopasswort fest. Die Tresorpassphrase bleibt davon unabhängig.',
     'invite_mail_action' => 'Passwort setzen',
     'invite_mail_expires' => 'Dieser Link läuft am :time ab.',
 ];

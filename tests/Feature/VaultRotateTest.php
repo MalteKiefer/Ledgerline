@@ -261,10 +261,10 @@ class VaultRotateTest extends TestCase
                 'remove_member_id' => $victimM->id,
             ]);
 
-        $response->assertUnprocessable();
+        $response->assertConflict();
     }
 
-    public function test_rotate_rejects_pending_member_in_members_list(): void
+    public function test_pending_invite_gets_a_usable_wrap_after_rotation(): void
     {
         $manager = User::factory()->create();
         $vault = $this->makeVault($manager);
@@ -272,7 +272,7 @@ class VaultRotateTest extends TestCase
         $victim = User::factory()->create();
         $victimM = $this->addMember($vault, $victim, 'viewer');
         $pending = User::factory()->create();
-        $this->addMember($vault, $pending, 'viewer', 'pending');
+        $invite = $this->addMember($vault, $pending, 'viewer', 'pending');
 
         $response = $this->actingAs($manager)
             ->postJson(route('vaults.rotate', $vault), [
@@ -280,12 +280,37 @@ class VaultRotateTest extends TestCase
                 'expected_version' => 1,
                 'members' => [
                     ['user_id' => $manager->id, 'wrapped_vault_key' => self::memberKey('WRAP')],
-                    ['user_id' => $pending->id, 'wrapped_vault_key' => self::memberKey('WRAP')], // pending, not active
+                    ['user_id' => $pending->id, 'wrapped_vault_key' => self::memberKey('WRAP')], // pending, preserve invitation
                 ],
                 'remove_member_id' => $victimM->id,
             ]);
 
-        $response->assertUnprocessable();
+        $response->assertOk()->assertJsonPath('version', 2);
+        $this->assertSame(self::memberKey('WRAP'), $invite->refresh()->wrapped_vault_key);
+        $this->actingAs($pending)->postJson(route('vaults.members.accept', [$vault, $invite]))->assertOk();
+    }
+
+    public function test_rotation_conflicts_when_an_invitation_has_been_accepted_since_the_member_list(): void
+    {
+        $manager = User::factory()->create();
+        $vault = $this->makeVault($manager);
+        $this->addMember($vault, $manager, 'manager');
+        $leaving = $this->addMember($vault, User::factory()->create(), 'viewer');
+        $newMember = User::factory()->create();
+        $invite = $this->addMember($vault, $newMember, 'viewer', 'pending');
+
+        $this->actingAs($newMember)->postJson(route('vaults.members.accept', [$vault, $invite]))->assertOk();
+
+        $this->actingAs($manager)->postJson(route('vaults.rotate', $vault), $this->rotatePayload(
+            $leaving->id,
+            [$manager->id],
+        ))->assertConflict()->assertJsonPath('version', 1);
+        $this->assertNotNull($leaving->fresh());
+
+        $this->postJson(route('vaults.rotate', $vault), $this->rotatePayload(
+            $leaving->id,
+            [$manager->id, $newMember->id],
+        ))->assertOk()->assertJsonPath('version', 2);
     }
 
     // -------------------------------------------------------------------------

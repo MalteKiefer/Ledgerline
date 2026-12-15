@@ -1678,6 +1678,20 @@ components:
           items: { type: object, properties: { ref: { type: string, format: uuid }, key: { type: string }, name: { type: string }, mime: { type: string }, path: { type: string } } }
 
     # ── Request/response schemas for the batch 1–5 API surface ──
+    CurrentAccountPassword:
+      type: string
+      format: password
+      writeOnly: true
+      minLength: 1
+      maxLength: 4096
+      description: Current password of the authenticated account. Send only in the request body.
+
+    ConfirmAccountPassword:
+      type: object
+      required: [current_password]
+      properties:
+        current_password: { $ref: "#/components/schemas/CurrentAccountPassword" }
+
     VaultWrite:
       type: object
       description: "Vault provisioning/rotation body — only wrapped key material + KDF params (never the plaintext vault key)."
@@ -1730,8 +1744,9 @@ components:
         `modules` (without modules_marker=set) resets to null = ALL modules enabled. A
         client MUST send the user's COMPLETE current state on every update, or it will
         silently widen quotas/modules and drop group memberships.
-      required: [name, email, role]
+      required: [name, email, role, current_password]
       properties:
+        current_password: { $ref: "#/components/schemas/CurrentAccountPassword" }
         name: { type: string, maxLength: 255 }
         email: { type: string, format: email, maxLength: 255 }
         role: { type: string, enum: [admin, user] }
@@ -2007,15 +2022,17 @@ paths:
       description: >
         Returns the authenticated user's profile, aggregate storage usage (files +
         gallery bytes), and a `wipe` flag that signals the owner has requested a
-        remote wipe of this token. No throttle beyond the default API rate.
+        remote wipe of this token. A device pending wipe receives only the wipe flag.
+        The same token may acknowledge via heartbeat or revoke itself. All other
+        authenticated routes return 401 during the grace period.
       responses:
         "200":
-          description: User payload.
+          description: User payload, or a wipe-only notice when a wipe is pending.
           content:
             application/json:
               schema:
                 type: object
-                required: [user, usage, wipe]
+                required: [wipe]
                 properties:
                   user:
                     $ref: "#/components/schemas/MeUser"
@@ -2156,7 +2173,8 @@ paths:
         send a fresh wrap of the SAME (unchanged) vault key. Never send an empty/blank
         string expecting deletion.
 
-        Send the required expected_version from GET /vault. A stale version
+        Confirm using current_password, the account password distinct from the
+        vault passphrase. Send the required expected_version from GET /vault. A stale version
         returns 409. Fetch the latest vault before attempting another change.
         Throttle 10/min.
       requestBody:
@@ -2167,8 +2185,9 @@ paths:
               allOf:
                 - $ref: "#/components/schemas/VaultWrite"
                 - type: object
-                  required: [expected_version]
+                  required: [expected_version, current_password]
                   properties:
+                    current_password: { $ref: "#/components/schemas/CurrentAccountPassword" }
                     expected_version: { type: integer, minimum: 0, description: "Optimistic-concurrency guard (from GET /vault)." }
       responses:
         "200": { description: "Rotated.", content: { application/json: { schema: { type: object, required: [configured, version], properties: { configured: { type: boolean }, version: { type: integer } } } } } }
@@ -2627,6 +2646,8 @@ paths:
         requested blobs; only owned+present ids are emitted, others silently skipped.
         Wire format per blob in request order: `[u32le idLen][id utf8][u32le dataLen][ciphertext]`.
         Max 512 ids. Throttle: 600 req/min. Never returns plaintext.
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -2784,6 +2805,21 @@ paths:
           description: Rate limit exceeded.
 
   /files/shares/{token}:
+    get:
+      tags: [Files]
+      operationId: filesSharesVersion
+      summary: Read the current revision of an owned share
+      description: Returns a revision for an older saved link with no local version.
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Current revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VersionResponse" }
+        "404": { description: Share not found or not owned by caller. }
+
     put:
       tags: [Files]
       operationId: filesSharesUpdate
@@ -2804,7 +2840,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [sealed_manifest, blob_refs]
+              required: [sealed_manifest, blob_refs, expected_version]
               properties:
                 sealed_manifest:
                   type: string
@@ -2827,11 +2863,8 @@ paths:
                   description: If true, removes the current password protection.
                 expected_version:
                   type: integer
-                  description: >
-                    Optional optimistic-concurrency guard (see the create/update
-                    response version). On mismatch the update is rejected (409)
-                    instead of clobbering a concurrent edit. Omit for the legacy
-                    blind (version-bumping) behaviour.
+                  minimum: 0
+                  description: Required revision used to prepare the update. A different revision returns 409.
       responses:
         "200":
           description: Share updated.
@@ -3579,6 +3612,8 @@ paths:
         silently skipped — 404-hiding). Wire format, per returned blob in request
         order: `[u32le idLen][id utf8][u32le dataLen][ciphertext]`. Max 512 ids.
         Throttle: 600 req/min. Never returns plaintext.
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -3645,8 +3680,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [blobs]
+              required: [blobs, version]
               properties:
+                version:
+                  type: integer
+                  minimum: 0
+                  description: Committed gallery index version. A stale version returns 409.
                 allow_empty:
                   type: boolean
                   description: >
@@ -4467,8 +4506,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [user_id, role, wrapped_vault_key]
+              required: [user_id, role, wrapped_vault_key, expected_version]
               properties:
+                expected_version:
+                  type: integer
+                  minimum: 0
+                  description: Manifest version corresponding to the wrapped key.
                 user_id:
                   type: integer
                   description: ID of the user to invite.
@@ -4495,6 +4538,8 @@ paths:
                 $ref: "#/components/schemas/OkResponse"
         "404":
           description: Vault not found or caller is not a manager.
+        "409":
+          description: Vault changed before the invitation could be stored. Reload the current key and retry.
         "422":
           description: Validation error.
 
@@ -4628,7 +4673,7 @@ paths:
       summary: Re-key the vault (rotate VK_vault after member removal)
       description: >
         Atomically replaces the sealed manifest, bumps the version, and re-wraps
-        VK_vault for all remaining active members in a single DB transaction with
+        VK_vault for all remaining active and invited members in a single DB transaction with
         optimistic concurrency. This is the cryptographic revocation step that must
         follow member removal. On version conflict the server returns 409 so the
         client can re-read the current state and retry. Throttle: 30 req/min.
@@ -4664,17 +4709,10 @@ paths:
                 members:
                   type: array
                   description: >
-                    Updated wrapped_vault_key for each REMAINING active member
-                    (the removed member must NOT appear here), each hybrid-wrapped
-                    (X25519+ML-KEM-768 suite envelope) to their identity keys.
-                    COMPLETENESS IS THE CLIENT'S RESPONSIBILITY AND IS NOT ENFORCED:
-                    the client MUST include EVERY remaining active member (all active
-                    members except remove_member_id). Any member omitted here keeps
-                    their OLD wrapped_vault_key referencing the pre-rotation vault key
-                    while the manifest is re-sealed under the new key — a PERMANENT,
-                    silent lockout for that member (the server still returns 200). Load
-                    the full member list (GET /vaults/{vault}/members, all pages) before
-                    rotating.
+                    Unique wrapped_vault_key entries for all remaining active and pending
+                    members, excluding the member being removed. Members can change
+                    since the last fetch, so reload the member list and current sealed
+                    manifest on a conflict.
                   items:
                     type: object
                     required: [user_id, wrapped_vault_key]
@@ -4695,7 +4733,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/VersionResponse"
         "409":
-          description: Version conflict; re-read current state and retry.
+          description: Store version or member set changed; re-read the current manifest and member list.
           content:
             application/json:
               schema:
@@ -5014,6 +5052,21 @@ paths:
           description: Rate limit exceeded.
 
   /gallery/shares/{token}:
+    get:
+      tags: [Gallery]
+      operationId: gallerySharesVersion
+      summary: Read the current revision of an owned share
+      description: Returns a revision for an older saved link with no local version.
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Current revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VersionResponse" }
+        "404": { description: Share not found or not owned by caller. }
+
     put:
       tags: [Gallery]
       operationId: gallerySharesUpdate
@@ -5034,7 +5087,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [sealed_manifest, blob_refs]
+              required: [sealed_manifest, blob_refs, expected_version]
               properties:
                 sealed_manifest:
                   type: string
@@ -5057,12 +5110,8 @@ paths:
                   description: If true, removes the current password protection.
                 expected_version:
                   type: integer
-                  description: >
-                    Optional optimistic-concurrency guard: the version the client
-                    based this edit on (from the create/update response). If it does
-                    not match the server's current version the update is rejected
-                    (409) instead of clobbering a concurrent edit. Omit for the
-                    legacy blind (version-bumping) behaviour.
+                  minimum: 0
+                  description: Required revision used to prepare the update. A different revision returns 409.
       responses:
         "200":
           description: Share updated.
@@ -5147,15 +5196,17 @@ paths:
         Permanently purges the account and all owned data (crypto-shred: vault key
         is discarded, all blobs deleted, all records deleted). The presented bearer
         token is revoked after deletion. Requires the user's email as a confirmation
-        string to prevent accidental deletion. No per-route throttle.
+        string to prevent accidental deletion, plus the current account password.
+        Throttle 10 requests/minute.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [confirmation]
+              required: [confirmation, current_password]
               properties:
+                current_password: { $ref: "#/components/schemas/CurrentAccountPassword" }
                 confirmation:
                   type: string
                   description: >
@@ -5174,7 +5225,7 @@ paths:
                     type: boolean
                     example: true
         "422":
-          description: Confirmation string does not match the user's email.
+          description: Missing or incorrect password or confirmation email.
         "401":
           description: Unauthenticated.
 
@@ -5467,6 +5518,8 @@ paths:
       tags: [Store]
       operationId: contactsRawBatch
       summary: Batch-download contacts shard blobs (framed)
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -5665,6 +5718,8 @@ paths:
       tags: [Store]
       operationId: notesRawBatch
       summary: Batch-download notes shard blobs (framed)
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -5849,6 +5904,8 @@ paths:
       tags: [Store]
       operationId: invoicesRawBatch
       summary: Batch-download invoices shard blobs (framed)
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -6249,6 +6306,8 @@ paths:
       tags: [Store]
       operationId: passwordsRawBatch
       summary: Batch-download passwords shard blobs (framed)
+        Batch returns complete frames only, up to 8 MiB per object and 32 MiB total.
+        Fetch omitted owned blobs using the individual raw endpoint.
       requestBody:
         required: true
         content:
@@ -6393,17 +6452,21 @@ paths:
       operationId: twoFactorEnable
       summary: Enable TOTP (generate secret + recovery codes)
       description: "Generates a new TOTP secret + recovery codes (stored encrypted). NOT yet active — call /confirm with a live code. Idempotent. Throttle 10/min."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConfirmAccountPassword" } } } }
       responses:
+        "422": { description: Missing or incorrect current account password. }
         "200": { description: "Secret generated.", content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean, enum: [true] } } } } } }
         "401": { description: Unauthenticated. }
         "429": { description: Rate limit exceeded. }
   /user/two-factor/qr:
-    get:
+    post:
       tags: [TwoFactor]
       operationId: twoFactorQr
       summary: Get the TOTP QR + secret + otpauth URI
-      description: "For the window between enable and confirm. 404 if 2FA not enabled. Throttle 30/min."
+      description: "For the window between enable and confirm. 404 before enrollment or after confirmation. Throttle 30/min."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConfirmAccountPassword" } } } }
       responses:
+        "422": { description: Missing or incorrect current account password. }
         "200": { description: "QR data.", content: { application/json: { schema: { type: object, required: [svg, secret, uri], properties: { svg: { type: string }, secret: { type: string }, uri: { type: string } } } } } }
         "401": { description: Unauthenticated. }
         "404": { description: 2FA not enabled. }
@@ -6413,19 +6476,21 @@ paths:
       operationId: twoFactorConfirm
       summary: Confirm 2FA with a live TOTP code
       description: "Validates the code and activates 2FA (sets two_factor_confirmed_at). 422 on wrong/expired code. Throttle 10/min."
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code, current_password], properties: { current_password: { $ref: "#/components/schemas/CurrentAccountPassword" }, code: { type: string } } } } } }
       responses:
         "200": { description: "Confirmed.", content: { application/json: { schema: { type: object, properties: { confirmed: { type: boolean, enum: [true] } } } } } }
         "401": { description: Unauthenticated. }
         "422": { description: Invalid/expired code. }
         "429": { description: Rate limit exceeded. }
   /user/two-factor/recovery-codes:
-    get:
+    post:
       tags: [TwoFactor]
       operationId: twoFactorRecoveryCodes
       summary: List recovery codes
       description: "Only after 2FA is confirmed (else 404). Throttle 30/min."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConfirmAccountPassword" } } } }
       responses:
+        "422": { description: Missing or incorrect current account password. }
         "200": { description: "Codes.", content: { application/json: { schema: { type: object, required: [recovery_codes], properties: { recovery_codes: { type: array, items: { type: string } } } } } } }
         "401": { description: Unauthenticated. }
         "404": { description: 2FA not active. }
@@ -6435,7 +6500,9 @@ paths:
       operationId: twoFactorRegenerateRecoveryCodes
       summary: Regenerate recovery codes
       description: "Invalidates the old set and returns a fresh one. Throttle 10/min."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConfirmAccountPassword" } } } }
       responses:
+        "422": { description: Missing or incorrect current account password. }
         "200": { description: "New codes.", content: { application/json: { schema: { type: object, required: [recovery_codes], properties: { recovery_codes: { type: array, items: { type: string } } } } } } }
         "401": { description: Unauthenticated. }
         "429": { description: Rate limit exceeded. }
@@ -6445,7 +6512,9 @@ paths:
       operationId: twoFactorDisable
       summary: Disable 2FA
       description: "Clears the TOTP secret, recovery codes, and confirmed flag. Idempotent. Throttle 10/min."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConfirmAccountPassword" } } } }
       responses:
+        "422": { description: Missing or incorrect current account password. }
         "200": { description: "Disabled.", content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean, enum: [false] } } } } } }
         "401": { description: Unauthenticated. }
   /user/password:
@@ -6518,6 +6587,7 @@ paths:
       operationId: usersDestroy
       summary: Delete a user (admin, GDPR crypto-shred)
       description: "Purges the user + all owned data. Cannot delete self or the last admin. Throttle 10/min."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConfirmAccountPassword" } } } }
       responses:
         "204": { description: Deleted. }
         "403": { description: Not an admin. }
@@ -6529,6 +6599,7 @@ paths:
       operationId: usersResetPassword
       summary: Send a password-reset mail (admin)
       description: "422 when SMTP is not configured (use invite-link instead). Throttle 10/min."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConfirmAccountPassword" } } } }
       responses:
         "200": { description: "Sent.", content: { application/json: { schema: { type: object, properties: { message: { type: string } } } } } }
         "403": { description: Not an admin. }
@@ -6540,6 +6611,7 @@ paths:
       operationId: usersResetTwoFactor
       summary: Clear a user's 2FA (admin recovery)
       description: "Nulls the TOTP secret/codes/confirmed flag. Throttle 10/min."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConfirmAccountPassword" } } } }
       responses:
         "200": { description: "Cleared.", content: { application/json: { schema: { type: object, properties: { message: { type: string } } } } } }
         "403": { description: Not an admin. }
@@ -6550,7 +6622,7 @@ paths:
       operationId: usersInviteLink
       summary: Generate a one-time login/password-set link (admin)
       description: "Single-use, time-limited link; the plaintext token appears only in `url` (never stored/logged — only its SHA-256). Optionally emails it. Throttle 20/min."
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ttl_hours], properties: { ttl_hours: { type: integer, enum: [1, 24, 168, 720] }, send: { type: boolean, default: false } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ttl_hours, current_password], properties: { current_password: { $ref: "#/components/schemas/CurrentAccountPassword" }, purpose: { type: string, enum: [invite, reset] }, ttl_hours: { type: integer, enum: [1, 24, 168, 720] }, send: { type: boolean, default: false } } } } } }
       responses:
         "200": { description: "Link.", content: { application/json: { schema: { type: object, required: [url, sent], properties: { url: { type: string, format: uri }, expires_at: { type: string, format: date-time, nullable: true }, sent: { type: boolean } } } } } }
         "403": { description: Not an admin. }
@@ -6775,14 +6847,14 @@ paths:
       tags: [PublicShare]
       operationId: publicShareBlob
       summary: Stream a sealed share blob (no auth)
-      description: "Raw ciphertext (client decrypts with the per-blob key from the manifest). Requires allow_download."
+      description: "Raw ciphertext for owner-allowed references. In preview-only albums the manifest and allowlist exclude original references and include previews."
       security: []
       parameters:
         - { name: token, in: path, required: true, schema: { type: string } }
         - { name: ref, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         "200": { description: "Sealed bytes.", content: { application/octet-stream: { schema: { type: string, format: binary } } } }
-        "403": { description: Download disabled or legacy gate. }
+        "403": { description: Original downloads are disabled for this file share, or the link uses a legacy password gate. }
         "404": { description: Not found / expired / ref not in share. }
 
   /store/{module}/history:

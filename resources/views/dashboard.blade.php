@@ -1,5 +1,5 @@
 <x-layouts.app :title="__('messages.nav.dashboard')">
-<div x-data="dashboard({ rawBase: '{{ url('/gallery/raw') }}' }, {})">
+<div x-data="dashboard({ modules: $binding[0], rawBase: $binding[1] }, {})" data-alpine-values="{{ json_encode([auth()->user()->allowedModules(), url('/gallery/raw')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Zero-knowledge gate --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -18,8 +18,15 @@
                 </p>
             </div>
 
+            @foreach (['todos', 'contacts', 'health', 'bookmarks', 'files', 'notes', 'passwords', 'invoices'] as $module)
+                <div role="alert" x-cloak x-show="failed[$binding[0]]" class="mb-3 flex items-center gap-3 text-sm text-amber-800 dark:text-amber-300" data-alpine-values="{{ json_encode([$module], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
+                    {{ __('messages.nav.'.$module) }} · {{ __('gallery.load_failed') }}
+                    <button class="underline" type="button" @click="loadWidget($binding[0])" data-alpine-values="{{ json_encode([$module], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">{{ __('common.retry') }}</button>
+                </div>
+            @endforeach
+
             {{-- Running-fast banner (always shown while a fast is active) --}}
-            <template x-if="activeFast">
+            <template x-if="enabled('health') && !failed.health && activeFast">
               <a href="/health"
                  class="mb-4 flex items-center gap-3 rounded-2xl border border-accent/30 bg-accent/5 px-4 py-3 transition hover:bg-accent/10">
                   <span class="ll-chip flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style="background:#e2915a">
@@ -50,7 +57,7 @@
             <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
 
                 {{-- ── Todos widget ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('todos') && !failed.todos" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.todos_title') }}
@@ -70,6 +77,8 @@
                             <p class="text-sm text-gray-400 dark:text-gray-500">
                                 {{ __('dashboard.todos_empty') }}
                             </p>
+                            <a class="mt-2 text-sm text-accent underline" href="{{ route('todos.index') }}#new"
+                               @click="sessionStorage.setItem('new-todos', '1')">{{ __('todos.new_task') }}</a>
                         </div>
                     </template>
 
@@ -90,8 +99,8 @@
                                                 ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
                                                 : 'bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400'"
                                             x-text="t.due < new Date().toISOString().slice(0,10)
-                                                ? @js(__('dashboard.due_overdue'))
-                                                : t.due.slice(5).replace('-','/')"></span>
+                                                ? $binding[0]
+                                                : t.due.slice(5).replace('-','/')" data-alpine-values="{{ json_encode([__('dashboard.due_overdue')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                     </template>
                                 </li>
                             </template>
@@ -107,69 +116,69 @@
                         </h2>
                     </div>
                     <ul class="!p-0 -mx-4 divide-y divide-black/[0.06] dark:divide-white/10">
-                        <li>
+                        <li x-show="enabled('notes')">
                             <a href="{{ route('notes.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#3fae9f">
                                     <x-icon name="pencil" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.notes_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.notes"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.notes ? '—' : counts.notes"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
-                        <li>
+                        <li x-show="enabled('passwords')">
                             <a href="{{ route('passwords.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#7066f5">
                                     <x-icon name="key" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.passwords_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.passwords"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.passwords ? '—' : counts.passwords"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
-                        <li>
+                        <li x-show="enabled('contacts')">
                             <a href="{{ route('contacts.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#3b9fd6">
                                     <x-icon name="contacts" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.contacts_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.contacts"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.contacts ? '—' : counts.contacts"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
-                        <li>
+                        <li x-show="enabled('bookmarks')">
                             <a href="{{ route('bookmarks.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#d9a441">
                                     <x-icon name="bookmark" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.bookmarks_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.bookmarks"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.bookmarks ? '—' : counts.bookmarks"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
-                        <li>
+                        <li x-show="enabled('finance')">
                             <a href="{{ route('finance.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#e2915a">
                                     <x-icon name="document-text" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.invoices_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.invoices"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.invoices ? '—' : counts.invoices"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
-                        <li>
+                        <li x-show="enabled('files')">
                             <a href="{{ route('files.index') }}"
                                 class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
                                 <span class="ll-chip h-8 w-8 rounded-lg" style="--chip:#6b7280">
                                     <x-icon name="files" class="h-4 w-4" />
                                 </span>
                                 <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ __('dashboard.files_module') }}</span>
-                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="counts.files"></span>
+                                <span class="text-sm font-semibold text-gray-500 dark:text-gray-400" x-text="failed.files ? '—' : counts.files"></span>
                                 <x-icon name="chevron-right" class="h-4 w-4 text-gray-400" />
                             </a>
                         </li>
@@ -177,7 +186,7 @@
                 </div>
 
                 {{-- ── Recent notes ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('notes') && !failed.notes" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.notes_title') }}
@@ -197,6 +206,8 @@
                             <p class="text-sm text-gray-400 dark:text-gray-500">
                                 {{ __('dashboard.notes_empty') }}
                             </p>
+                            <a class="mt-2 text-sm text-accent underline" href="{{ route('notes.index') }}#new"
+                               @click="sessionStorage.setItem('new-notes', '1')">{{ __('notes.new_note') }}</a>
                         </div>
                     </template>
 
@@ -204,10 +215,10 @@
                         <ul class="divide-y divide-black/[0.06] dark:divide-white/10 -mx-4 px-0">
                             <template x-for="n in recentNotes" :key="n.id">
                                 <li>
-                                    <a :href="'{{ route('notes.index') }}#note=' + encodeURIComponent(n.id)"
-                                        class="flex flex-col gap-0.5 px-4 py-2.5 hover:bg-accent/5 transition-colors">
+                                    <a :href="'' + $binding[0] + '#note=' + encodeURIComponent(n.id)"
+                                        class="flex flex-col gap-0.5 px-4 py-2.5 hover:bg-accent/5 transition-colors" data-alpine-values="{{ json_encode([route('notes.index')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                                         <span class="text-sm font-medium text-gray-800 dark:text-gray-200 truncate"
-                                            x-text="n.title || @js(__('notes.untitled'))"></span>
+                                            x-text="n.title || $binding[0]" data-alpine-values="{{ json_encode([__('notes.untitled')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                         <span class="text-xs text-gray-400 dark:text-gray-500"
                                             x-text="n.updated ? n.updated.slice(0,10) : ''"></span>
                                     </a>
@@ -218,7 +229,7 @@
                 </div>
 
                 {{-- ── Birthdays & anniversaries widget ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('contacts') && !failed.contacts" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.birthdays_title') }}
@@ -245,8 +256,8 @@
                         <ul class="divide-y divide-black/[0.06] dark:divide-white/10 -mx-4 px-0">
                             <template x-for="b in birthdays" :key="b.id + b.kind">
                                 <li>
-                                    <a href="{{ route('contacts.index') }}"
-                                        class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors">
+                                    <a :href="'' + $binding[0] + '#c=' + encodeURIComponent(b.id)"
+                                        class="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/5 transition-colors" data-alpine-values="{{ json_encode([route('contacts.index')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                                         <span class="ll-chip h-8 w-8 shrink-0 rounded-lg"
                                             :style="'--chip:' + (b.kind === 'anniversary' ? '#9e70fa' : '#d16ba5')">
                                             <template x-if="b.kind === 'birthday'">
@@ -261,11 +272,11 @@
                                         <span class="shrink-0 text-right">
                                             <span class="block text-xs text-gray-500 dark:text-gray-400"
                                                 x-text="b.in === 0
-                                                    ? @js(__('dashboard.today'))
-                                                    : @js(__('dashboard.in_days')).replace(':n', b.in)"></span>
+                                                    ? $binding[0]
+                                                    : $binding[1].replace(':n', b.in)" data-alpine-values="{{ json_encode([__('dashboard.today'), __('dashboard.in_days')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                             <template x-if="b.turning !== null && b.kind === 'birthday'">
                                                 <span class="block text-xs text-accent"
-                                                    x-text="@js(__('dashboard.turning')).replace(':n', b.turning)"></span>
+                                                    x-text="$binding[0].replace(':n', b.turning)" data-alpine-values="{{ json_encode([__('dashboard.turning')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                             </template>
                                         </span>
                                     </a>
@@ -276,7 +287,7 @@
                 </div>
 
                 {{-- ── Health widget ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('health') && !failed.health" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.health_title') }}
@@ -376,12 +387,12 @@
                                 <template x-for="group in onThisDay" :key="group.yearsAgo">
                                     <div>
                                         <p class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-2"
-                                            x-text="@js(__('dashboard.on_this_day_years_ago')).replace(':count', group.yearsAgo)"></p>
+                                            x-text="$binding[0].replace(':count', group.yearsAgo)" data-alpine-values="{{ json_encode([__('dashboard.on_this_day_years_ago')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></p>
                                         <div class="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
                                             <template x-for="photo in group.photos.slice(0, 12)" :key="photo.id">
-                                                <a :href="'{{ route('gallery.index') }}#photo=' + encodeURIComponent(photo.id)"
+                                                <a :href="'' + $binding[0] + '#photo=' + encodeURIComponent(photo.id)"
                                                     class="shrink-0 block rounded-xl overflow-hidden bg-gray-100 dark:bg-white/5"
-                                                    style="width:72px;height:72px">
+                                                    style="width:72px;height:72px" data-alpine-values="{{ json_encode([route('gallery.index')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
                                                     <img
                                                         x-init="thumbUrl(photo).then(u => { if (u) $el.src = u; })"
                                                         :alt="''"
@@ -398,7 +409,7 @@
                 </template>
 
                 {{-- ── Storage widget ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('files') || enabled('gallery')" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.storage_title') }}
@@ -407,7 +418,7 @@
 
                     <div class="space-y-4">
                         {{-- Files storage --}}
-                        <div>
+                        <div x-show="enabled('files')">
                             <div class="flex items-center justify-between mb-1.5">
                                 <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
                                     {{ __('dashboard.storage_files') }}
@@ -417,13 +428,13 @@
                                         <span>—</span>
                                     </template>
                                     <template x-if="usage.files !== null && usage.files.quota > 0">
-                                        <span x-text="@js(__('dashboard.storage_of'))
+                                        <span x-text="$binding[0]
                                             .replace(':used', _fmtBytes(usage.files.used))
-                                            .replace(':quota', _fmtBytes(usage.files.quota))"></span>
+                                            .replace(':quota', _fmtBytes(usage.files.quota))" data-alpine-values="{{ json_encode([__('dashboard.storage_of')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                     </template>
                                     <template x-if="usage.files !== null && !(usage.files.quota > 0)">
-                                        <span x-text="@js(__('dashboard.storage_used'))
-                                            .replace(':used', _fmtBytes(usage.files.used))"></span>
+                                        <span x-text="$binding[0]
+                                            .replace(':used', _fmtBytes(usage.files.used))" data-alpine-values="{{ json_encode([__('dashboard.storage_used')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                     </template>
                                 </span>
                             </div>
@@ -436,7 +447,7 @@
                         </div>
 
                         {{-- Gallery storage --}}
-                        <div>
+                        <div x-show="enabled('gallery')">
                             <div class="flex items-center justify-between mb-1.5">
                                 <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
                                     {{ __('dashboard.storage_gallery') }}
@@ -446,13 +457,13 @@
                                         <span>—</span>
                                     </template>
                                     <template x-if="usage.gallery !== null && usage.gallery.quota > 0">
-                                        <span x-text="@js(__('dashboard.storage_of'))
+                                        <span x-text="$binding[0]
                                             .replace(':used', _fmtBytes(usage.gallery.used))
-                                            .replace(':quota', _fmtBytes(usage.gallery.quota))"></span>
+                                            .replace(':quota', _fmtBytes(usage.gallery.quota))" data-alpine-values="{{ json_encode([__('dashboard.storage_of')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                     </template>
                                     <template x-if="usage.gallery !== null && !(usage.gallery.quota > 0)">
-                                        <span x-text="@js(__('dashboard.storage_used'))
-                                            .replace(':used', _fmtBytes(usage.gallery.used))"></span>
+                                        <span x-text="$binding[0]
+                                            .replace(':used', _fmtBytes(usage.gallery.used))" data-alpine-values="{{ json_encode([__('dashboard.storage_used')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                     </template>
                                 </span>
                             </div>
@@ -467,7 +478,7 @@
                 </div>
 
                 {{-- ── Password Health widget ── --}}
-                <div class="ll-card flex flex-col">
+                <div x-show="enabled('passwords') && !failed.passwords" class="ll-card flex flex-col">
                     <div class="flex items-center justify-between mb-3">
                         <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
                             {{ __('dashboard.pw_health_title') }}
@@ -498,7 +509,7 @@
                                         <x-icon name="arrow-path" class="h-4 w-4" />
                                     </span>
                                     <span class="flex-1 text-sm text-gray-800 dark:text-gray-200"
-                                        x-text="@js(__('dashboard.pw_health_reused')).replace(':n', pwHealth.reused)"></span>
+                                        x-text="$binding[0].replace(':n', pwHealth.reused)" data-alpine-values="{{ json_encode([__('dashboard.pw_health_reused')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                 </li>
                             </template>
                             <template x-if="pwHealth.cards > 0">
@@ -507,7 +518,7 @@
                                         <x-icon name="credit-card" class="h-4 w-4" />
                                     </span>
                                     <span class="flex-1 text-sm text-gray-800 dark:text-gray-200"
-                                        x-text="@js(__('dashboard.pw_health_expiring_cards')).replace(':n', pwHealth.cards)"></span>
+                                        x-text="$binding[0].replace(':n', pwHealth.cards)" data-alpine-values="{{ json_encode([__('dashboard.pw_health_expiring_cards')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                 </li>
                             </template>
                             <template x-if="pwHealth.no2fa > 0">
@@ -516,7 +527,7 @@
                                         <x-icon name="shield-exclamation" class="h-4 w-4" />
                                     </span>
                                     <span class="flex-1 text-sm text-gray-800 dark:text-gray-200"
-                                        x-text="@js(__('dashboard.pw_health_no_twofa')).replace(':n', pwHealth.no2fa)"></span>
+                                        x-text="$binding[0].replace(':n', pwHealth.no2fa)" data-alpine-values="{{ json_encode([__('dashboard.pw_health_no_twofa')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                                 </li>
                             </template>
                         </ul>

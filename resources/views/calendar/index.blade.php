@@ -1,41 +1,58 @@
 <x-layouts.app :title="__('calendar.title')">
-  <div class="mx-auto max-w-[1700px]" x-data="calendar({
-        default_calendar: @js(__('calendar.default_calendar')),
-        rrule: {
-            every: @js(__('calendar.every')),
-            freq: {
-                daily: @js(__('calendar.freq_daily')), weekly: @js(__('calendar.freq_weekly')),
-                monthly: @js(__('calendar.freq_monthly')), yearly: @js(__('calendar.freq_yearly')),
-            },
-        },
-        reminder: {
-            at_time: @js(__('calendar.rem_at_time')), minutes: @js(__('calendar.rem_minutes')),
-            hours: @js(__('calendar.rem_hours')), days: @js(__('calendar.rem_days')),
-        },
-        untitled: @js(__('calendar.untitled')),
-        import_done: @js(__('calendar.import_done')),
-        feed: { birthday: @js(__('calendar.feed_birthday')), anniversary: @js(__('calendar.feed_anniversary')) },
-        remindersUrl: '{{ route('calendar.reminders') }}',
-        schoolLabel: @js(__('calendar.school_label')),
-        icsError: @js(__('calendar.ics_error')),
-        contactsUrl: '{{ route('contacts.index') }}',
-        kind: { birthday: @js(__('calendar.kind_birthday')), anniversary: @js(__('calendar.kind_anniversary')) },
-        turns: @js(__('calendar.bday_turns')),
-        annivYears: @js(__('calendar.anniv_years')),
-        save: @js(__('common.save')),
-        share_new_name: @js(__('calendar.share_new_name')),
-        share_delete_confirm: @js(__('calendar.share_delete_confirm')),
-        share_remove_confirm: @js(__('calendar.share_remove_confirm')),
-        share_failed: @js(__('calendar.share_failed')),
-        share_sent: @js(__('calendar.share_sent')),
-        share_conflict: @js(__('calendar.share_conflict')),
-        share_removed: @js(__('calendar.share_removed')),
-        share_already: @js(__('calendar.share_already')),
-        share_no_recipient: @js(__('calendar.share_no_recipient')),
-        share_fp_changed: @js(__('calendar.share_fp_changed')),
-        share_invite_invalid: @js(__('calendar.share_invite_invalid')),
-        share_readonly: @js(__('calendar.share_readonly')),
-     })">
+  @php
+      $viewBindings = [
+          [
+              'default_calendar' => __('calendar.default_calendar'),
+              'rrule' => [
+                  'every' => __('calendar.every'),
+                  'freq' => [
+                      'daily' => __('calendar.freq_daily'),
+                      'weekly' => __('calendar.freq_weekly'),
+                      'monthly' => __('calendar.freq_monthly'),
+                      'yearly' => __('calendar.freq_yearly'),
+                  ],
+              ],
+              'reminder' => [
+                  'at_time' => __('calendar.rem_at_time'),
+                  'minutes' => __('calendar.rem_minutes'),
+                  'hours' => __('calendar.rem_hours'),
+                  'days' => __('calendar.rem_days'),
+              ],
+              'untitled' => __('calendar.untitled'),
+              'updateEvents' => __('calendar.update_events'),
+              'importSummary' => __('calendar.import_summary'),
+              'feed' => [
+                  'birthday' => __('calendar.feed_birthday'),
+                  'anniversary' => __('calendar.feed_anniversary'),
+              ],
+              'remindersUrl' => route('calendar.reminders'),
+              'schoolLabel' => __('calendar.school_label'),
+              'ambiguousEvents' => __('calendar.ambiguous_events'),
+              'icsError' => __('calendar.ics_error'),
+              'contactsUrl' => route('contacts.index'),
+              'kind' => [
+                  'birthday' => __('calendar.kind_birthday'),
+                  'anniversary' => __('calendar.kind_anniversary'),
+              ],
+              'turns' => __('calendar.bday_turns'),
+              'annivYears' => __('calendar.anniv_years'),
+              'save' => __('common.save'),
+              'share_new_name' => __('calendar.share_new_name'),
+              'share_delete_confirm' => __('calendar.share_delete_confirm'),
+              'share_remove_confirm' => __('calendar.share_remove_confirm'),
+              'share_failed' => __('calendar.share_failed'),
+              'share_sent' => __('calendar.share_sent'),
+              'share_conflict' => __('calendar.share_conflict'),
+              'share_removed' => __('calendar.share_removed'),
+              'share_already' => __('calendar.share_already'),
+              'share_no_recipient' => __('calendar.share_no_recipient'),
+              'share_fp_changed' => __('calendar.share_fp_changed'),
+              'share_invite_invalid' => __('calendar.share_invite_invalid'),
+              'share_readonly' => __('calendar.share_readonly'),
+          ],
+      ];
+  @endphp
+  <div class="mx-auto max-w-[1700px]" data-ll-feature="calendar" data-load-error="{{ __('common.page_feature_failed') }}" x-data="calendar($binding[0])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
 
     {{-- Zero-knowledge gate: calendar data decrypts with the vault key. --}}
     @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
@@ -69,14 +86,22 @@
             <button type="button" @click="switchView('day')" class="rounded-lg px-3 py-1 text-sm font-medium transition" :class="view === 'day' ? 'bg-white dark:bg-[#2c2c2e] text-accent shadow-sm' : 'text-gray-500 hover:text-accent'">{{ __('calendar.view_day') }}</button>
           </div>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="text-sm">{{ __('calendar.transfer') }}
+            <select class="max-w-40 rounded-lg bg-transparent text-sm" x-model="transferCal">
+              <template x-for="cal in calendars" :key="cal.id"><option :value="cal.id" x-text="cal.name"></option></template>
+            </select>
+          </label>
           <input type="file" x-ref="icsInput" accept=".ics,text/calendar" class="hidden" @change="importIcs($event.target.files); $event.target.value = ''">
           <x-button variant="secondary" size="sm" icon="arrow-down-tray" @click="$refs.icsInput.click()">{{ __('calendar.import') }}</x-button>
-          <x-button variant="secondary" size="sm" icon="arrow-up-tray" @click="exportIcs()">{{ __('calendar.export') }}</x-button>
+          <x-button variant="secondary" size="sm" icon="arrow-up-tray" @click="exportIcs(transferCal || _defaultCalendarId())">{{ __('calendar.export') }}</x-button>
+          <x-button variant="secondary" size="sm" x-show="calendars.length > 1" @click="exportIcs()">{{ __('calendar.export_all') }}</x-button>
           <x-button variant="secondary" size="sm" icon="cog-6-tooth" @click="openCalMgr()">{{ __('calendar.calendars') }}</x-button>
           <x-button variant="primary" size="sm" icon="plus" @click="openNew()">{{ __('calendar.add_event') }}</x-button>
         </div>
       </div>
+
+      <p class="mb-3 text-xs text-gray-500">{{ __('calendar.transfer_hint') }}</p>
 
       {{-- Month grid --}}
       <div x-show="view === 'month'" class="ll-card !p-0 overflow-hidden">
@@ -104,7 +129,7 @@
                     <div class="flex items-center gap-1 truncate rounded px-1 py-0.5 text-[11px] text-white"
                          :style="{ background: calColor(ev.calendarId) }" :title="ev.title">
                       <span x-show="!ev.allDay" class="tabular-nums opacity-90" x-text="timeLabel(ev)"></span>
-                      <span class="truncate" x-text="ev.title || '{{ __('calendar.untitled') }}'"></span>
+                      <span class="truncate" x-text="ev.title || $binding[0]" data-alpine-values="{{ json_encode([__('calendar.untitled')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                     </div>
                   </template>
                   <div x-show="dayEvents(cell.iso).length > 3" class="px-1 text-[10px] text-gray-500"
@@ -117,7 +142,9 @@
       </div>
 
       {{-- Week / day time grid --}}
-      <div x-show="view !== 'month'" x-cloak class="ll-card !p-0 overflow-hidden">
+      <div x-data="{ schedule: { byDay: {}, hours: [], lo: 0 } }"
+           x-effect="schedule = view === 'month' ? { byDay: {}, hours: [], lo: 0 } : gridSchedule()"
+           x-show="view !== 'month'" x-cloak class="ll-card !p-0 overflow-hidden">
         {{-- Column headers --}}
         <div class="grid border-b border-black/[0.06] dark:border-white/10" :style="gridColsStyle">
           <div></div>
@@ -133,8 +160,8 @@
           <div class="py-1 pr-2 text-right text-[10px] text-gray-400">{{ __('calendar.all_day') }}</div>
           <template x-for="iso in gridDays" :key="'ad'+iso">
             <div class="min-h-[28px] space-y-0.5 border-l border-black/[0.06] dark:border-white/10 p-0.5">
-              <template x-for="ev in allDayEventsForDay(iso)" :key="'ade'+ev.id+iso">
-                <button type="button" @click="openEvent(ev)" class="block w-full truncate rounded px-1 text-left text-[11px] text-white" :style="{ background: calColor(ev.calendarId) }" x-text="ev.title || '{{ __('calendar.untitled') }}'"></button>
+              <template x-for="ev in schedule.byDay[iso]?.allDay || []" :key="'ade'+ev.id+iso">
+                <button type="button" @click="openEvent(ev)" class="block w-full truncate rounded px-1 text-left text-[11px] text-white" :style="{ background: calColor(ev.calendarId) }" x-text="ev.title || $binding[0]" data-alpine-values="{{ json_encode([__('calendar.untitled')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></button>
               </template>
             </div>
           </template>
@@ -142,18 +169,23 @@
         {{-- Hour grid --}}
         <div class="grid max-h-[68vh] overflow-y-auto" :style="gridColsStyle">
           <div>
-            <template x-for="h in gridHours" :key="'g'+h">
+            <template x-for="h in schedule.hours" :key="'g'+h">
               <div class="h-12 border-b border-black/[0.04] dark:border-white/[0.06] pr-2 text-right text-[10px] text-gray-400" x-text="String(h).padStart(2,'0') + ':00'"></div>
             </template>
           </div>
           <template x-for="iso in gridDays" :key="'col'+iso">
             <div class="relative border-l border-black/[0.06] dark:border-white/10">
-              <template x-for="h in gridHours" :key="'c'+iso+h">
-                <div class="h-12 cursor-pointer border-b border-black/[0.04] dark:border-white/[0.06] hover:bg-accent/5" @click="openSlot(iso, h)"></div>
+              <template x-for="(h, slotIndex) in schedule.hours" :key="'c'+iso+h">
+                <button type="button" class="block h-12 w-full cursor-pointer border-b border-black/[0.04] dark:border-white/[0.06] hover:bg-accent/5 focus-visible:bg-accent/10"
+                    :data-hour="h" :tabindex="slotIndex === 0 ? 0 : -1"
+                    :aria-label="fmtDay(iso + 'T12:00:00') + ', ' + String(h).padStart(2, '0') + ':00'"
+                    @keydown.up.prevent="$el.previousElementSibling?.matches('[data-hour]') && $el.previousElementSibling.focus()"
+                    @keydown.down.prevent="$el.nextElementSibling?.matches('[data-hour]') && $el.nextElementSibling.focus()"
+                    @click="openSlot(iso, h)"></button>
               </template>
-              <template x-for="ev in timedEventsForDay(iso)" :key="'e'+ev.id+iso">
-                <button type="button" @click.stop="openEvent(ev)" class="absolute left-0.5 right-0.5 overflow-hidden rounded px-1 py-0.5 text-left text-[11px] leading-tight text-white shadow-sm" :style="{ top: eventStyle(ev).top, height: eventStyle(ev).height, background: calColor(ev.calendarId) }" :title="ev.title">
-                  <span class="block truncate font-medium" x-text="ev.title || '{{ __('calendar.untitled') }}'"></span>
+              <template x-for="ev in schedule.byDay[iso]?.timed || []" :key="'e'+ev.id+iso">
+                <button type="button" @click.stop="openEvent(ev)" class="absolute left-0.5 right-0.5 overflow-hidden rounded px-1 py-0.5 text-left text-[11px] leading-tight text-white shadow-sm" :style="{ ...eventStyle(ev, schedule.lo), background: calColor(ev.calendarId) }" :title="ev.title">
+                  <span class="block truncate font-medium" x-text="ev.title || $binding[0]" data-alpine-values="{{ json_encode([__('calendar.untitled')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                   <span class="block truncate opacity-90" x-text="timeLabel(ev)"></span>
                 </button>
               </template>
@@ -182,7 +214,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="h-3.5 w-3.5"><path stroke-linecap="round" stroke-linejoin="round" :d="calIconPath(calIcon(ev.calendarId))"></path></svg>
                   </span>
                   <span class="min-w-0 flex-1">
-                    <span class="block truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="ev.title || '{{ __('calendar.untitled') }}'"></span>
+                    <span class="block truncate text-sm font-medium text-gray-900 dark:text-gray-100" x-text="ev.title || $binding[0]" data-alpine-values="{{ json_encode([__('calendar.untitled')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></span>
                     <span class="block text-xs text-gray-500">
                       <span x-show="ev.allDay">{{ __('calendar.all_day') }}</span>
                       <span x-show="!ev.allDay" x-text="timeLabel(ev)"></span>
@@ -225,7 +257,7 @@
       <x-dialog show="editorOpen" close="closeEditor()" layer="z-[1120]">
         <div class="relative flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-black/[0.06] dark:border-white/10 bg-white dark:bg-[#1c1c1e] shadow-xl">
           <div class="border-b border-black/[0.06] dark:border-white/10 px-5 py-3">
-            <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="editing ? '{{ __('calendar.edit_event') }}' : '{{ __('calendar.add_event') }}'"></h3>
+            <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100" x-text="editing ? $binding[0] : $binding[1]" data-alpine-values="{{ json_encode([__('calendar.edit_event'), __('calendar.add_event')], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}"></h3>
           </div>
           <div class="flex-1 space-y-3 overflow-y-auto p-5">
             {{-- Scope selector for editing one occurrence of a series --}}

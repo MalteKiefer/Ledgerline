@@ -66,13 +66,18 @@
         {{-- System calendars + subscriptions (zero-knowledge — read from the sealed
              calendar store; the calendar() component + vault unlock manage them). --}}
         <h2 class="mt-6 mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">{{ __('calendar.system_cal') }} · {{ __('calendar.sub_heading') }}</h2>
-        <div class="ll-card" x-data="calendar({
-                default_calendar: @js(__('calendar.default_calendar')),
-                contactsUrl: '{{ route('contacts.index') }}',
-                icsError: @js(__('calendar.ics_error')),
-                remindersUrl: '{{ route('calendar.reminders') }}',
-                school_label: @js(__('calendar.school_label')),
-             })">
+        @php
+            $viewBindings = [
+                [
+                    'default_calendar' => __('calendar.default_calendar'),
+                    'contactsUrl' => route('contacts.index'),
+                    'icsError' => __('calendar.ics_error'),
+                    'remindersUrl' => route('calendar.reminders'),
+                    'school_label' => __('calendar.school_label'),
+                ],
+            ];
+        @endphp
+        <div class="ll-card" data-ll-feature="calendar" data-load-error="{{ __('common.page_feature_failed') }}" x-data="calendar($binding[0])" data-alpine-values="{{ json_encode($viewBindings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) }}">
             @include('vault._panel', ['serverConfigured' => \App\Models\Vault::current() !== null])
             <x-vault-state :compact="true" />
             <div x-show="state === 'ready'" x-cloak>

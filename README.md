@@ -1,9 +1,24 @@
 # Ledgerline
 
-Ledgerline is a **self-hosted personal cloud**. The browser encrypts vault
+Keep your files, photos and appointments together on your own server. For
+example, import a photo, locate it on your map and store its trip receipts
+beside your invoices. Ledgerline is a **self-hosted personal cloud**.
+See [security and release checks](SECURITY.md) and [changes](CHANGELOG.md). The browser encrypts vault
 content before upload and decrypts it on an unlocked device. The server stores
 ciphertext alongside account, access and operational metadata. The web client
 depends on the integrity of the JavaScript served by your installation.
+
+For a family trip, create a gallery album and share a link with relatives.
+The owner chooses the included photos, expiry and download permission.
+Recipients with the link and required password can view the shared selection.
+They cannot edit the private library. Revocation stops future access through
+the link. It cannot recall copies already saved.
+
+For a separate business example, create invoice 1001 and export the email
+draft. Open it in your mail client and check the attached PDF. Send to a test
+mailbox, then mark the invoice sent in Ledgerline. Save the PDF to the local
+Paperless consume folder and confirm import there. Neither generating the
+draft nor saving the PDF confirms delivery.
 
 Laravel Fortify handles account sign-in with an email address, password and
 optional TOTP second factor. Choose a separate vault passphrase. Resetting the
@@ -50,6 +65,11 @@ code somewhere safe, separate from the server and its backups.
 
 ## Modules
 
+Admins have all modules. An explicit personal list wins over every group
+(e.g. Notes alone). Otherwise memberships combine (Files plus Calendar
+grants both). An unrestricted group or no group grants all modules.
+
+
 - **Dashboard** combines upcoming tasks, birthdays, health readings, photos and
   recent notes from stores decrypted in the browser.
 - **Gallery** organizes photos and videos into albums and a timeline. The
@@ -61,7 +81,9 @@ code somewhere safe, separate from the server and its backups.
   again in Activity. Manual date and location edits are preserved.
   The photo panel estimates the nearest settlement within 30 km from a bundled
   [GeoNames](https://www.geonames.org/) extract ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
-  No coordinates leave the device for this lookup. Open the map to adjust a pin.
+  No coordinates leave the device for this lookup. The gallery preview itself
+  requests OpenStreetMap tiles, exposing your IP, origin and visible area.
+  The separate online search sends your query to Photon. Open the preview to view the map. Choose Set location to adjust the pin.
   Scan faces in a single photo from its info panel. Use People to scan existing pictures or enable face scans after uploads
   in Jobs for the current page. The browser groups similar faces across
   pictures, encrypts crops and descriptors and preserves manual assignments.
@@ -91,7 +113,9 @@ code somewhere safe, separate from the server and its backups.
   gallery. The client calculates birthdays from unlocked contacts. No birthday
   list is sent to the notification service.
 - **Calendar** stores events and calendars in the vault. Import a local
-  `.ics` file and repeat the import to refresh the data. Remote subscription
+  `.ics` file into a chosen editable calendar. Confirm updates to matching
+  UIDs on repeat import. Omitted events remain. To replace a feed, refresh
+  its existing subscription instead. Remote subscription
   URLs are disabled. Import school holidays from a local calendar file.
   Reminders are local by default. Opting into notifications while the app is
   closed shares distinct UTC delivery minutes for the next 60 days.
@@ -165,8 +189,12 @@ Ledgerline is designed to run as a Docker Compose stack. To operate it you need:
 
 ### 1. Clone and prepare the environment file
 
+Choose the approved tag from [Releases](https://github.com/MalteKiefer/Ledgerline/releases).
+The example uses the released v2.0.0 baseline. Changes listed as unreleased
+require their own approved build.
+
 ```bash
-git clone <this-repository> ledgerline && cd ledgerline
+git clone --branch v2.0.0 https://github.com/MalteKiefer/Ledgerline.git ledgerline && cd ledgerline
 cp .env.docker.example .env
 ```
 
@@ -196,10 +224,39 @@ At minimum, fill these in `.env`:
 - `TRUSTED_PROXIES` — the private range(s) your host proxy reaches the container
   over. **Never `*`** in production behind a shared network.
 
-### 4. Create the first (admin) user
+### 4. Choose your blob storage
+
+- **Local (default):** leave `FILES_DISK=local` — uploads land in the
+  `app-storage` volume. Simplest, no external dependency.
+- **S3-compatible:** set `FILES_DISK=files` (Docker) / `FILES_DISK=files` and fill
+  the `FILES_S3_*` block (`FILES_S3_KEY`, `FILES_S3_SECRET`, `FILES_S3_BUCKET`,
+  `FILES_S3_REGION`, `FILES_S3_ENDPOINT`, `FILES_S3_USE_PATH_STYLE`). The bucket is
+  private; the app streams every byte behind auth. All stored bytes are already
+  client-side ciphertext.
+
+### 5. Build and start the stack
+
+```bash
+docker compose build
+docker compose up -d          # starts app + worker + scheduler + db + valkey
+```
+
+The `app` service runs database migrations and cache warm-up automatically on
+start (isolated behind a lock so `worker`/`scheduler` skip it). No manual
+`php artisan migrate` step is required. Core services:
+
+- **`app`** — nginx + php-fpm, serves the UI and API on `:8080` (mapped to
+  `127.0.0.1:${APP_PORT}`), runs migrations + `optimize` on boot.
+- **`worker`** — `queue:work` for server jobs including backups. Private media processing runs on the unlocked device. Scale it:
+  `docker compose up -d --scale worker=10`.
+- **`scheduler`** — `schedule:work` (orphan sweeps, token pruning, backups).
+- **`db`** — PostgreSQL 18 + pgvector.
+- **`valkey`** — cache / session / queue.
+
+### 6. Create the first (admin) user
 
 Authentication is first-party, so there is no external IdP to configure. After
-the stack is up (step 6), create the initial admin account from the CLI — this
+the stack is up (step 5), create the initial admin account from the CLI — this
 works with or without SMTP configured:
 
 ```bash
@@ -216,35 +273,6 @@ SMTP is configured **in-app** (Notifications settings) and, when present, powers
 password reset / verification / invite mails via the same transport as the other
 notifications; the `MAIL_MAILER=log` default is fine for a mail-less install.
 
-### 5. Choose your blob storage
-
-- **Local (default):** leave `FILES_DISK=local` — uploads land in the
-  `app-storage` volume. Simplest, no external dependency.
-- **S3-compatible:** set `FILES_DISK=files` (Docker) / `FILES_DISK=files` and fill
-  the `FILES_S3_*` block (`FILES_S3_KEY`, `FILES_S3_SECRET`, `FILES_S3_BUCKET`,
-  `FILES_S3_REGION`, `FILES_S3_ENDPOINT`, `FILES_S3_USE_PATH_STYLE`). The bucket is
-  private; the app streams every byte behind auth. All stored bytes are already
-  client-side ciphertext.
-
-### 6. Build and start the stack
-
-```bash
-docker compose build
-docker compose up -d          # starts app + worker + scheduler + db + valkey
-```
-
-The `app` service runs database migrations and cache warm-up automatically on
-start (isolated behind a lock so `worker`/`scheduler` skip it). No manual
-`php artisan migrate` step is required. Core services:
-
-- **`app`** — nginx + php-fpm, serves the UI and API on `:8080` (mapped to
-  `127.0.0.1:${APP_PORT}`), runs migrations + `optimize` on boot.
-- **`worker`** — `queue:work` for photo/video processing, backups, etc. Scale it:
-  `docker compose up -d --scale worker=10`.
-- **`scheduler`** — `schedule:work` (orphan sweeps, token pruning, backups).
-- **`db`** — PostgreSQL 18 + pgvector.
-- **`valkey`** — cache / session / queue.
-
 ### 7. Put a reverse proxy in front (TLS)
 
 The app binds to `127.0.0.1:${APP_PORT}` (default `8300`). Put a TLS-terminating
@@ -260,7 +288,7 @@ docker compose ps                              # every service healthy
 curl -fsS https://cloud.example.com/up         # → 200
 ```
 
-Then open `APP_URL`, sign in with the e-mail + password you set in step 4, and
+Then open `APP_URL`, sign in with the e-mail + password you set in step 6, and
 create your vault passphrase (store the one-time recovery key safely). The vault
 passphrase is separate from your login and never leaves your browser.
 
@@ -533,7 +561,7 @@ stack will not function without it; everything else has a working default.
 | `APP_KEY` | Laravel app key (`php artisan key:generate --show`). Encrypts sessions + a few server-side non-content values; **never** the user vault. | — | **yes** |
 | `APP_DEBUG` | Debug pages (leak stack traces, env, config). Keep `false` in prod. | `false` | no |
 | `APP_URL` | Public URL; must be HTTPS in production. | `http://localhost` | **yes** (prod) |
-| `APP_VERSION` | Reported app version. | `1.506.73` (repo value) | no |
+| `APP_VERSION` | Reported app version. | `3.0.0` (repo value) | no |
 | `APP_LOCALE` | Default UI locale (`en`, `de`, `ru`). | `en` | no |
 | `APP_FALLBACK_LOCALE` | Locale used when a key is missing. | `en` | no |
 | `APP_FAKER_LOCALE` | Faker locale (dev/tests only). | `en_US` | no |
@@ -671,7 +699,7 @@ passwords are processed in the client.
 | `OPS_AUDIT_RETENTION_DAYS` | Retention for the security audit log. | `365` | no |
 | `OPS_ACCESS_LOG_RETENTION_DAYS` | Retention for the device access-trail log. | `30` | no |
 | `OPS_BACKUP_STALE_HOURS` | Alert threshold for a stale backup. | `48` | no |
-| `SECURITY_BLOCK_PRIVATE_HOSTS` | Extra SSRF hardening: block private/link-local hosts on outbound calls. | `false` | no |
+| `SECURITY_BLOCK_PRIVATE_HOSTS` | Block private, loopback and reserved outbound targets. Link-local targets are always refused. | `true` on Laravel Cloud, `false` elsewhere | no |
 
 ### Docker / compose tuning
 
@@ -898,6 +926,30 @@ vault-unlock.
 
 ## Browser extension
 
+Download **ledgerline-extension-vX.Y.Z.zip** for the exact server version from
+[Releases](https://github.com/MalteKiefer/Ledgerline/releases), along with its
+`.zip.asc` signature. Obtain the maintainer's OpenPGP key from a trusted source
+and check its primary fingerprint
+`336E CBAC 4D91 0106 B8EF A52A FC35 51CF 9509 CF4A`. With that key available,
+verify the archive before extraction:
+
+```sh
+gpg --verify ledgerline-extension-vX.Y.Z.zip.asc ledgerline-extension-vX.Y.Z.zip
+```
+
+Confirm that the signature is valid and made by the expected key. Extract the ZIP.
+In Chromium open chrome://extensions, enable Developer mode, select Load
+unpacked and choose the directory containing manifest.json.
+
+When updating, download and verify the archive matching the new server release,
+replace the unpacked files and select Reload on the extension card. Pair again
+if the extension reports that its device session has expired.
+
+Maintainers build on the signed release tag. The Actions run stages a ZIP for
+review and signing. Sign the exact ZIP locally, verify it, and attach the ZIP and
+its detached signature to the same draft release before publishing. A workflow
+rerun produces an Actions artifact and cannot replace published files.
+
 Manifest V3, all code shipped in-package (no remote code, strict extension CSP,
 no `eval`). It **reuses the exact same crypto** as the web client (shared
 canonical JSON, suite envelope, Padmé, and the hybrid-KEM unwrap) — not a second
@@ -984,6 +1036,9 @@ Keep separate keys, databases, cache instances and buckets for each environment.
 3. Set `APP_ENV=production`, `APP_DEBUG=false`, an HTTPS `APP_URL`,
    `SESSION_SECURE_COOKIE=true`, `SESSION_ENCRYPT=true` and a random `APP_KEY`.
    Confirm HTTPS and client IP detection behind the provider proxy.
+   Keep `SECURITY_BLOCK_PRIVATE_HOSTS=true` for internet-facing integration
+   targets. To connect a private service intentionally, review network egress
+   and access controls before setting an explicit override.
    Use `SESSION_DRIVER=database` or attach private Valkey with `SESSION_DRIVER=redis` and
    `REDIS_CLIENT=predis`. Use `QUEUE_CONNECTION=database`, `CACHE_STORE=database`,
    `DB_QUEUE_RETRY_AFTER=3900` and `BACKUP_QUEUE=backups`. This keeps job
@@ -1000,7 +1055,13 @@ Keep separate keys, databases, cache instances and buckets for each environment.
 5. Configure a separate private S3 backup destination with independent credentials,
    a strong external `BACKUP_PASSPHRASE` and an encrypted `all` archive job.
    A passphrase alone does not enable encryption. Store recovery material offline.
-   Enable cleanup of abandoned multipart uploads on both buckets where supported.
+   Enable storage lifecycle cleanup of abandoned multipart uploads on both
+   buckets where supported. The daily `blobs:sweep-multipart` command also
+   aborts upload sessions older than 24 hours within the application's blob
+   prefixes. Its files disk credentials need `s3:ListBucketMultipartUploads`
+   on the bucket and `s3:AbortMultipartUpload` limited to those object prefixes.
+   The command never deletes completed objects. Review scheduler failures if
+   the provider restricts those permissions.
    S3 and B2 stream archives in parts of `BACKUP_PART_MIB` (default 32, range
    5 to 256, maximum 10,000 parts per object). Object lists still consume memory.
    SFTP and WebDAV adapters may buffer internally.
@@ -1050,7 +1111,7 @@ Set `LEDGERLINE_TEST_S3_ENDPOINT` to its loopback HTTP URL for the browser test 
 `vendor/bin/phpunit --filter GalleryMultipartTest`. Dispose of the buckets afterward.
 
 Run `bash scripts/test-postgres-restore.sh` with Docker, PostgreSQL 18 clients,
-Node and PHP with pdo_pgsql. This restores ten encrypted artifacts into isolated
+Node and PHP with pdo_pgsql and pdo_sqlite. This restores ten encrypted artifacts into isolated
 storage and checks each blob ledger and every registered module using both
 recovery methods. A separate native PHP Sodium check uses only synthetic
 test keys to verify Argon2id, both wrappers, module authentication, tamper
@@ -1119,7 +1180,7 @@ incomplete. Keep them until a new backup has passed a restore drill.
   the current files. A historical dump may reference blobs that have since been
   deleted. Use archive mode for independent historical copies.
 - **Archive mode** creates a compressed tar file per blob source. Retention
-  applies separately to each directory. The database always uses a full dump.
+  for an all-source job keeps complete verified generations together. The database always uses a full dump.
   Enable archive encryption to protect account data and wrapped vault keys.
   Store the backup passphrase, application key and vault recovery material
   separately from the destination.
@@ -1147,6 +1208,53 @@ incomplete. Keep them until a new backup has passed a restore drill.
    hashes against the original data. Unlock a test vault from a fresh client
    with the passphrase and again with the recovery code. Verify that documents
    and media can be decrypted before allowing writes.
+
+### Synthetic load on Laravel Cloud
+
+Run the drill from the application root of an authorized temporary Cloud
+environment with PostgreSQL 18 or newer, `psql`, `pg_dump`, Sodium, SQLite PDO,
+and two distinct private S3 disks. The PostgreSQL role needs CREATE DATABASE.
+Allow at least 2 GiB of runtime memory for the backup key derivation and
+temporary disk space for streamed archives. Use the existing environment's
+compute and buckets only if they were explicitly designated for this test.
+
+The drill uses two new PostgreSQL databases and a random, exclusively locked
+namespace within the designated buckets. It never restores into the connected
+application database or inspects its application tables. It creates two
+encrypted archive generations using the scheduler dispatch command and a
+database-backed queue worker. A bounded sequence of background database writes
+exercises the first backup's snapshot boundary. The drill restores that first
+generation after verifying both batches.
+Each restored object is read back from S3 and compared with the source
+inventory. The final JSON records the synthetic workload, archive durations,
+RTO and RPO observations, native Sodium unlock results and cleanup status.
+
+Start with a 256 MiB smoke run and use a new run ID for the 1 GiB exercise.
+Check available credit, the remaining test window and peak runtime memory
+before increasing the workload. Use an outer timeout and retain the run ID for
+cleanup if the process is interrupted. Set trial thresholds separately from
+approved production objectives.
+
+```sh
+drill_id=$(php -r 'echo bin2hex(random_bytes(8));')
+LEDGERLINE_RESTORE_DRILL_ENABLED=1 timeout --kill-after=20s 30m \
+  php scripts/cloud-restore-drill.php --confirm=isolated-synthetic \
+  --run-id="$drill_id" --archive-disk=archives --objects=1000 --mib=256 \
+  --rto-seconds=1800 --rpo-seconds=86400
+```
+
+If the runner was stopped before it could complete cleanup, wait for the
+process to exit and use the exact same run ID and archive disk:
+
+```sh
+LEDGERLINE_RESTORE_DRILL_ENABLED=1 php scripts/cloud-restore-drill.php \
+  --confirm=isolated-synthetic --run-id="$drill_id" --archive-disk=archives --cleanup
+```
+
+Use the released client checks in the local restore and browser suites to
+complement the native synthetic Cloud unlock tests. Review the exact release
+candidate and the configured production topology separately. See
+[Security and release checks](SECURITY.md#recovery).
 
 ## Deletion & crypto-shred
 
@@ -1182,12 +1290,14 @@ erasure procedure.
 
 ## Supply chain & static analysis
 
-- Dependencies pinned (exact versions + Docker image digests), kept at latest
-  stable; `composer audit` + `npm audit` (both trees) run **blocking** in CI.
+- Lockfiles and Docker image digests pin builds. Both the Composer audit
+  and the npm audit for runtime dependencies are blocking CI steps.
 - **PHPStan level 10 (max)** + Pint + Vitest + ESLint + the full test suite gate
   every change; **Rector** dry-run report; **gitleaks** secret scan over the full
   git history (blocking) + a local `pre-push` hook; **Trivy** fs scan; **SBOMs**
-  in both SPDX and CycloneDX. A red security-scan job blocks release.
+  in both SPDX and CycloneDX. The branch rules prevent merging a pull request
+  with a failed required check on `main` or `develop`. Production release
+  approval is recorded separately in [security and release checks](SECURITY.md).
 
 ---
 
@@ -1202,6 +1312,12 @@ endpoints are under `/api/v1`.
 Use `GET` and `PUT` on `/store/{module}`, `/files/store` and `/gallery/store`
 for sealed stores. Encrypt content locally before sending it. Retired
 endpoints can return HTTP 410. Never retry by sending plaintext elsewhere.
+
+The device API requires the current account password in request bodies for
+two-factor management, personal vault rotation, account deletion and admin user
+mutations. Enrollment QR and recovery code reads use POST for that reason.
+Shared vault invitation requests include the manifest version of the key they
+wrap. A conflict requires reloading the current key and member list.
 
 See [the OpenAPI 3.1 reference](openapi.yaml) for supported operations.
 
@@ -1225,4 +1341,4 @@ See [the OpenAPI 3.1 reference](openapi.yaml) for supported operations.
 
 ## License
 
-See the repository for licensing terms.
+Ledgerline is released under the [MIT License](LICENSE). Third party components retain their respective licenses.
