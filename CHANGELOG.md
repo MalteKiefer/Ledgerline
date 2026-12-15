@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.0.0 (2026-12-15)
+
 * Offer and accept the ownership of a shared space from the account transfer
   page. Keep existing collaborator grants, invitations and ciphertext in place.
 * Stream encrypted account archives to a user-selected file when browser
