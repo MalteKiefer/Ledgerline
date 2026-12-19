@@ -34,7 +34,7 @@
         "alpinejs": "^3.15.12",
         "codemirror": "^6.0.2",
         "dompurify": "^3.4.12",
-        "fflate": "0.8.3",
+        "fflate": "0.8.4",
         "github-markdown-css": "^5.9.0",
         "highlight.js": "^11.11.1",
         "html2canvas": "1.4.1",
