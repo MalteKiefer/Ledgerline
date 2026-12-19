@@ -43,7 +43,7 @@
         "leaflet": "^1.9.4",
         "leaflet.markercluster": "^1.5.3",
         "libsodium-wrappers-sumo": "^0.8.4",
-        "marked": "18.0.7",
+        "marked": "18.4.2",
         "marked-highlight": "^2.2.4",
         "pdfjs-dist": "^6.1.200",
         "qrcode": "^1.5.4",
